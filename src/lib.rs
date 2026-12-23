@@ -6,8 +6,8 @@ pub mod protocol;
 pub mod tree;
 pub use client::{
     Agent, Artifact, Client, Completed, Execution, ExecutionInput, ExecutionOutput, Group, Job,
-    JobOptions, JobStatus, OutputFrame, OutputPage, Session, Volume, VolumeCheckout, VolumeInfo,
-    Workspace, WorkspaceInfo,
+    JobOptions, JobStatus, OutputFrame, OutputPage, ParkedSession, Session, Volume, VolumeCheckout,
+    VolumeInfo, Workspace, WorkspaceInfo,
 };
 pub use protocol::{
     Error, ExecOptions, Profile, ResourcePolicy, Result, Reuse, Warm, Window, id as request_id,

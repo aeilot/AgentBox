@@ -304,6 +304,11 @@ pub enum SessionCommand {
         timeout_s: u32,
         require_existing: bool,
     },
+    DiscardParked {
+        group: String,
+        batch: String,
+        generation: String,
+    },
     ParkSession {
         group: String,
         agent: String,

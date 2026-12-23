@@ -614,6 +614,23 @@ class Agent:
 
 
 @dataclass(frozen=True)
+class ParkedSession:
+    """A receipt for exactly one parked interval. It cannot execute commands."""
+
+    group: Group
+    batch_id: str
+    generation: str
+    retained_until_ms: int
+
+    async def discard(self, *, request_id: str | None = None) -> bool:
+        """Request retirement only if this interval is still parked."""
+        reply = await self.group._request(
+            "discard_parked", batch=self.batch_id, generation=self.generation, request_id=request_id
+        )
+        return reply["retiring"]
+
+
+@dataclass(frozen=True)
 class Session:
     agent: Agent
     resumed: bool
@@ -621,6 +638,17 @@ class Session:
 
     async def park(self, *, request_id=None) -> int:
         return await self.agent.park(request_id=request_id)
+
+    async def park_with_receipt(self, *, request_id: str | None = None) -> ParkedSession:
+        """Retain the session and return a generation-scoped cleanup receipt."""
+        group = self.agent.group
+        require_capability(await group._client.info(), "park_receipts")
+        if self.agent.batch_id is None:
+            raise ValueError("session requires a batch ID")
+        reply = await group._request("park_session", agent=self.agent.id, request_id=request_id)
+        return ParkedSession(
+            group, self.agent.batch_id, reply["generation"], reply["retained_until_ms"]
+        )
 
     async def stop(self, *, request_id=None) -> None:
         await self.agent.stop(request_id=request_id)

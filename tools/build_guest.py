@@ -152,6 +152,10 @@ def base_guest(arch, cache, offline=False):
         "tail dirname basename realpath mktemp rmdir diff cmp awk xargs du df setsid"
     ).split():
         fs.symlink("bin/" + applet, "busybox")
+    # DeerFlow's virtual paths stay inside this VM. Targets appear only
+    # when the private session creates them on the per-lease workspace.
+    fs.symlink("mnt/user-data", "/workspace/user-data")
+    fs.symlink("mnt/skills", "/workspace/skills")
     fs.add(
         "etc/passwd",
         b"root:x:0:0:root:/root:/bin/sh\nagent:x:65534:65534:agent:/workspace:/bin/sh\n",

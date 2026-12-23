@@ -51,7 +51,45 @@ pub struct Session {
     pub idle_s: u32,
 }
 
+#[derive(Clone)]
+pub struct ParkedSession {
+    group: Group,
+    pub batch_id: String,
+    pub generation: String,
+    pub retained_until_ms: i64,
+}
+
+impl ParkedSession {
+    /// Request retirement only while this exact interval remains parked.
+    pub async fn discard(&self, key: &str) -> Result<bool> {
+        let command = SessionCommand::DiscardParked {
+            group: self.group.id.clone(),
+            batch: self.batch_id.clone(),
+            generation: self.generation.clone(),
+        };
+        let (reply, _) = timeout(
+            Duration::from_secs(30),
+            self.group.client.begin(command, Some(key.into())),
+        )
+        .await
+        .map_err(|_| Error::unknown())??;
+        reply["retiring"].as_bool().ok_or_else(Error::unknown)
+    }
+}
+
 impl Session {
+    pub async fn park_with_receipt(&self, key: &str) -> Result<ParkedSession> {
+        self.agent.group.client.require("park_receipts").await?;
+        let reply = self.agent.park_request(key).await?;
+        Ok(ParkedSession {
+            group: self.agent.group.clone(),
+            batch_id: self.agent.batch_id.clone(),
+            generation: string(&reply, "generation")?,
+            retained_until_ms: reply["retained_until_ms"]
+                .as_i64()
+                .ok_or_else(Error::unknown)?,
+        })
+    }
     pub async fn park(&self, key: &str) -> Result<i64> {
         self.agent.park(key).await
     }
@@ -501,6 +539,12 @@ impl Agent {
 
     pub async fn park(&self, key: &str) -> Result<i64> {
         self.group.client.require("retained_sessions").await?;
+        self.park_request(key).await?["retained_until_ms"]
+            .as_i64()
+            .ok_or_else(Error::unknown)
+    }
+
+    async fn park_request(&self, key: &str) -> Result<Value> {
         let command = crate::protocol::SessionCommand::ParkSession {
             group: self.group.id.clone(),
             agent: self.id.clone(),
@@ -511,9 +555,7 @@ impl Agent {
         )
         .await
         .map_err(|_| Error::unknown())??;
-        reply["retained_until_ms"]
-            .as_i64()
-            .ok_or_else(Error::unknown)
+        Ok(reply)
     }
     /// Read a validated guest tree without interpreting its names on the host.
     pub async fn export_tree(&self, source: &str, key: &str) -> Result<crate::FileTree> {

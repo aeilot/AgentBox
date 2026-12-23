@@ -30,7 +30,8 @@ async def retained(args):
         await writer.release()
         marker = await first.agent.run(["sh", "-c", "echo owner >/tmp/marker; cat /run/boot_id"])
         assert marker.code == 0 and marker.stdout, marker
-        until = await first.park(request_id="park")
+        ticket = await first.park_with_receipt(request_id="park")
+        until = ticket.retained_until_ms
         assert until == await first.park(request_id="park")
         assert 0 < until <= first.agent.expires_ms
         assert await a.agents() == []
@@ -68,11 +69,19 @@ async def retained(args):
         # Replaying the original receipt cannot reactivate the first handle.
         assert await a.open_session(label, **spec, request_id="first") == first
         assert len(rows(host, "reserve")) == 2
-        await second.park()
+        assert not await ticket.discard(request_id="late")
+        later = await second.park_with_receipt()
+        assert later.generation != ticket.generation
+        assert not await ticket.discard()
+        assert not await ticket.discard(request_id="late")
         await expect("StaleLease", second.agent.stop())
         third = await again.open_session(label, **spec, require_existing=True)
         assert third.resumed and third.agent.id not in (second.agent.id, first.agent.id)
-        await third.stop()
+        assert not await later.discard()
+        final = await third.park_with_receipt()
+        assert await final.discard(request_id="end")
+        assert await final.discard(request_id="end")
+        assert not await final.discard()
         await a.wait_reclaimed(first.agent.batch_id)
         await other.stop()
         await b.wait_reclaimed(other.agent.batch_id)

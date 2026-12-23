@@ -12,6 +12,7 @@ def main():
     tests = Path(__file__).resolve().parent
     for name in (
         "clients",
+        "blocking",
         "cli",
         "context",
         "files",

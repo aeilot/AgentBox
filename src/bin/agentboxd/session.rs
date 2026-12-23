@@ -54,6 +54,11 @@ pub fn resolve(db: &Connection, gid: &str, handle: &str) -> Result<String> {
     }
 }
 
+// A receipt names this parking interval without revealing the next execution handle.
+fn park_generation(handle: &str) -> String {
+    hex::encode(Sha256::digest(handle.as_bytes()))
+}
+
 pub fn parked(db: &Connection) -> Result<Vec<Slot>> {
     let mut query = db.prepare(
         "SELECT s.id FROM slots s JOIN retained r ON r.agent=s.agent
@@ -165,11 +170,43 @@ impl Runtime {
         let owner = &who.principal;
         let gid = match command {
             SessionCommand::OpenSession { group, .. }
+            | SessionCommand::DiscardParked { group, .. }
             | SessionCommand::ParkSession { group, .. } => group,
         };
         validate::handle(gid)?;
         let key = Key::group(owner, gid, request_id, command)?;
         match command {
+            SessionCommand::DiscardParked {
+                batch, generation, ..
+            } => {
+                validate::key(batch)?;
+                ensure!(
+                    generation.len() == 64 && generation.bytes().all(|c| c.is_ascii_hexdigit()),
+                    Error::invalid("invalid park generation")
+                );
+                let response = self.db.local(&key, |db| {
+                    store::group(db, owner, gid, true)?;
+                    // Hold the same writer transaction as checkout. The generation
+                    // changes on every park, even within the same physical lease.
+                    let parked: Option<(String, String)> = db
+                        .query_row(
+                            "SELECT s.id,r.handle FROM retained r JOIN agents a ON a.id=r.agent
+                            JOIN slots s ON s.agent=a.id WHERE r.gid=? AND a.batch=?
+                            AND r.parked_ms IS NOT NULL AND s.state='leased' AND s.pooled=0",
+                            params![gid, batch],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .optional()?;
+                    let Some((slot, _)) = parked.filter(|(_, h)| generation == &park_generation(h))
+                    else {
+                        return Ok(json!({"retiring":false}));
+                    };
+                    store::retire(db, &slot)?;
+                    Ok(json!({"retiring":true}))
+                })?;
+                self.changed.notify_waiters();
+                Ok(response)
+            }
             SessionCommand::ParkSession { agent, .. } => self.park(owner, gid, agent, &key).await,
             SessionCommand::OpenSession {
                 thread,
@@ -337,7 +374,9 @@ impl Runtime {
                         "session_park",
                         json!({"group":gid,"agent":lease,"until_ms":until}),
                     )?;
-                    Response::Ok(json!({"retained_until_ms":until}))
+                    Response::Ok(
+                        json!({"retained_until_ms":until,"generation":park_generation(&next)}),
+                    )
                 }
                 Ok(s) if s.handle.as_deref().unwrap_or(&lease) == handle => {
                     db.execute(
