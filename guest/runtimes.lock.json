@@ -1,0 +1,14 @@
+{
+  "runc": {
+    "project": "opencontainers/runc",
+    "tag": "v1.6.1",
+    "aarch64": ["runc.arm64","ee5749fa3e7478e8579c4c74db8d83f1a3636ce89f9527a83b573b468ab6eca5"],
+    "x86_64": ["runc.amd64","6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8"]
+  },
+  "runsc": {
+    "project": "google/gvisor",
+    "tag": "release-20261223.0",
+    "aarch64": ["gvisor-aarch64.tar.bz2","e7834635f0fc2cedb389cda8edecc371dfebadaad730b8584b7b308dbf458c3b"],
+    "x86_64": ["gvisor-x86_64.tar.bz2","680cc1675ebc7a8d5b745764deab0a3fb57b4dc24ab879a32adc42289bf7ad08"]
+  }
+}

@@ -11,6 +11,7 @@ import select
 import selectors
 import struct
 import subprocess
+import sys
 import termios
 import time
 import uuid
@@ -55,6 +56,22 @@ def enter_directory(cwd):
         os.fchdir(fd)
     finally:
         os.close(fd)
+
+
+def check_directory(cwd):
+    # The nested OCI runtime accepts a pathname. No other tenant process is
+    # allowed in this VM between the unprivileged check and runtime launch.
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setgroups([])
+            os.setgid(UID)
+            os.setuid(UID)
+            enter_directory(cwd)
+            os._exit(0)
+        except BaseException:
+            os._exit(1)
+    return os.waitpid(pid, 0)[1] == 0
 
 
 def resize(fd, window):
@@ -103,6 +120,7 @@ class Supervisor:
         self.job = "/run/jobs/foreground" if parent is None else "/run/jobs/service"
         self.service = None
         self.members = {}
+        self.backend = None
         self.terminal = None
         self.buffer = bytearray()
         self.proc = None
@@ -157,6 +175,19 @@ class Supervisor:
                 return
             argv = defaults["entrypoint"] + (argv[1:] or defaults["cmd"])
             env = defaults["env"] | env
+        process_env = BASE_ENV | env
+        if self.backend:
+            if self.terminal or application or not check_directory(cwd):
+                self.send("context_rejected")
+                return
+            argv = self.backend.command(argv, cwd, process_env)
+            process_env = self.backend.runtime_env
+            before_exec = self.backend.enter
+        else:
+
+            def before_exec():
+                sandbox_child(cwd, application, self.job, self.terminal)
+
         master, slave = None, None
         try:
             if self.terminal:
@@ -168,9 +199,9 @@ class Supervisor:
                 stdout=slave if self.terminal else subprocess.PIPE,
                 stderr=slave if self.terminal else subprocess.PIPE,
                 start_new_session=True,
-                preexec_fn=lambda: sandbox_child(cwd, application, self.job, self.terminal),
+                preexec_fn=before_exec,
                 bufsize=0,
-                env=BASE_ENV | env,
+                env=process_env,
             )
         except subprocess.SubprocessError:
             self.send("context_rejected")
@@ -273,6 +304,12 @@ class Supervisor:
             if os.path.isfile("/agentbox/profile"):
                 with open("/agentbox/profile", encoding="ascii") as marker:
                     extra["tools"] = marker.read(16).strip()
+                if extra["tools"] in {"container", "gvisor"}:
+                    sys.path.insert(0, "/agentbox")
+                    from isolated import Backend
+
+                    self.backend = Backend(extra["tools"])
+                    self.backend.probe()
             self.send("prepared", version=PROTOCOL, **extra)
             return
         if not self.prepared:
@@ -342,6 +379,8 @@ class Supervisor:
             raise ValueError("stale generation")
         execution = msg["execution"]
         body = msg["body"]
+        if self.backend and ("lane" in body or body.get("service") or body.get("terminal")):
+            raise ValueError("unexpected nested command")
         if body["op"] == "exec" and "lane" in body:
             # Trusted peers share the filesystem and uid. Each command still
             # gets its own child cgroup, input credit and output stream.
@@ -447,6 +486,8 @@ class Supervisor:
             with open(self.job + "/cgroup.events", encoding="ascii") as source:
                 if "populated 1" in source.read():
                     return
+            if self.backend:
+                self.backend.finish()
             self.send("exit", code=self.proc.returncode)
             self.proc = None
 

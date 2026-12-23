@@ -46,12 +46,25 @@ def memory_mib(value: str | int) -> int:
 
 
 def select_profile(
-    info: dict, image: str | None, vcpus: int, guest_memory: str | int, network="none"
+    info: dict,
+    image: str | None,
+    vcpus: int | None,
+    guest_memory: str | int | None,
+    network="none",
+    isolation="microvm",
 ) -> dict:
-    """Match all caller requirements before creating an automatically sized Group."""
-    digest = info["image"] if image is None else image
-    guest_mib = memory_mib(guest_memory)
-    if type(vcpus) is not int or vcpus <= 0:
+    """Select one approved profile. Never pick a digest by list order."""
+    if isolation == "shared":
+        isolation = "microvm"
+    if isolation not in ("container", "gvisor"):
+        if image is None:
+            image = info["image"]
+        if vcpus is None:
+            vcpus = 1
+        if guest_memory is None:
+            guest_memory = 512
+    guest_mib = memory_mib(guest_memory) if guest_memory is not None else None
+    if vcpus is not None and (type(vcpus) is not int or vcpus <= 0):
         raise ValueError("expected positive integer vcpus")
     options = info.get("profiles")
     if options is None:
@@ -64,14 +77,19 @@ def select_profile(
                 slot_memory_mib=info["slot_memory_mib"],
             )
         ]
-    for item in options:
-        if (item["image"], item["vcpus"], item["guest_memory_mib"], item["network"]) == (
-            digest,
-            vcpus,
-            guest_mib,
-            network,
-        ):
-            return item
+    matches = [
+        item
+        for item in options
+        if (image is None or item["image"] == image)
+        and (vcpus is None or item["vcpus"] == vcpus)
+        and (guest_mib is None or item["guest_memory_mib"] == guest_mib)
+        and item["network"] == network
+        and isolation in ("auto", item.get("isolation", "microvm"))
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise AgentBoxError("IsolationUnavailable", "specify an unambiguous image and size")
     raise AgentBoxError("IsolationUnavailable", "the host did not approve this machine profile")
 
 
@@ -269,7 +287,21 @@ class Group:
         if isinstance(names, str):
             raise TypeError("names must be a sequence of roles")
         batch = request_key(request_id)
-        if "image" not in spec:
+        if spec.get("isolation") in ("container", "gvisor"):
+            shape = select_profile(
+                await self._client.info(),
+                spec.get("image"),
+                spec.get("vcpus"),
+                spec.get("guest_memory"),
+                spec.get("network", "none"),
+                spec["isolation"],
+            )
+            spec.update(
+                image=shape["image"],
+                vcpus=shape["vcpus"],
+                guest_memory=shape["guest_memory_mib"],
+            )
+        elif "image" not in spec:
             spec["image"] = (await self._client.info())["image"]
         response = await self._request(
             "spawn",

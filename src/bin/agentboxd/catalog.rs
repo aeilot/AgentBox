@@ -34,6 +34,13 @@ pub struct Machine {
     pub slot_mib: u64,
 }
 impl Machine {
+    pub fn isolation(&self) -> &str {
+        match self.image.tools.as_deref() {
+            Some(role @ ("container" | "gvisor")) => role,
+            _ => "microvm",
+        }
+    }
+
     pub fn accepts(&self, s: &Slot) -> bool {
         self.policy == s.policy && self.slot_mib == s.reserved_mib && self.image.vcpus == s.vcpus
     }
@@ -129,6 +136,10 @@ impl Catalog {
                         guest_memory_mib >= 1024,
                         "desktop requires at least 1024 MiB"
                     ),
+                    Some("container" | "gvisor") => ensure!(
+                        guest_memory_mib >= 1024 && network.is_none(),
+                        "nested isolation requires an offline guest with at least 1024 MiB"
+                    ),
                     Some(_) => anyhow::bail!("unknown guest tools"),
                     None => (),
                 }
@@ -189,7 +200,7 @@ impl Catalog {
         self.all().filter(|m|identity.is_none_or(|who| m.permitted(who))).map(|m| {
             let mut out = json!({"image":m.image.digest, "arch":m.image.arch, "vcpus":m.image.vcpus,
                 "guest_memory_mib":m.image.guest_memory_mib, "slot_memory_mib":m.slot_mib,
-                "isolation":"microvm", "sharing":"exclusive", "network":m.network()});
+                "isolation":m.isolation(), "sharing":"exclusive", "network":m.network()});
             if let Some(role)=&m.image.tools {
                 out["tools"]=json!(role);
             }

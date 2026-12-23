@@ -1,0 +1,10 @@
+#!/bin/sh
+# The OCI runtime needs a real root mount with a parent. Only the two
+# dedicated OCI guest images enter this stage, before receiving tenant input.
+set -eu
+export PATH=/bin:/usr/bin
+mkdir /new
+mount -t tmpfs -o mode=0755,size=512m tmpfs /new
+cp -a /bin /etc /lib /usr /agentbox /runtime /new/
+mkdir /new/dev /new/sys /new/proc /new/run /new/tmp /new/workspace
+exec /bin/busybox switch_root /new /agentbox/start

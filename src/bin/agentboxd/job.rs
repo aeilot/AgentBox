@@ -103,9 +103,9 @@ impl Runtime {
             store::group(db, &who.principal, &group, true)?;
             let lease = session::resolve(db, &group, &agent)?;
             let slot = store::current(db, &group, &lease)?;
-            self.cfg.catalog.authorize(&slot, who)?;
+            let machine = self.cfg.catalog.authorize(&slot, who)?;
             ensure!(
-                !slot.pooled,
+                !slot.pooled && machine.isolation() == "microvm",
                 Error::new("IsolationUnavailable", "jobs require a current private VM")
             );
             if let Some(k) = &key {

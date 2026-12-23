@@ -108,9 +108,9 @@ def parser() -> argparse.ArgumentParser:
         help="pin the trusted guest digest (default: AGENTBOX_IMAGE_DIGEST or server)",
     )
     run.add_argument("--network", default="none", help="approved private network name")
-    run.add_argument("--vcpus", type=int, default=1, help="approved vCPU count")
+    run.add_argument("--vcpus", type=int, help="approved vCPU count")
     run.add_argument("--application", action="store_true", help="use the bundled OCI entrypoint")
-    run.add_argument("--guest-memory", default="512MiB", help="approved guest RAM, e.g. 1GiB")
+    run.add_argument("--guest-memory", help="approved guest RAM, e.g. 1GiB")
     run.add_argument("--input", help="file or - for stdin, up to 16 MiB (default: empty)")
     run.add_argument("--cwd", help="existing absolute directory under /workspace in this VM")
     run.add_argument(
@@ -146,7 +146,11 @@ def parser() -> argparse.ArgumentParser:
         default="none",
         help="private VM, never-leased pool VM, or accept host policy",
     )
-    run.add_argument("--isolation", choices=("microvm", "auto", "shared"), default="microvm")
+    run.add_argument(
+        "--isolation",
+        choices=("microvm", "auto", "shared", "container", "gvisor"),
+        default="microvm",
+    )
     run.add_argument("--warm", choices=("prefer", "required"), default="prefer")
     run.add_argument(
         "--allow-dev",
@@ -178,7 +182,9 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
         or info.get("accel") != "kvm"
     ):
         raise AgentBoxError("IsolationUnavailable", "expected an enforced KVM service")
-    shape = select_profile(info, args.image, args.vcpus, args.guest_memory, args.network)
+    shape = select_profile(
+        info, args.image, args.vcpus, args.guest_memory, args.network, args.isolation
+    )
     if args.cwd is not None or args.env:
         require_capability(info, "exec_context")
     if args.copy_in or args.copy_out:
@@ -188,7 +194,7 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
         group = await Group.create(
             client=client,
             name="run-" + uuid4().hex,
-            cpu=args.vcpus,
+            cpu=shape["vcpus"],
             memory=shape["slot_memory_mib"],
         )
     else:
@@ -197,8 +203,8 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
         spec = dict(
             image=shape["image"],
             isolation=args.isolation,
-            vcpus=args.vcpus,
-            guest_memory=args.guest_memory,
+            vcpus=shape["vcpus"],
+            guest_memory=shape["guest_memory_mib"],
             network=args.network,
             reuse=args.reuse,
             warm=args.warm,
@@ -318,6 +324,10 @@ def main() -> int:
             root.error("invalid command or admission timeout")
         if args.reuse == "none" and args.warm == "required":
             root.error("required inventory needs --reuse fresh or --reuse global")
+        if args.isolation in ("container", "gvisor") and (
+            args.application or args.reuse != "none" or args.network != "none"
+        ):
+            root.error("nested isolation requires a private offline profile without --application")
         if args.isolation == "shared" and (
             not args.group or args.workspace or args.reuse != "none" or args.network != "none"
         ):

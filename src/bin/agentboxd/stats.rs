@@ -95,7 +95,15 @@ impl Runtime {
             config["frozen_cpu"]=sample["frozen_cpu"].clone();
             config["memory_bytes"]=json!(config["memory_mib"].as_u64().unwrap()*1048576);
             let mut agents=store::agents(db,gid)?;
-            for a in agents["agents"].as_array_mut().unwrap(){a["isolation"]=json!("microvm");}
+            // Retained handles and shared members only exist on ordinary
+            // microVMs. Nested profiles always expose the physical lease ID.
+            let slots = store::slots(db)?;
+            for a in agents["agents"].as_array_mut().unwrap() {
+                let machine = slots.iter()
+                    .find(|s| s.agent.as_deref() == a["id"].as_str() && s.group.as_deref() == Some(gid))
+                    .and_then(|slot| self.cfg.catalog.for_slot(slot));
+                a["isolation"] = json!(machine.map_or("microvm", |m| m.isolation()));
+            }
             Ok(json!({"config":config,"workspace":crate::workspace::info(db,gid)?,"usage":sample["usage"],"leases":sample["leases"],"agents":agents["agents"]}))
         })
     }

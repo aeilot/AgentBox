@@ -94,6 +94,23 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// A private offline runc task inside a microVM with an approved tool image.
+    pub fn container(image: impl Into<String>) -> Self {
+        Self {
+            isolation: "container".into(),
+            guest_memory_mib: 1024,
+            ..Self::microvm(image)
+        }
+    }
+
+    /// A private offline gVisor task inside a microVM with an approved tool image.
+    pub fn gvisor(image: impl Into<String>) -> Self {
+        Self {
+            isolation: "gvisor".into(),
+            ..Self::container(image)
+        }
+    }
+
     /// Join the Group's private microVM under the original credential.
     pub fn shared(image: impl Into<String>) -> Self {
         Self {

@@ -10,9 +10,29 @@ from unittest.mock import AsyncMock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python"))
 
 from agentbox import Agent, AgentBoxError, Execution  # noqa: E402
-from agentbox.group import memory_mib  # noqa: E402
+from agentbox.group import memory_mib, select_profile  # noqa: E402
 from agentbox.orchestration import _frames, _source, bind  # noqa: E402
 from agentbox.transport import MAX_FRAME, encode_frame, receive  # noqa: E402
+
+
+class IsolationProfile(unittest.TestCase):
+    def test_exact_role_and_ambiguity(self):
+        primary = dict(image="primary", vcpus=1, guest_memory_mib=512, network="none")
+        nested = dict(primary, image="tool", isolation="container", guest_memory_mib=1024)
+        info = dict(image="primary", profiles=[nested, primary])
+        self.assertEqual(select_profile(info, None, None, None), primary)
+        self.assertEqual(select_profile(info, None, None, None, isolation="container"), nested)
+        for role in ("gvisor", "microvm", "shared"):
+            with self.assertRaises(AgentBoxError):
+                select_profile(info, "tool", 1, 1024, isolation=role)
+        info["profiles"].append(dict(nested, image="second"))
+        with self.assertRaises(AgentBoxError):
+            select_profile(info, None, None, None, isolation="container")
+        self.assertEqual(select_profile(info, "tool", 1, "1GiB", isolation="container"), nested)
+        with self.assertRaises(AgentBoxError):
+            select_profile(
+                {"image": "stock", "slot_memory_mib": 768}, None, None, None, isolation="gvisor"
+            )
 
 
 class Writer:

@@ -25,12 +25,16 @@ def digest(data):
 
 
 def fetch(cache, release, arch, name, checksum, offline=False, repository="main"):
+    url = f"https://dl-cdn.alpinelinux.org/alpine/{release}/{repository}/{arch}/{name}"
+    return download(cache, url, name, checksum, offline)
+
+
+def download(cache, url, name, checksum, offline):
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / name
     if not target.exists():
         if offline:
             raise SystemExit(f"Missing cached package {target}")
-        url = f"https://dl-cdn.alpinelinux.org/alpine/{release}/{repository}/{arch}/{name}"
         with tempfile.NamedTemporaryFile(dir=cache) as tmp:
             subprocess.run(
                 [
@@ -156,6 +160,35 @@ def base_guest(arch, cache, offline=False):
     return fs, kernel
 
 
+def install_runtime(fs, arch, cache, role, offline):
+    runtime = {"container": "runc", "gvisor": "runsc"}[role]
+    meta = json.loads((GUEST / "runtimes.lock.json").read_text())[runtime]
+    name, checksum = meta[arch]
+    url = f"https://github.com/{meta['project']}/releases/download/{meta['tag']}/{name}"
+    data = download(cache / "oci", url, name, checksum, offline)
+    mode = stat.S_IFREG | 0o755
+    if runtime == "runc":
+        fs.add("runtime/runc", data, mode)
+    else:
+        # Point releases carry the sentry and helpers alongside runsc.
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:bz2") as bundle:
+            for item in bundle:
+                if item.name == "containerd-shim-runsc-v1" or (
+                    item.isdir() and item.name == "gvisor-bin"
+                ):
+                    continue
+                if not item.isfile() or not (
+                    item.name == "runsc" or item.name.startswith("gvisor-bin/")
+                ):
+                    raise ValueError("unexpected runsc package entry")
+                fs.add("runtime/" + item.name, bundle.extractfile(item).read(), mode)
+        if "runtime/runsc" not in fs.entries:
+            raise ValueError("missing runsc")
+    fs.add("agentbox/isolated.py", (GUEST / "isolated.py").read_bytes())
+    fs.add("agentbox/oci_task.py", (GUEST / "oci_task.py").read_bytes())
+    fs.add("agentbox/profile", (role + "\n").encode())
+
+
 def install_profile(fs, arch, cache, role, offline):
     """Add only pinned distribution files to a separate operator-selected image."""
     lock = json.loads((GUEST / "profiles.lock.json").read_text())
@@ -200,7 +233,7 @@ def main():
     parser.add_argument("--offline", action="store_true")
     parser.add_argument(
         "--profile",
-        choices=["browser", "desktop"],
+        choices=["browser", "desktop", "container", "gvisor"],
         help="extra tools for a dedicated private guest",
     )
     parser.add_argument(
@@ -217,9 +250,15 @@ def main():
     out = args.output or ROOT / ".build" / args.arch
     out.mkdir(parents=True, exist_ok=True)
     fs, kernel = base_guest(args.arch, args.cache / args.arch, args.offline)
-    if args.profile:
+    if args.profile in {"container", "gvisor"}:
+        install_runtime(fs, args.arch, args.cache, args.profile, args.offline)
+    elif args.profile:
         install_profile(fs, args.arch, args.cache / args.arch, args.profile, args.offline)
-    fs.add("init", (GUEST / "init").read_bytes(), stat.S_IFREG | 0o755)
+    if args.profile in {"container", "gvisor"}:
+        fs.add("init", (GUEST / "runtime-init").read_bytes(), stat.S_IFREG | 0o755)
+        fs.add("agentbox/start", (GUEST / "init").read_bytes(), stat.S_IFREG | 0o755)
+    else:
+        fs.add("init", (GUEST / "init").read_bytes(), stat.S_IFREG | 0o755)
     fs.add("agentbox/guest.py", (GUEST / "guest.py").read_bytes())
     fs.add("agentbox/bridge.py", (GUEST / "bridge.py").read_bytes())
     fs.add("agentbox/files.py", (GUEST / "files.py").read_bytes())

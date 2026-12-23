@@ -176,7 +176,8 @@ pub fn validate_profile(
     profile: &wire::Profile,
     warm: Warm,
 ) -> wire::Result<()> {
-    if !matches!(profile.isolation.as_str(), "microvm" | "auto")
+    let machine = cfg.catalog.select(profile)?;
+    if (profile.isolation != machine.isolation() && profile.isolation != "auto")
         || !matches!(profile.sharing.as_str(), "exclusive" | "shared")
     {
         return Err(Error::new(
@@ -184,7 +185,6 @@ pub fn validate_profile(
             "unsupported profile or image",
         ));
     }
-    let machine = cfg.catalog.select(profile)?;
     if !machine.permitted(identity) {
         return Err(Error::denied());
     }

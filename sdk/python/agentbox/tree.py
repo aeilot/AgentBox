@@ -155,7 +155,7 @@ def entries(blob):
 
 
 def rename_new(stage, parent, name):
-    """Atomic no-clobber publication. Never fall back to test-then-rename."""
+    """Atomic no-clobber publication. Never downgrade on a syscall error."""
     libc = ctypes.CDLL(None, use_errno=True)
     args = (stage, b"item", parent, os.fsencode(name))
     if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
@@ -173,7 +173,21 @@ def rename_new(stage, parent, name):
         raise OSError(err, os.strerror(err))
 
 
-def _publish(parent, name, records):
+def _single_writer_rename(stage, parent, name):
+    # The dedicated gVisor image runs a single foreground task as PID 1.
+    # No job, peer, or host mount can modify /workspace concurrently. The
+    # supervisor drains the entire command cgroup before starting this task.
+    # runsc's gofer rejects RENAME_NOREPLACE, so use one atomic rename
+    # under that existing exclusion. lstat sees even a dangling symlink.
+    try:
+        os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except FileNotFoundError:
+        os.rename("item", name, src_dir_fd=stage, dst_dir_fd=parent)
+        return
+    raise FileExistsError(errno.EEXIST, "destination exists")
+
+
+def _publish(parent, name, records, guest):
     temporary = ".agentbox-" + uuid4().hex
     os.mkdir(temporary, 0o700, dir_fd=parent)
     try:
@@ -191,7 +205,15 @@ def _publish(parent, name, records):
                         with os.fdopen(fd, "wb") as stream:
                             stream.write(payload)
                             os.fchmod(stream.fileno(), mode)
-            rename_new(staging, parent, name)
+            if (
+                guest
+                and __name__ == "__main__"
+                and os.getpid() == 1
+                and os.path.isfile("/agentbox/single-writer")
+            ):
+                _single_writer_rename(staging, parent, name)
+            else:
+                rename_new(staging, parent, name)
     finally:
         shutil.rmtree(temporary, dir_fd=parent)
 
@@ -212,9 +234,9 @@ def publish(blob, path, *, guest=False, exact=False):
                 if not stat.S_ISDIR(existing.st_mode):
                     raise FileExistsError(errno.EEXIST, "destination exists")
                 with descend(parent, (name,)) as folder:
-                    _publish(folder, root, records)
+                    _publish(folder, root, records, guest)
                 return
-        _publish(parent, name, records)
+        _publish(parent, name, records, guest)
 
 
 def guest_main():
