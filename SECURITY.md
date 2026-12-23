@@ -16,7 +16,7 @@ AgentBox 0.2 已完成一次[内部隔离审计](docs/isolation-audit.md)。请�
 ## 默认与显式选择
 
 - 默认使用原生 Linux KVM、单次租用和固定镜像摘要。缺少控制器、Landlock ABI 3、有效凭据或合格后端时拒绝。全局配置另需 [Landlock ABI 6](https://docs.kernel.org/userspace-api/landlock.html) 的信号与抽象套接字隔离域。`--dev` 仅用于可信负载的调试。`hvf` 和 `tcg` 需要显式开发模式。
-- 全局单次租用需正数 `--warm-target`、发证参数 `--global` 和 SDK 参数 `reuse="fresh"` 或 `"global"`。`--allow-snapshot-reuse` 显式启用同机快照策略，只有 `"global"` 能使用。两种池均禁止并发共享一台 VM。授权 `--global` 涵盖当前和将来启用的全局策略，切换到快照前复核全部主体，必要时撤销旧授权。
+- 全局单次租用需正数 `--warm-target`、发证参数 `--global` 和 SDK 参数 `reuse="fresh"` 或 `"global"`。快照策略须在 `serve` 和 `provision --global` 两处都加 `--allow-snapshot-reuse`，且 SDK 选择 `reuse="global"`。只有 `--global` 或旧版未记录快照许可的凭据不能访问快照池。两种池都禁止同时把一台 VM 出租给多个 Agent。
 - 不注入宿主环境变量、令牌、SSH agent、挂载或真实密钥。不得将本地 socket 暴露到网络。避免将秘密放入名称、请求 ID、日志或命令行。应用日志可能含 Guest 输出。
 - `group.put` 数据、审计和请求结果保存在私有 SQLite 文件中。静态数据未加密。逻辑删除无法保证副本、WAL、备份和物理介质中的数据已被擦除。应限制磁盘使用、访问和保留时间。
 - 撤销凭据会拒绝新请求。Linux 强制模式还会终止由该凭据发放的活跃租约。其他同主体凭据只能按自身权限发起后续命令。紧急情况下按[处置指南](docs/operations/host.md)执行 `pool-pause`，它覆盖全部全局租约，保留私有任务。

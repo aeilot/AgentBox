@@ -143,7 +143,7 @@ fn validate_profile(
         ));
     }
     match profile.reuse {
-        Reuse::Global | Reuse::Fresh if !identity.global || !cfg.pool_enabled() => {
+        Reuse::Global | Reuse::Fresh if !identity.allows(cfg.pool) || !cfg.pool_admitting() => {
             Err(Error::denied())
         }
         Reuse::Fresh if cfg.pool.max_resets != 0 => Err(Error::new(

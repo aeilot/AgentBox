@@ -54,7 +54,8 @@ pub fn pool_status(state: &Path) -> Result<Value> {
     let seq = count(&conn, "SELECT coalesce(max(seq),0) FROM audit")?;
     Ok(json!({
         "checked_ms":now,"writer_locked":writer_locked,
-        "paused":crate::config::pool_paused(state),"strategy":config["strategy"],
+        "paused":crate::config::pool_paused(state),"draining":crate::config::pool_draining(state),
+        "strategy":config["strategy"],
         "target":config["warm_target"],"capacity":config["capacity"],
         "states":states,"oldest_transition_ms":oldest,
         "max_live_generation":generation,"max_snapshot_resets":config["max_resets"],
@@ -147,6 +148,7 @@ pub fn inspect(state: &Path) -> Result<Value> {
     Ok(
         json!({"checked_ms":now_ms(),"ledger":"ok","slots":slots,"states":by_state,
         "pooled_slots":pooled,"snapshot_slots":snapshots,"pool_paused":crate::config::pool_paused(state),
+        "pool_draining":crate::config::pool_draining(state),
         "storage_available_mib":crate::config::free_mib(state)?,
         "reserved_mib":total,"groups_mib":charged,"pool_mib":total-charged,
         "created":created,"destroyed":retired,"reset_verified":resets,

@@ -17,7 +17,7 @@ mod validate;
 mod vm;
 
 use clap::Parser;
-use config::{Action, Cli, Identity};
+use config::{Action, Cli, Identity, PoolAction};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn now_ms() -> i64 {
@@ -36,13 +36,23 @@ async fn main() -> anyhow::Result<()> {
             principal,
             out,
             global,
-        } => config::provision(&state_dir, Identity { principal, global }, &out),
+            allow_snapshot_reuse,
+        } => config::provision(
+            &state_dir,
+            Identity {
+                principal,
+                global,
+                snapshot: allow_snapshot_reuse,
+            },
+            &out,
+        ),
         Action::Revoke {
             state_dir,
             token_file,
         } => config::revoke(&state_dir, &token_file),
-        Action::PoolPause { state_dir } => config::change_pool(&state_dir, true),
-        Action::PoolResume { state_dir } => config::change_pool(&state_dir, false),
+        Action::PoolDrain { state_dir } => config::change_pool(&state_dir, PoolAction::Drain),
+        Action::PoolPause { state_dir } => config::change_pool(&state_dir, PoolAction::Pause),
+        Action::PoolResume { state_dir } => config::change_pool(&state_dir, PoolAction::Resume),
         Action::PoolStatus { state_dir } => {
             println!("{}", inspect::pool_status(&state_dir)?);
             Ok(())
@@ -57,7 +67,7 @@ async fn main() -> anyhow::Result<()> {
             println!(
                 "{}",
                 serde_json::json!({"image":cfg.image.digest,"policy":cfg.policy,"accel":cfg.image.accel,
-                "dev":!cfg.image.hardened,"cgroups":cfg.cgroup.is_some(),"global":cfg.pool_enabled(),
+                "dev":!cfg.image.hardened,"cgroups":cfg.cgroup.is_some(),"global":cfg.pool_admitting(),
                 "pool_strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,
                 "landlock_scoped":cfg.image.scoped,
                 "max_snapshot_resets":cfg.pool.max_resets,

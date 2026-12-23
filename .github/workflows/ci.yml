@@ -141,6 +141,14 @@ jobs:
             sleep 0.2
           done
           test -e "$trial/pooled"
+          agentbox_operator pool-drain --state-dir "$state"
+          for _ in {1..100}; do
+            if test -e "$trial/draining" || ! jobs -pr | grep -qx "$client"; then break; fi
+            sleep 0.2
+          done
+          test -e "$trial/draining"
+          agentbox_operator pool-status --state-dir "$state" \
+            | jq -e '.draining and .paused == false and .states.leased == 1'
           agentbox_operator pool-pause --state-dir "$state"
           wait "$client"
           for _ in {1..60}; do
@@ -155,7 +163,7 @@ jobs:
             sleep 0.5
           done
           agentbox_operator pool-status --state-dir "$state" \
-            | jq -e '.writer_locked and .strategy == "replace" and .states.ready == 1 and .paused == false'
+            | jq -e '.writer_locked and .strategy == "replace" and .states.ready == 1 and .paused == false and .draining == false'
 
   endurance:
     if: github.event_name == 'workflow_dispatch'

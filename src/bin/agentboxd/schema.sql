@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS supervisor (
     cgroup TEXT NOT NULL,
     boot TEXT NOT NULL
 ) STRICT;
+CREATE INDEX IF NOT EXISTS pool_epochs ON audit(seq) WHERE kind='pool_resume_fence';
 CREATE INDEX IF NOT EXISTS policy_starts ON audit(seq) WHERE kind='start';
 CREATE INDEX IF NOT EXISTS live_agent ON agents(gid, phase, closed_ms);
 CREATE INDEX IF NOT EXISTS recent_close ON agents(gid, closed_ms) WHERE closed_ms IS NOT NULL;

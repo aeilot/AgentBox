@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | 单次租用全局池 | 独立 `pooled` 调度资格，后台补货与退避，严格 `fresh` 模式 | [策略测试](../tests/policies.py)、[双模式迁移](../tests/pipeline.py) |
 | 同机跨组交接 | 首次挑战前封存，工作副本隔离，换代、帧校验与有限次恢复 | [故障测试](../tests/faults.py)、[Guest 测试](../tests/test_guest.py) |
-| 控制面离线处置 | 独立守卫、凭据撤销、紧急暂停、核实销毁后才能恢复 | [运维手册](operations/host.md)、[系统服务测试](../tests/installed_pool.py) |
+| 控制面离线处置 | 独立守卫、快照授权、凭据撤销、计划排空、紧急暂停、核实销毁后才能恢复 | [运维手册](operations/host.md)、[系统服务测试](../tests/installed_pool.py) |
 | 容量与核算 | 存储低水位、可恢复 CPU 终值、增量审计导出和库存状态 | [账本事务](../src/bin/agentboxd/tests.rs)、[持续对账](../tests/evidence.py) |
 | 证据与风险 | 双架构构建，公告与锁文件核对，带资源预算的 KVM 长稳测试 | [内部隔离审计](isolation-audit.md)、[验收方法](endurance.md) |
 

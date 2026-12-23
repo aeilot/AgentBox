@@ -143,14 +143,21 @@ impl Runtime {
             return Err(Error::new("StoragePressure", "host storage below watermark").into());
         }
         let result = match r.command {
-            Info => Response::Ok(
-                json!({"version":wire::VERSION,"image":self.cfg.image.digest,
-                "arch":self.cfg.image.arch,"accel":self.cfg.image.accel,"dev":!self.cfg.image.hardened,
-                "enforced":self.cfg.cgroup.is_some(),"slot_memory_mib":self.cfg.slot_mib,
-                "landlock_scoped":self.cfg.image.scoped,
-                "global":self.cfg.pool_enabled() && who.global,
-                "pool_strategy":if self.cfg.pool_enabled() && who.global {self.cfg.pool.strategy()} else {"off"}}),
-            ),
+            Info => {
+                let global = who.allows(self.cfg.pool) && self.cfg.pool_admitting();
+                Response::Ok(json!({
+                    "version": wire::VERSION,
+                    "image": self.cfg.image.digest,
+                    "arch": self.cfg.image.arch,
+                    "accel": self.cfg.image.accel,
+                    "dev": !self.cfg.image.hardened,
+                    "enforced": self.cfg.cgroup.is_some(),
+                    "slot_memory_mib": self.cfg.slot_mib,
+                    "landlock_scoped": self.cfg.image.scoped,
+                    "global": global,
+                    "pool_strategy": if global { self.cfg.pool.strategy() } else { "off" },
+                }))
+            }
             Groups => Response::Ok(db.read(|db| store::groups(db, owner))?),
             Create {
                 name,
@@ -236,7 +243,7 @@ impl Runtime {
                 let s = db.write(|db| {
                     store::group(db, owner, &group, true)?;
                     let slot = store::current(db, &group, &agent)?;
-                    if slot.pooled && (!who.global || !self.cfg.pool_enabled()) {
+                    if slot.pooled && (!who.allows(self.cfg.pool) || !self.cfg.pool_enabled()) {
                         return Err(Error::denied().into());
                     }
                     if key.cached(db)?.is_some() {

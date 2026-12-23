@@ -144,6 +144,15 @@ pub fn find_lease(db: &Connection, group: &str, agent: &str) -> Result<Slot> {
     .optional()?
     .ok_or_else(|| Error::stale().into())
 }
+/// A resume completed while a request was asleep invalidates that request.
+pub fn pool_epoch(db: &Connection) -> Result<u64> {
+    Ok(db.query_row(
+        "SELECT coalesce(max(seq), 0) FROM audit WHERE kind='pool_resume_fence'",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn audit(db: &Connection, kind: &str, details: Value) -> Result<()> {
     db.execute(
         "INSERT INTO audit(ts_ms,kind,details) VALUES(?,?,?)",

@@ -73,6 +73,7 @@ class Host:
             self.args += ["--cgroup-root", args.cgroup_root]
         if args.dev:
             self.args += ["--dev"]
+        self.snapshot = pool
         if pool:
             self.args += ["--allow-snapshot-reuse"]
         if target:
@@ -89,7 +90,9 @@ class Host:
             vcpus=1,
         )
 
-    def provision(self, name, allow=True, *, principal=None):
+    def provision(self, name, allow=True, *, principal=None, snapshot=None):
+        if snapshot is None:
+            snapshot = allow and self.snapshot
         subprocess.run(
             [
                 self.daemon,
@@ -101,7 +104,8 @@ class Host:
                 "--out",
                 self.root / name,
             ]
-            + (["--global"] if allow else []),
+            + (["--global"] if allow else [])
+            + (["--allow-snapshot-reuse"] if snapshot else []),
             check=True,
         )
         return self.client(name)

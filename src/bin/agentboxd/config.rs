@@ -32,6 +32,9 @@ pub enum Action {
         /// Allow this credential to request the host's cross-group pool.
         #[arg(long)]
         global: bool,
+        /// Also permit the snapshot strategy. A global-only grant is single-use only.
+        #[arg(long, requires = "global")]
+        allow_snapshot_reuse: bool,
     },
     /// Remove a credential. On hardened Linux its active leases are fenced too.
     Revoke {
@@ -39,6 +42,11 @@ pub enum Action {
         state_dir: PathBuf,
         #[arg(long)]
         token_file: PathBuf,
+    },
+    /// Block new pool admissions and retire inventory as existing leases finish.
+    PoolDrain {
+        #[arg(long)]
+        state_dir: PathBuf,
     },
     /// Fence all global slots, including active leases. Private slots keep running.
     PoolPause {
@@ -170,6 +178,9 @@ impl Pool {
 impl Config {
     pub fn pool_enabled(&self) -> bool {
         self.pool.configured() && !pool_paused(&self.state)
+    }
+    pub fn pool_admitting(&self) -> bool {
+        self.pool_enabled() && !pool_draining(&self.state)
     }
     pub fn storage_pressure(&self) -> Result<bool> {
         Ok(free_mib(&self.state)? < self.min_free_mib)
@@ -350,6 +361,15 @@ impl Options {
 pub struct Identity {
     pub principal: String,
     pub global: bool,
+    // Older grants have no snapshot consent. Never broaden them during an upgrade.
+    #[serde(default)]
+    pub snapshot: bool,
+}
+
+impl Identity {
+    pub fn allows(&self, pool: Pool) -> bool {
+        self.global && pool.configured() && (pool.max_resets == 0 || self.snapshot)
+    }
 }
 
 pub fn credential_id(token: &str) -> Result<[u8; 32]> {
@@ -405,6 +425,10 @@ fn new_private(path: &Path, data: &[u8]) -> Result<()> {
 }
 pub fn provision(state: &Path, identity: Identity, out: &Path) -> Result<()> {
     crate::validate::label(&identity.principal)?;
+    ensure!(
+        !identity.snapshot || identity.global,
+        "snapshot consent requires a global grant"
+    );
     let state = private(state)?;
     private(&state.join("credentials"))?;
     let token = format!("{}{}", id(), id());
@@ -425,16 +449,61 @@ pub fn revoke(state: &Path, token: &Path) -> Result<()> {
 }
 
 const PAUSED: &str = "pool.paused";
+const DRAINING: &str = "pool.draining";
 
-pub fn pool_paused(state: &Path) -> bool {
-    !matches!(fs::symlink_metadata(state.join(PAUSED)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+pub enum PoolAction {
+    Drain,
+    Pause,
+    Resume,
 }
 
-pub fn change_pool(state: &Path, pause: bool) -> Result<()> {
+fn marked(path: &Path) -> bool {
+    // Inaccessible is closed. Only ENOENT means the operator fence is absent.
+    !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+pub fn pool_paused(state: &Path) -> bool {
+    marked(&state.join(PAUSED))
+}
+
+pub fn pool_draining(state: &Path) -> bool {
+    marked(&state.join(DRAINING))
+}
+
+fn resume(state: &Path) -> Result<()> {
+    let db = rusqlite::Connection::open_with_flags(
+        state.join("ledger.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    db.busy_timeout(std::time::Duration::from_secs(5))?;
+    db.execute_batch("PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; BEGIN IMMEDIATE;")?;
+    let busy: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM slots WHERE pooled=1)",
+        [],
+        |r| r.get(0),
+    )?;
+    ensure!(
+        !busy,
+        "global reservations still present, wait for confirmed teardown"
+    );
+    // Rotate the admission epoch durably BEFORE lifting any fence. Even a
+    // pending request that missed both marker changes must not bind later.
+    // On failure the marker remains authoritative. Another resume is safe.
+    crate::store::audit(&db, "pool_resume_fence", serde_json::json!({}))?;
+    db.execute_batch("COMMIT")?;
+    for marker in [DRAINING, PAUSED] {
+        let path = state.join(marker);
+        if marked(&path) {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn change_pool(state: &Path, action: PoolAction) -> Result<()> {
     let state = private(state)?;
-    let marker = state.join(PAUSED);
-    // Pausing requires no database write. This lock only
-    // serializes operator commands. Resume also excludes allocator transactions.
+    // Closing must work offline and even with a read-only ledger. Only a
+    // resume needs SQLite. This lock serializes all operator commands.
     let lock = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -442,30 +511,19 @@ pub fn change_pool(state: &Path, pause: bool) -> Result<()> {
         .mode(0o600)
         .open(state.join("pool.lock"))?;
     lock.lock()?;
-    if pause {
-        if !marker.try_exists()? {
-            new_private(&marker, b"")?;
+    match action {
+        PoolAction::Pause if !pool_paused(&state) => new_private(&state.join(PAUSED), b"")?,
+        PoolAction::Drain if !pool_paused(&state) && !pool_draining(&state) => {
+            new_private(&state.join(DRAINING), b"")?
         }
-    } else if pool_paused(&state) {
-        let db = rusqlite::Connection::open_with_flags(
-            state.join("ledger.sqlite"),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
-        )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        db.execute_batch("BEGIN IMMEDIATE; PRAGMA trusted_schema=OFF;")?;
-        let busy: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM slots WHERE pooled=1)",
-            [],
-            |r| r.get(0),
-        )?;
-        ensure!(
-            !busy,
-            "global reservations still present, wait for confirmed teardown"
-        );
-        fs::remove_file(&marker)?;
-        db.execute_batch("COMMIT")?;
+        PoolAction::Resume if pool_paused(&state) || pool_draining(&state) => resume(&state)?,
+        _ => (),
     }
     fs::File::open(&state)?.sync_all()?;
-    println!("pool_paused={}", pool_paused(&state));
+    println!(
+        "pool_paused={} pool_draining={}",
+        pool_paused(&state),
+        pool_draining(&state)
+    );
     Ok(())
 }

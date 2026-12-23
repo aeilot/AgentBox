@@ -183,7 +183,7 @@ impl Runtime {
     }
 
     fn stock(&self, db: &rusqlite::Connection, count: usize, automatic: bool) -> Result<Vec<Slot>> {
-        if !self.cfg.pool_enabled() {
+        if !self.cfg.pool_admitting() {
             return Err(Error::denied().into());
         }
         if self.queue.waiting_private() || !self.boot_delay(true).available() {
@@ -233,7 +233,7 @@ impl Runtime {
     /// request by allocating a VM on that request's admission path.
     pub fn replenish(self: &Arc<Self>) -> Result<()> {
         let target = self.cfg.pool.target;
-        if target == 0 || !self.cfg.pool_enabled() || self.cfg.storage_pressure()? {
+        if target == 0 || !self.cfg.pool_admitting() || self.cfg.storage_pressure()? {
             return Ok(());
         }
         let slots = self.db.write(|db| {
@@ -280,18 +280,20 @@ impl Runtime {
 
     fn authorize_batch(&self, b: &Batch<'_>) -> Result<()> {
         let who = super::config::authenticate(&self.cfg.state, b.token)?;
-        if who.principal != b.owner || (b.pooled && (!who.global || !self.cfg.pool_enabled())) {
+        if who.principal != b.owner
+            || (b.pooled && (!who.allows(self.cfg.pool) || !self.cfg.pool_admitting()))
+        {
             return Err(Error::denied().into());
         }
         Ok(())
     }
 
-    fn choose(&self, b: &Batch<'_>, ticket: &Waiting<'_>) -> Result<Decision> {
+    fn choose(&self, b: &Batch<'_>, ticket: &Waiting<'_>, epoch: u64) -> Result<Decision> {
         if self.cfg.storage_pressure()? {
             return Err(Error::new("StoragePressure", "host storage below watermark").into());
         }
         self.db.write(|db| {
-            if b.pooled && !self.cfg.pool_enabled() {
+            if b.pooled && (!self.cfg.pool_admitting() || store::pool_epoch(db)? != epoch) {
                 return Err(Error::denied().into());
             }
             let count = b.names.len();
@@ -408,12 +410,13 @@ impl Runtime {
                 .validate_status(&a.slot, &status, "leased", Some(&a.agent))?;
             ensure!(status.until_ms == Some(expires), "wrong cutoff");
         }
-        self.authorize_batch(b)?;
-        ensure!(expires > now_ms(), "expired before commit");
-        self.db
-            .write(|db| store::activate(db, b.key, b.group, bindings, expires))
+        self.db.write(|db| {
+            self.authorize_batch(b)?;
+            ensure!(expires > now_ms(), "expired before commit");
+            store::activate(db, b.key, b.group, bindings, expires)
+        })
     }
-    async fn wait_for_batch(self: &Arc<Self>, b: &Batch<'_>) -> Result<Response> {
+    async fn wait_for_batch(self: &Arc<Self>, b: &Batch<'_>, epoch: u64) -> Result<Response> {
         if b.names.len() > self.cfg.slots {
             return Err(Error::capacity().into());
         }
@@ -429,7 +432,7 @@ impl Runtime {
             }
             self.authorize_batch(b)?;
             let changed = self.changed.notified();
-            match self.choose(b, &ticket)? {
+            match self.choose(b, &ticket, epoch)? {
                 Decision::Wait => (),
                 Decision::Launch(slots) => {
                     for slot in slots {
@@ -472,17 +475,21 @@ impl Runtime {
         }
     }
     pub async fn admit(self: &Arc<Self>, b: Batch<'_>) -> Result<Response> {
+        let mut epoch = 0;
         if let Some(response) = self.db.write(|db| {
             if let Some(cached) = b.key.cached(db)? {
                 return Ok(Some(cached));
             }
             store::check_budget(db, b.owner, b.group, b.names, self.cfg.slot_mib)?;
+            if b.pooled {
+                epoch = store::pool_epoch(db)?;
+            }
             b.key.begin(db)?;
             Ok(None)
         })? {
             return Ok(response);
         }
-        match self.wait_for_batch(&b).await {
+        match self.wait_for_batch(&b, epoch).await {
             Ok(response) => Ok(response),
             Err(e) => {
                 let response = super::server::failure(e);

@@ -1,6 +1,6 @@
 //! Reconciliation and VM lifecycle. Never hold a ledger transaction over an await.
 use crate::{
-    config::Config,
+    config::{self, Config},
     host, now_ms,
     shim::Control,
     store::{self, Slot, Store},
@@ -177,7 +177,7 @@ impl Runtime {
         ensure!(s.until_ms.is_none(), "retained lease cutoff");
         let cpu = self.cfg.cpu(slot)?;
         let reset = slot.reusable
-            && self.cfg.pool_enabled()
+            && self.cfg.pool_admitting()
             && slot.generation < self.cfg.pool.max_resets
             && !self.cfg.storage_pressure()?;
         let resetting = self.db.write(|db| {
@@ -273,13 +273,17 @@ impl Runtime {
         let slots = self.db.write(|db| {
             let mut inventory = store::slots(db)?;
             let paused = !self.cfg.pool_enabled();
+            let draining = config::pool_draining(&self.cfg.state);
             for slot in &mut inventory {
                 // Operator fences and normal idle expiry are retirements. Mark
                 // them before the first await so they cannot be bound again.
                 let idle = slot.state == "ready"
                     && now_ms().saturating_sub(slot.changed_ms)
                         >= i64::from(self.cfg.idle_s) * 1000;
-                if slot.state != "retiring" && ((slot.pooled && paused) || idle) {
+                // Maintenance admits no more work. Let live leases finish and
+                // in-flight preparations settle before reclaiming the VM.
+                let fenced = slot.pooled && (paused || (draining && slot.state == "ready"));
+                if slot.state != "retiring" && (fenced || idle) {
                     store::retire(db, &slot.id)?;
                     *slot = store::slot(db, &slot.id)?;
                 }

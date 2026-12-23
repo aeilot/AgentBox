@@ -29,7 +29,16 @@ async def main(directory):
             await stream.write(b"before")
             assert await read_exact(stream.stdout, 6) == b"before"
         (directory / "pooled").touch(exist_ok=False)
-        # The operator issues pool-pause in a separate systemd unit.
+        # An operator in a different unit drains first, then escalates to
+        # an emergency pause after this client confirms both streams work.
+        async with asyncio.timeout(20):
+            while (await pooled.info())["global"]:  # noqa: ASYNC110 - external service
+                await asyncio.sleep(0.05)
+        await expect("PermissionDenied", b.spawn("during", **profile))
+        for stream in (cat, pending):
+            await stream.write(b"drain")
+            assert await read_exact(stream.stdout, 5) == b"drain"
+        (directory / "draining").touch(exist_ok=False)
         async with asyncio.timeout(20):
             try:
                 await pending.wait()
@@ -50,7 +59,7 @@ async def main(directory):
     finally:
         await a.delete(force=True)
         await b.delete(force=True)
-    print("PASS  cross-UID installed global pool fence, private execution preserved")
+    print("PASS  cross-UID maintenance then emergency pool fence, private execution preserved")
 
 
 if __name__ == "__main__":

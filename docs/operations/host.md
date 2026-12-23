@@ -85,7 +85,7 @@ target/release/agentboxd audit --state-dir .run/state --after 0
 AGENTBOX_POOL_FLAG="--warm-target 3 --min-free-mib 1024"
 ```
 
-这会启用单次租用池。为允许的主体通过 `provision --global` 各自签发令牌，应用使用 `reuse="fresh"`。只有在受控信任域需要验证同一台 VM 跨组使用时，才使用下列替代配置及 `reuse="global"`。
+这会启用单次租用池。为允许的主体通过 `provision --global` 各自签发令牌，应用使用 `reuse="fresh"`。只有在受控信任域需要验证同一台 VM 跨组使用时，才使用下列替代配置及 `reuse="global"`。另为审批通过的主体使用 `provision --global --allow-snapshot-reuse` 签发专用凭据。仅带 `--global` 的凭据及历史凭据不能申请快照池，也不能在同主体的快照租约上发起执行。
 
 ```sh
 AGENTBOX_POOL_FLAG="--warm-target 3 --allow-snapshot-reuse --max-snapshot-resets 1000 --min-free-mib 2048"
@@ -106,9 +106,10 @@ agentboxd inspect --state-dir "$state"
 `pool-status` 只看全局实例和最近 1,000 条宿主事件，报告配置、写锁、状态分布、过渡耗时、最高代次、占额、可用磁盘和近期隔离事件。`writer_locked` 只说明有持锁者，须结合 `client.info()`、工作负载探针和系统服务状态判断健康。`inspect` 对全库执行一致性检查，包括私有实例。
 
 - `storage_pressure=true`、`unknown_intervals>0`、`quarantines_last_1000_events>0` 或过渡长期不结束时检查日志与审计。先查根因，再决定是否恢复。磁盘压力时优先扩容或清理无关文件，保留数据库、WAL、实例目录和凭据。现有实例在退役结算前仍然占额。
+- `agentboxd pool-drain --state-dir "$state"` 用于计划维护。它拒绝新申请、停止补货并清退空闲库存。现有全局租约可以继续执行直到主动归还或原截止时间。私有执行不受影响。在 `pool-status` 中检查 `draining=true` 并等到 `reserved_mib=0`。若要升级整个服务，另需阻止私有任务提交并确认 `inspect.slots=0`。
 - `agentboxd pool-pause --state-dir "$state"` 是紧急停止，会终止所有全局租约，拒绝新申请并阻止补货。标志持久化在私有目录。守卫约每 100 ms 检查一次，不提供硬实时响应承诺。离线时重新启动同版本服务完成账本核对和闲置实例清理。私有任务继续执行。
-- 确认 `paused=true`、全局 `reserved_mib=0`、故障已解决后，执行 `agentboxd pool-resume --state-dir "$state"`。命令在写事务内检查遗留实例，存在任一全局占额时拒绝。恢复不会复活旧租约。再次检查库存、权限和有效任务。
-- 计划维护时先停上游提交、等待任务自行归还，再暂停全局池。请勿把紧急暂停当作优雅排空。可在停服前确认 `inspect.slots=0`。
+- 在排空或暂停状态下，确认全局 `reserved_mib=0`、维护结束或故障已解决后，执行 `agentboxd pool-resume --state-dir "$state"`。命令在写事务内检查遗留实例，存在任何全局占额时拒绝。先持久化新的准入序号，再清除两个标志。若持久化失败，修复后可重试。恢复不会复活旧租约和之前排队的申请。再次检查 `paused=false`、`draining=false`、库存、权限和有效任务。
+- 排空与紧急暂停均能在 Daemon 离线时生效，处理剩余空闲库存仍需在线对账。两者同时为真时紧急暂停优先，执行排空不会撤销暂停。确认状态目录可写，无法创建标志时应由管理员使用宿主机的服务控制手段停止执行。
 
 ## 审计与恢复
 

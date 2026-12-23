@@ -20,6 +20,22 @@ async def eventually(predicate, limit=60):
             await asyncio.sleep(0.06)
 
 
+def maintenance_cycle(host):
+    # Hold the writer until the temporary daemon has stopped. It must
+    # never freeze while holding the transaction that resume needs.
+    with closing(sqlite3.connect(host.db / "ledger.sqlite", isolation_level=None)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        host.proc.send_signal(signal.SIGSTOP)
+        try:
+            _, status = os.waitpid(host.proc.pid, os.WUNTRACED)
+            assert os.WIFSTOPPED(status)
+            db.execute("ROLLBACK")
+            for action in ("pool-drain", "pool-resume"):
+                subprocess.run([host.daemon, action, "--state-dir", host.db], check=True, timeout=8)
+        finally:
+            host.proc.send_signal(signal.SIGCONT)
+
+
 async def pending_admissions(host):
     def pending():
         uri = (host.db / "ledger.sqlite").as_uri() + "?mode=ro"
@@ -41,6 +57,17 @@ async def pending_admissions(host):
         check=True,
     )
     await expect("PermissionDenied", request)
+
+    # A sleeping admission can miss a fast close/open cycle. Freeze just
+    # our disposable control process so it only observes the resumed state.
+    queued = await project(host, "queued")
+    request = asyncio.create_task(queued.spawn("r", **opts))
+    await eventually(pending)
+    await asyncio.to_thread(maintenance_cycle, host)
+    await expect("PermissionDenied", request)
+    await expect("PermissionDenied", queued.spawn("r", **opts))
+    await queued.delete()
+    print("PASS  request missing an entire maintenance window cannot bind on resume")
 
     waiting = await project(host, "waiting")
     request = asyncio.create_task(waiting.spawn("r", **opts))

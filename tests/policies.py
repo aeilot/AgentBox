@@ -65,17 +65,68 @@ async def stop_refill(host):
 
 async def rotation(host):
     group = await project(host, "rotate")
+    single_use = host.provision("fresh", principal="rotate", snapshot=False)
+    assert not (await single_use.info())["global"]
+    restricted = await Group.open(group.id, client=single_use)
+    await expect("PermissionDenied", restricted.prewarm(count=1, **host.profile))
+    await expect("PermissionDenied", restricted.spawn("denied", **host.profile))
     await expect("IsolationUnavailable", group.spawn("s", image=host.digest, reuse="fresh"))
     await group.prewarm(count=1, **host.profile)
     for i in range(2):
         agent = await group.spawn("s", warm="required", **host.profile)
+        await expect("PermissionDenied", (await restricted.agent(agent.id)).exec(["id"]))
         await isolation([agent], i == 0)
         await agent.stop()
         report = await group.wait_reclaimed(agent.batch_id)
         assert (report.reset_verified, report.destroyed) == (1 - i, i)
     assert len(rows(host, "prepared")) == 1 and host.inspect()["slots"] == 0
     await group.delete()
-    print("PASS  fresh-only rule rejects snapshots and generation limit retires the original VM")
+    print("PASS  fresh-only credentials and profiles reject snapshots, generation limit retires VM")
+
+
+async def maintenance(host):
+    """A planned drain must not revoke an already committed lease."""
+    first = await project(host, "active")
+    second = await project(host, "queued")
+    await eventually(lambda: host.pool_status()["states"] == {"ready": 2})
+    spec = dict(host.profile, warm="required")
+    active = await first.spawn("existing", **spec)
+    stream = await active.exec(["cat"])
+    await stream.write(b"before\n")
+    assert await read_exact(stream.stdout, 7) == b"before\n"
+    host.crash()
+    try:
+        operator(host, "pool-drain")
+        status = host.pool_status()
+        assert status["draining"] and not status["paused"] and not status["writer_locked"]
+        assert b"reservations still present" in operator(host, "pool-resume", success=False)
+        await stream.write(b"during\n")
+        assert await read_exact(stream.stdout, 7) == b"during\n"
+    finally:
+        await asyncio.to_thread(host.start)
+    await eventually(lambda: host.pool_status()["states"] == {"leased": 1})
+    assert not (await host.client("queued").info())["global"]
+    await expect("PermissionDenied", second.prewarm(count=1, **host.profile))
+    await expect("PermissionDenied", second.spawn("queued", **spec))
+    await stream.close_stdin()
+    assert (await stream.collect()).code == 0
+    assert (await active.run(["id"])).code == 0
+    private = await second.spawn("private", image=host.digest)
+    await active.stop()
+    assert (await first.wait_reclaimed(active.batch_id)).destroyed == 1
+    assert not host.pool_status()["states"]
+    assert host.inspect()["slots"] == 1 and not rows(host, "reset_ok")
+    operator(host, "pool-resume")
+    assert not host.pool_status()["draining"]
+    assert (await private.run(["id"])).code == 0
+    pooled = await second.spawn("after", **spec)
+    assert rows(host, "bind")[0]["slot"] != rows(host, "bind")[-1]["slot"]
+    await asyncio.gather(private.stop(), pooled.stop())
+    assert (await second.wait_reclaimed(pooled.batch_id)).reset_verified == 1
+    await first.delete()
+    await second.delete()
+    assert len(rows(host, "pool_resume_fence")) == 1 and not rows(host, "quarantine")
+    print("PASS  offline maintenance preserves active and private work, retires warm inventory")
 
 
 async def low_space(host):
@@ -176,6 +227,8 @@ def main():
         asyncio.run(stop_refill(host))
     with Host(args, slots=1, max_resets=1) as host:
         asyncio.run(rotation(host))
+    with Host(args, slots=2, target=2) as host:
+        asyncio.run(maintenance(host))
     with Host(args, slots=1, target=1) as host:
         asyncio.run(low_space(host))
     if not args.dev:

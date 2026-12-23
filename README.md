@@ -65,7 +65,7 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
 
 ![两组先后领取三台独占 MicroVM。宿主在撤权后选择单次销毁补建或原机快照重置，核实交接再授权。](docs/architecture.svg)
 
-宿主管理员为一台机器选定池策略。客户端可进一步收紧要求。全局库存要求凭据带 `--global`，私有执行保持独立。
+宿主管理员为一台机器选定池策略。客户端可进一步收紧要求。全局库存需要 `--global` 凭据。使用快照时，服务启动和凭据签发都要加上 `--allow-snapshot-reuse`。私有执行保持独立。
 
 | 宿主配置 | SDK 请求 | 租期结束 |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
 | `--warm-target 3` | `reuse="fresh"` | 只发放从未租出的 VM。旧实例销毁，后台按目标补货 |
 | `--warm-target 3 --allow-snapshot-reuse` | `reuse="global"` | 恢复租前封存的原始基线，验证新身份和代次，达到上限后轮换 |
 
-`warm="required"` 只等待合格库存。`global` 接受宿主选定的策略，`fresh` 拒绝可能复用旧实例的池。管理员可用 `pool-pause` 紧急停止全局租约，私有执行不受影响。操作步骤见[宿主指南](docs/operations/host.md)。
+`warm="required"` 只等待合格库存。`global` 接受宿主选定的策略，`fresh` 拒绝可能复用旧实例的池。维护时用 `pool-drain` 停止新申请并等待现有租约结束。紧急时用 `pool-pause` 撤销全局租约。两者都保留私有执行。操作步骤见[宿主指南](docs/operations/host.md)。
 
 | 阶段 | 承担额度 | 允许的操作 |
 | --- | --- | --- |

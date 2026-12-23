@@ -51,12 +51,12 @@ async def run_batch(client, digest, run_id, prewarm=False):
 | --- | --- |
 | `reuse="none"`，`warm="prefer"` | 默认。只接受从未投入使用的实例，归还后销毁 |
 | `reuse="fresh"`，`warm="prefer"` | 使用从未出租的全局实例，允许在容量内创建。只接受 `replace` |
-| `reuse="fresh"`，`warm="required"` | 只等单次租用的已验证库存。快照策略返回 `IsolationUnavailable` |
+| `reuse="fresh"`，`warm="required"` | 只等单次租用的已验证库存。已获快照许可时仍拒绝快照策略，返回 `IsolationUnavailable` |
 | `reuse="global"`，`warm="prefer"` | 允许合格的全局实例，也可创建新实例。要求宿主和凭据有权限 |
 | `reuse="global"`，`warm="required"` | 只等候合格就绪实例。不会因超时触发冷启动 |
 | `reuse="none"`，`warm="required"` 或提交预热 | 返回 `InvalidInput` |
 
-`client.info()` 的 `pool_strategy` 为 `off`、`replace` 或 `snapshot`。未授权或暂停时只返回 `off`。`landlock_scoped` 表示配置要求 Linux 信号和抽象套接字隔离域。服务能力只能用于预检，申请时仍须填写隔离要求。要复现原机交接，在已启用快照的专用主机上将示例的 `fresh` 改为 `global`。
+`client.info()` 的 `pool_strategy` 为 `off`、`replace` 或 `snapshot`。未授权、排空或暂停时只返回 `off`。排空期间已发放的租约仍可执行命令。快照池要求签发凭据时显式指定 `--global --allow-snapshot-reuse`。无此授权时，预热、发租和执行均返回 `PermissionDenied`。`landlock_scoped` 表示配置要求 Linux 信号和抽象套接字隔离域。服务能力只能用于预检，申请时仍须填写隔离要求。要复现原机交接，在已启用快照的专用主机上将示例的 `fresh` 改为 `global`。
 
 Linux 强制模式中，撤销发租凭据会终止它发放的现有租约，包括同主体其他凭据在该租约上打开的流。撤销仅用于后续命令的另一张凭据不会撤销原租约。已授权执行可能因暂停、撤证、超时或故障中断。请以终态回执和应用幂等性处理结果未知。
 

@@ -489,6 +489,62 @@ fn keys_are_scoped_to_subject_object_and_request_body() -> Result<()> {
 }
 
 #[test]
+fn maintenance_cannot_weaken_a_pause_or_reopen_a_live_pool() -> Result<()> {
+    use config::{PoolAction::*, change_pool, pool_draining, pool_paused};
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, db) = database()?;
+    let root = dir.path();
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+    let slot = db.write(|db| add_slot(db, true, false, "policy", 768))?;
+    assert_eq!(db.read(pool_epoch)?, 0);
+    change_pool(root, Drain)?;
+    assert!(pool_draining(root) && !pool_paused(root));
+    change_pool(root, Pause)?;
+    change_pool(root, Drain)?;
+    assert!(pool_paused(root));
+    assert!(change_pool(root, Resume).is_err());
+    assert!(pool_paused(root));
+    assert_eq!(db.read(pool_epoch)?, 0);
+    db.write(|db| {
+        retire(db, &slot.id)?;
+        destroyed(db, &slot.id)?;
+        add_slot(db, false, false, "policy", 768)?;
+        Ok(())
+    })?;
+    change_pool(root, Resume)?;
+    assert!(!pool_draining(root) && !pool_paused(root));
+    let epoch = db.read(pool_epoch)?;
+    assert!(epoch > 0);
+    change_pool(root, Resume)?;
+    assert_eq!(db.read(pool_epoch)?, epoch);
+    drop(db);
+    let reopened = Store::open(&root.join("ledger.sqlite"))?;
+    assert_eq!(reopened.read(pool_epoch)?, epoch);
+    Ok(())
+}
+
+#[test]
+fn changing_host_strategy_does_not_upgrade_existing_grants() -> Result<()> {
+    let mut identity: config::Identity =
+        serde_json::from_str(r#"{"principal":"team","global":true}"#)?;
+    let single_use = config::Pool {
+        target: 3,
+        max_resets: 0,
+    };
+    let snapshots = config::Pool {
+        target: 3,
+        max_resets: 1000,
+    };
+    assert!(identity.allows(single_use));
+    assert!(!identity.allows(snapshots));
+    identity.snapshot = true;
+    assert!(identity.allows(single_use) && identity.allows(snapshots));
+    identity.global = false;
+    assert!(!identity.allows(single_use) && !identity.allows(snapshots));
+    Ok(())
+}
+
+#[test]
 fn credentials_are_private_revocable_and_not_stored_as_plaintext() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempdir()?;
@@ -499,6 +555,7 @@ fn credentials_are_private_revocable_and_not_stored_as_plaintext() -> Result<()>
         config::Identity {
             principal: "owner".into(),
             global: false,
+            snapshot: false,
         },
         &token,
     )?;
