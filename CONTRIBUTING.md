@@ -32,7 +32,7 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
   /usr/bin/python3 tests/run.py
 ```
 
-Select a specific suite by replacing `tests/run.py` with `tests/clients.py`, `tests/cli.py`, `tests/pipeline.py` or `tests/recovery.py`. To rehearse the upgrade, substitute `tests/upgrade.py --previous-daemon /absolute/path/to/old/agentboxd` with the 0.2 binary built from [2ccd422](https://github.com/aeilot/AgentBox/tree/2ccd422a8f14ddc38e811fd726d3473847a3ffdc). That revision uses the same guest protocol. Use isolated test storage and never supply a live ledger.
+Select a specific suite by replacing `tests/run.py` with `tests/clients.py`, `tests/cli.py`, `tests/pipeline.py` or `tests/recovery.py`. To rehearse the upgrade, substitute `tests/upgrade.py --previous-daemon /absolute/path/to/old/agentboxd --previous-image-dir /absolute/path/to/old/guest` with the 0.2 binary from [2ccd422](https://github.com/aeilot/AgentBox/tree/2ccd422a8f14ddc38e811fd726d3473847a3ffdc) or 1.0.0 and the matching protocol 4 guest. Add `--previous-sdk /absolute/path/to/v1/sdk/python` to run a 1.0.0 client against the new daemon. Use isolated test storage and never supply a live ledger.
 
 On Apple Silicon, `python3 tests/clients.py --dev --accel hvf` can run trusted functional examples after building the native guest and installing QEMU. Development mode cannot demonstrate Linux enforcement. The [CI workflow](.github/workflows/ci.yml) checks the packaged service on Linux and keeps longer endurance jobs manual.
 

@@ -117,7 +117,7 @@ class GuestScope(unittest.TestCase):
                 self.worker.handle(self.command | change)
         self.worker.launch.assert_not_called()
         self.worker.handle(self.command)
-        self.worker.launch.assert_called_once_with(["id"])
+        self.worker.launch.assert_called_once_with(["id"], {})
         with self.assertRaises(ValueError):
             self.worker.handle(self.command)
         self.worker.launch.assert_called_once()

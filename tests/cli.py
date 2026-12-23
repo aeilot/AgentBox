@@ -67,9 +67,13 @@ def main():
 
         info = control("info")
         assert info["version"] == 1
+        assert info["capabilities"]["exec_context"] == 1
         assert info["runtime_version"] in call("--version").stdout.decode()
         assert info["artifact_limits"]["object_bytes"] == 131072
         flags = ["--allow-dev"] if args.dev else []
+        for bad in (["--env", "KEY"], ["--env", "KEY=one", "--env", "KEY=two"]):
+            result = call("run", *flags, *bad, "--", "id", status=2)
+            assert b"KEY=one" not in result.stderr
         if args.dev:
             denied("IsolationUnavailable", "run", "--", "id")
         denied("IsolationUnavailable", "run", *flags, "--image", "wrong", "--", "id")
@@ -93,14 +97,20 @@ def main():
             gid,
             "--input",
             "-",
+            "--cwd",
+            "/workspace",
+            "--env",
+            "COLOR=blue=a",
+            "--env",
+            "EMPTY=",
             "--",
             "sh",
             "-c",
-            "cat; echo note >&2; exit 13",
+            'cat; echo "$PWD/$COLOR/${EMPTY-x}" >&2; exit 13',
             status=13,
             input_data=data,
         )
-        assert command.stdout == data and command.stderr == b"note\n"
+        assert command.stdout == data and command.stderr == b"/workspace/blue=a/\n"
         assert control("stats", gid)["agents"] == []
         assert call("run", *flags, "--", "printf", "ok").stdout == b"ok"
         assert [g["id"] for g in control("groups")] == [gid]

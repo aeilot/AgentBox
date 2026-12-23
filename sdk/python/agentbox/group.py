@@ -2,12 +2,12 @@
 
 import base64
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Sequence
 
-from .transport import AgentBoxError, Client, Completed, Execution, request_key
+from .transport import AgentBoxError, Client, Completed, Execution, request_key, require_capability
 
 
 def memory_mib(value: str | int) -> int:
@@ -194,19 +194,53 @@ class Agent:
     expires_ms: int
     batch_id: str | None
 
-    async def exec(self, argv: Sequence[str], *, timeout_s=60, request_id=None) -> Execution:
+    async def exec(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_s=60,
+        request_id=None,
+    ) -> Execution:
+        """Start a command with a lease-local working directory and one-shot environment."""
         if isinstance(argv, (str, bytes)):
             raise TypeError("argv must be a sequence of strings")
+        context = {}
+        if cwd is not None:
+            if not isinstance(cwd, str):
+                raise TypeError("cwd must be a string")
+            context["cwd"] = cwd
+        if env is not None:
+            if not isinstance(env, Mapping):
+                raise TypeError("env must be a string mapping")
+            values = dict(env)
+            if not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
+                raise TypeError("env must be a string mapping")
+            if values:
+                context["env"] = values
         cmd = dict(
             op="exec", group=self.group.id, agent=self.id, argv=list(argv), timeout_s=timeout_s
         )
+        if context:
+            require_capability(await self.group._client.info(), "exec_context")
+            cmd["context"] = context
         reply, reader, writer = await self.group._client._begin(cmd, request_key(request_id))
         return Execution(reply["execution"], reader, writer)
 
     async def run(
-        self, argv: Sequence[str], *, stdin=b"", timeout_s=60, request_id=None
+        self,
+        argv: Sequence[str],
+        *,
+        stdin=b"",
+        cwd: str | None = None,
+        env: Mapping[str, str] | None = None,
+        timeout_s=60,
+        request_id=None,
     ) -> Completed:
-        execution = await self.exec(argv, timeout_s=timeout_s, request_id=request_id)
+        execution = await self.exec(
+            argv, cwd=cwd, env=env, timeout_s=timeout_s, request_id=request_id
+        )
         await execution.write(stdin)
         await execution.close_stdin()
         return await execution.collect()

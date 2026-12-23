@@ -4,4 +4,4 @@ pub mod protocol;
 pub use client::{
     Agent, Artifact, Client, Completed, Execution, ExecutionInput, ExecutionOutput, Group,
 };
-pub use protocol::{Error, Profile, Result, Reuse, Warm, id as request_id};
+pub use protocol::{Error, ExecOptions, Profile, Result, Reuse, Warm, id as request_id};

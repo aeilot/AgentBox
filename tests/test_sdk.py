@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python"))
 
-from agentbox import AgentBoxError, Execution  # noqa: E402
+from agentbox import Agent, AgentBoxError, Execution  # noqa: E402
 from agentbox.group import memory_mib  # noqa: E402
 from agentbox.orchestration import _frames, _source, bind  # noqa: E402
 from agentbox.transport import MAX_FRAME, encode_frame, receive  # noqa: E402
@@ -37,6 +37,35 @@ class Writer:
 
 
 class Transport(unittest.IsolatedAsyncioTestCase):
+    async def test_exec_wire_and_unsupported_context(self):
+        async def start(command, request_id):
+            reader = asyncio.StreamReader()
+            reader.feed_data(encode_frame({"event": "exit", "code": 0}))
+            return {"execution": "e"}, reader, Writer()
+
+        client = SimpleNamespace(
+            info=AsyncMock(return_value={}), _begin=AsyncMock(side_effect=start)
+        )
+        agent = Agent(SimpleNamespace(id="g", _client=client), "a", "name", 0, None)
+        self.assertEqual((await agent.run(["id"], env={}, request_id="stable")).code, 0)
+        original = dict(op="exec", group="g", agent="a", argv=["id"], timeout_s=60)
+        client._begin.assert_awaited_once_with(original, "stable")
+        client.info.assert_not_called()
+        with self.assertRaises(AgentBoxError) as rejected:
+            await agent.exec(["id"], cwd="/workspace")
+        self.assertEqual(rejected.exception.code, "Unsupported")
+        client._begin.assert_awaited_once()
+        client.info.return_value = {"capabilities": {"exec_context": 1}}
+        ctx = {"cwd": "/workspace/src", "env": {"COLOR": "blue"}}
+        self.assertEqual((await agent.run(["id"], **ctx, request_id="ctx")).code, 0)
+        client._begin.assert_awaited_with(original | {"context": ctx}, "ctx")
+
+    async def test_env_is_a_string_mapping_without_coercion(self):
+        agent = Agent(SimpleNamespace(id="g"), "a", "name", 0, None)
+        for env in ({1: "red"}, {"COLOR": 1}, [("KEY", "value")], "", False):
+            with self.subTest(env=env), self.assertRaises(TypeError):
+                await agent.exec(["id"], env=env)
+
     def test_memory(self):
         for value in [0, -5, "512MB", "1.5GiB", False]:
             with self.assertRaises(ValueError):

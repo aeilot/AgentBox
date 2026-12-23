@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 · Unreleased
+
+- Pass a working directory and per-command environment through Python, Rust or the CLI.
+  Empty options preserve v1 request identity. An unsupported host rejects new semantics.
+- Rebuild both guest architectures for internal protocol 5. Drain old leases, back up
+  the ledger and change the daemon and guest pin together. See [the 1.1 guide](docs/1.1.md).
+
 ## 1.0.0 · 2026-12-23
 
 First packaged release for controlled, single-host Linux deployments. The public protocol remains at version 1. The ledger moves from schema 2 to 3.

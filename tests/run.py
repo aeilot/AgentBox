@@ -13,6 +13,7 @@ def main():
     for name in (
         "clients",
         "cli",
+        "context",
         "pipeline",
         "lifecycle",
         "accounting",

@@ -37,7 +37,60 @@ fn budget(cpu: u32, memory: u64) -> wire::Result<()> {
     )
 }
 
-pub fn request(cfg: &Config, identity: &Identity, r: &wire::Request) -> wire::Result<()> {
+fn command(argv: &[String], context: &wire::ExecOptions) -> wire::Result<()> {
+    check(
+        !argv.is_empty()
+            && argv.len() <= 256
+            && !argv[0].is_empty()
+            && !argv.iter().any(|s| s.contains('\0')),
+        "argv",
+    )?;
+    if let Some(cwd) = &context.cwd {
+        let mut parts = cwd.split('/');
+        check(
+            cwd.len() <= 4095
+                && parts.next() == Some("")
+                && parts.next() == Some("workspace")
+                && parts
+                    .all(|p| !matches!(p, "" | "." | "..") && p.len() <= 255 && !p.contains('\0')),
+            "cwd",
+        )?;
+    }
+    check(context.env.len() <= 32, "environment")?;
+    let mut bytes = 0;
+    for (key, value) in &context.env {
+        check(
+            (1..=64).contains(&key.len())
+                && !key.as_bytes()[0].is_ascii_digit()
+                && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && !matches!(key.as_str(), "HOME" | "PWD" | "OLDPWD" | "LANG")
+                && !["AGENTBOX_", "LD_", "DYLD_", "PYTHON", "LC_"]
+                    .iter()
+                    .any(|prefix| key.starts_with(prefix))
+                && value.len() <= 4096
+                && !value.contains('\0'),
+            "environment",
+        )?;
+        bytes += key.len() + value.len() + 2;
+    }
+    check(bytes <= 16 * 1024, "environment size")?;
+    let encoded = if context.is_empty() {
+        serde_json::to_vec(argv)
+    } else {
+        serde_json::to_vec(&(argv, context))
+    };
+    check(
+        encoded.is_ok_and(|v| v.len() <= wire::MAX_COMMAND),
+        "command size",
+    )
+}
+
+pub fn request(
+    cfg: &Config,
+    identity: &Identity,
+    r: &wire::Request,
+    context: &wire::ExecOptions,
+) -> wire::Result<()> {
     check(r.v == wire::VERSION, "protocol version")?;
     if !r.command.readonly() {
         key(r.id.as_deref().unwrap_or_default())?;
@@ -104,14 +157,7 @@ pub fn request(cfg: &Config, identity: &Identity, r: &wire::Request) -> wire::Re
         } => {
             handle(group)?;
             check((1..=3600).contains(timeout_s), "timeout")?;
-            check(
-                !argv.is_empty()
-                    && argv.len() <= 256
-                    && !argv[0].is_empty()
-                    && !argv.iter().any(|s| s.contains('\0'))
-                    && serde_json::to_vec(argv).is_ok_and(|v| v.len() <= wire::MAX_COMMAND),
-                "argv",
-            )?;
+            command(argv, context)?;
         }
         Reclaimed {
             batch, timeout_s, ..

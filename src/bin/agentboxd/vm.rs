@@ -16,7 +16,7 @@ use std::{
 
 const BASELINE: &str = "baseline.qcow2";
 const WORKING: &str = "vmm/state.qcow2";
-const GUEST_PROTOCOL: u32 = 4;
+const GUEST_PROTOCOL: u32 = 5;
 
 /// Bounded vocabulary for logging a failed handover without any frame contents.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

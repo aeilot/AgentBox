@@ -1,7 +1,7 @@
 //! One request per connection. Exec keeps that connection for framed binary I/O.
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const VERSION: u8 = 1;
@@ -109,11 +109,82 @@ impl Profile {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Request {
+pub struct Request<C = Command> {
     pub v: u8,
     pub token: String,
     pub id: Option<String>,
-    pub command: Command,
+    pub command: C,
+}
+
+/// One invocation only. No environment from the SDK process is copied.
+/// Deliberately does not implement Debug, to keep values out of diagnostics.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ExecOptions {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "directory"
+    )]
+    pub cwd: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "environment"
+    )]
+    pub env: BTreeMap<String, String>,
+}
+
+impl ExecOptions {
+    pub fn is_empty(&self) -> bool {
+        self.cwd.is_none() && self.env.is_empty()
+    }
+}
+
+// Explicit null and duplicate names must not silently revert to a default.
+fn directory<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+fn environment<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<BTreeMap<String, String>, D::Error> {
+    struct Entries;
+    impl<'de> serde::de::Visitor<'de> for Entries {
+        type Value = BTreeMap<String, String>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("distinct environment entries")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> std::result::Result<Self::Value, M::Error> {
+            let mut values = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if values.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate environment name"));
+                }
+            }
+            Ok(values)
+        }
+    }
+    d.deserialize_map(Entries)
+}
+
+/// Additive API v1 operations. Keep `Command` construction and exhaustive
+/// matches source-compatible for applications using the original Rust API.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ExtendedCommand {
+    Exec {
+        group: String,
+        agent: String,
+        argv: Vec<String>,
+        timeout_s: u32,
+        context: ExecOptions,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -355,6 +426,22 @@ mod tests {
                 r#"{"op":"exec","group":"g","agent":"a","argv":["id"],"timeout_s":10,"host":true}"#
             )
             .is_err()
+        );
+    }
+    #[test]
+    fn execution_options_are_strict_and_canonical() {
+        for bad in [
+            r#"{"env":{"COLOR":"red","COLOR":"blue"}}"#,
+            r#"{"env":{"COLOR":null}}"#,
+            r#"{"cwd":null}"#,
+            r#"{"uid":0}"#,
+        ] {
+            assert!(serde_json::from_str::<ExecOptions>(bad).is_err());
+        }
+        let opts: ExecOptions = serde_json::from_str(r#"{"env":{"Z":"1","A":"2"}}"#).unwrap();
+        assert_eq!(
+            serde_json::to_string(&opts).unwrap(),
+            r#"{"env":{"A":"2","Z":"1"}}"#
         );
     }
 }

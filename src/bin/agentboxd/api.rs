@@ -126,11 +126,17 @@ impl Runtime {
         self: &Arc<Self>,
         who: Identity,
         r: wire::Request,
+        context: wire::ExecOptions,
         socket: &UnixStream,
     ) -> Result<Option<Response>> {
-        crate::validate::request(&self.cfg, &who, &r)?;
+        crate::validate::request(&self.cfg, &who, &r, &context)?;
         let owner = &who.principal;
-        let key = &Key::new(owner, &r.command, r.id.as_deref().unwrap_or_default())?;
+        let key = &Key::with_context(
+            owner,
+            &r.command,
+            r.id.as_deref().unwrap_or_default(),
+            &context,
+        )?;
         let db = &self.db;
         // A low watermark must not strand an active lease, consume additional
         // request IDs, or suppress a reply that is already durable.
@@ -150,6 +156,7 @@ impl Runtime {
                     && !db.read(store::pool_gate)?.blocked;
                 Response::Ok(json!({
                     "version": wire::VERSION,
+                    "capabilities": {"exec_context": 1},
                     "runtime_version": env!("CARGO_PKG_VERSION"),
                     "artifact_limits": {
                         "object_bytes": wire::MAX_ARTIFACT,
@@ -257,6 +264,13 @@ impl Runtime {
                 let s = db.write(|db| {
                     store::group(db, owner, &group, true)?;
                     let slot = store::current(db, &group, &agent)?;
+                    if !context.is_empty() && slot.policy != self.cfg.policy {
+                        return Err(Error::new(
+                            "Unsupported",
+                            "start a new lease for this host version",
+                        )
+                        .into());
+                    }
                     if slot.pooled && (!who.allows(self.cfg.pool) || !self.cfg.pool_enabled()) {
                         return Err(Error::denied().into());
                     }
@@ -275,6 +289,7 @@ impl Runtime {
                 let action = Control::Run {
                     lease: agent,
                     argv,
+                    context,
                     timeout_s,
                     execution,
                 };

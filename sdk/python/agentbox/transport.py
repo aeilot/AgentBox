@@ -26,6 +26,13 @@ def request_key(key: str | None) -> str:
     return uuid4().hex if key is None else key
 
 
+def require_capability(info: dict, name: str) -> None:
+    capabilities = info.get("capabilities")
+    version = capabilities.get(name) if isinstance(capabilities, dict) else None
+    if type(version) is not int or version != 1:
+        raise AgentBoxError("Unsupported", f"host does not support {name} version 1")
+
+
 def encode_frame(message: dict) -> bytes:
     data = json.dumps(message, separators=(",", ":"), allow_nan=False, ensure_ascii=False).encode()
     if len(data) > MAX_FRAME:

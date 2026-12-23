@@ -1,5 +1,5 @@
 //! Run with cargo run --no-default-features --example hello.
-use agentbox::{Client, Group, Profile, Result, request_id};
+use agentbox::{Client, ExecOptions, Group, Profile, Result, request_id};
 
 async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
     let agent = group.spawn("echo", profile, 60, &request_id()).await?;
@@ -15,6 +15,21 @@ async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
     )?;
     assert_eq!(answer.code, 0);
     assert_eq!(answer.stdout, payload);
+    let mkdir = agent.exec(&["mkdir", "src"], 15, &request_id()).await?;
+    assert_eq!(mkdir.collect().await?.code, 0);
+    let context = ExecOptions {
+        cwd: Some("/workspace/src".into()),
+        env: [("COLOR".into(), "blue".into())].into(),
+    };
+    let probe = [
+        "python3",
+        "-c",
+        "import os; print(os.getcwd(), os.getenv('COLOR'))",
+    ];
+    let command = agent.exec_with(&probe, 15, &request_id(), context).await?;
+    assert_eq!(command.collect().await?.stdout, b"/workspace/src blue\n");
+    let command = agent.exec(&probe, 15, &request_id()).await?;
+    assert_eq!(command.collect().await?.stdout, b"/workspace None\n");
     group.put("output", &answer.stdout, &request_id()).await?;
     agent.stop(&request_id()).await?;
     let report = group.wait_reclaimed(&agent.batch_id, 30).await?;

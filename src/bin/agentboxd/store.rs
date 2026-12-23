@@ -1,7 +1,7 @@
 //! The ledger is the sole allocator. Its synchronous critical sections contain
 //! only local SQLite operations, never VM calls or client I/O.
 use super::{now_ms, vm::Proof};
-use agentbox::protocol::{Command, Error, Response, id};
+use agentbox::protocol::{Command, Error, ExecOptions, Response, id};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde_json::{Value, json};
@@ -20,8 +20,28 @@ pub struct Key {
 }
 
 impl Key {
+    pub fn with_context(
+        owner: &str,
+        command: &Command,
+        key: &str,
+        context: &ExecOptions,
+    ) -> Result<Self> {
+        if context.is_empty() {
+            return Self::new(owner, command, key);
+        }
+        // A tuple cannot collide with the v1 command object. Environment
+        // iteration is ordered and the ledger only receives the fingerprint.
+        Self::encoded(
+            owner,
+            command,
+            key,
+            serde_json::to_vec(&(command, context))?,
+        )
+    }
     pub fn new(owner: &str, command: &Command, key: &str) -> Result<Self> {
-        let encoded = serde_json::to_vec(command)?;
+        Self::encoded(owner, command, key, serde_json::to_vec(command)?)
+    }
+    fn encoded(owner: &str, command: &Command, key: &str, encoded: Vec<u8>) -> Result<Self> {
         Ok(Self {
             owner: owner.into(),
             scope: command.scope().into(),

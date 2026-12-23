@@ -17,8 +17,15 @@ MAX_FRAME = 256 * 1024
 MAX_INPUT = 512 * 1024
 CHUNK = 8192
 UID = 65534
-PROTOCOL = 4
+PROTOCOL = 5
 HANDSHAKE_POLL_MS = 20
+BASE_ENV = {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "/workspace",
+    "LANG": "C.UTF-8",
+    "PYTHONUNBUFFERED": "1",
+    "PYTHONDONTWRITEBYTECODE": "1",
+}
 
 
 def port():
@@ -29,7 +36,25 @@ def port():
             time.sleep(0.02)
 
 
-def sandbox_child():
+def enter_directory(cwd):
+    # Look up every component as the tenant, relative to an already pinned
+    # directory. No symlink traversal, even for an intermediate component.
+    parts = cwd.split("/")
+    if parts[:2] != ["", "workspace"] or any(p in {"", ".", ".."} for p in parts[2:]):
+        raise ValueError("invalid cwd")
+    flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open("/workspace", flags)
+    try:
+        for part in parts[2:]:
+            nxt = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        os.fchdir(fd)
+    finally:
+        os.close(fd)
+
+
+def sandbox_child(cwd):
     # This process runs single-threaded. Drop all auxiliary groups before the uid.
     os.setgroups([])
     resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
@@ -39,6 +64,7 @@ def sandbox_child():
     os.setgid(UID)
     os.setuid(UID)
     os.umask(0o077)
+    enter_directory(cwd)
 
 
 def encode(data):
@@ -80,31 +106,39 @@ class Supervisor:
                 raise EOFError
             data = data[size:]
 
-    def launch(self, argv):
+    def launch(self, argv, context):
         if self.proc is not None:
             raise ValueError("busy")
         self.fresh = False
         self.pending.clear()
         self.eof = False
+        cwd = context.get("cwd", "/workspace")
+        env = context.get("env", {})
+        if set(context) - {"cwd", "env"} or any(
+            not k.isascii()
+            or not k.isidentifier()
+            or k in {"HOME", "PWD", "OLDPWD", "LANG"}
+            or k.startswith(("AGENTBOX_", "LD_", "DYLD_", "PYTHON", "LC_"))
+            or "\0" in v
+            for k, v in env.items()
+        ):
+            self.send("context_rejected")
+            return
         try:
             self.proc = subprocess.Popen(
                 argv,
-                cwd="/workspace",
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 start_new_session=True,
-                preexec_fn=sandbox_child,
+                preexec_fn=lambda: sandbox_child(cwd),
                 bufsize=0,
-                env={
-                    "PATH": "/usr/bin:/bin",
-                    "HOME": "/workspace",
-                    "LANG": "C.UTF-8",
-                    "PYTHONUNBUFFERED": "1",
-                    "PYTHONDONTWRITEBYTECODE": "1",
-                },
+                env=BASE_ENV | env,
             )
-        except (OSError, subprocess.SubprocessError) as error:
+        except subprocess.SubprocessError:
+            self.send("context_rejected")
+            return
+        except OSError as error:
             self.send("stderr", data=encode((str(error) + "\n").encode()))
             self.send("exit", code=127)
             return
@@ -241,7 +275,7 @@ class Supervisor:
             if self.execution == execution or self.proc is not None:
                 raise ValueError("unexpected command")
             self.execution = execution
-            self.launch(msg["argv"])
+            self.launch(msg["argv"], msg.get("context", {}))
         elif execution != self.execution:
             raise ValueError("stale command")
         elif not self.proc:

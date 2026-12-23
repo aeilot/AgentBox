@@ -86,7 +86,11 @@ impl Client {
         self.request(Command::Groups, None).await
     }
 
-    async fn begin(&self, command: Command, key: Option<String>) -> Result<(Value, Execution)> {
+    async fn begin(
+        &self,
+        command: impl serde::Serialize,
+        key: Option<String>,
+    ) -> Result<(Value, Execution)> {
         let (reader, mut writer) = UnixStream::connect(&self.socket)
             .await
             .map_err(|e| Error::new("Unavailable", e.to_string()))?
@@ -125,6 +129,15 @@ impl Client {
     }
     pub async fn info(&self) -> Result<Value> {
         self.request(Command::Info, None).await
+    }
+    async fn require(&self, capability: &str) -> Result<()> {
+        if self.info().await?["capabilities"][capability].as_u64() != Some(1) {
+            return Err(Error::new(
+                "Unsupported",
+                format!("host does not support {capability} version 1"),
+            ));
+        }
+        Ok(())
     }
     pub async fn create(&self, name: &str, cpu: u32, memory_mib: u64, key: &str) -> Result<Group> {
         let v = self
@@ -366,16 +379,53 @@ impl Agent {
             .await
     }
     pub async fn exec(&self, argv: &[&str], timeout_s: u32, key: &str) -> Result<Execution> {
-        let command = Command::Exec {
-            group: self.group.id.clone(),
-            agent: self.id.clone(),
-            argv: argv.iter().map(|s| s.to_string()).collect(),
-            timeout_s,
-        };
-        let (_, io) = timeout(
-            Duration::from_secs(30),
-            self.group.client.begin(command, Some(key.into())),
-        )
+        self.exec_with(argv, timeout_s, key, ExecOptions::default())
+            .await
+    }
+
+    /// Apply a working directory and environment to one invocation only.
+    /// Empty options keep the original API v1 frame and request fingerprint.
+    pub async fn exec_with(
+        &self,
+        argv: &[&str],
+        timeout_s: u32,
+        key: &str,
+        context: ExecOptions,
+    ) -> Result<Execution> {
+        let argv = argv.iter().map(|s| s.to_string()).collect();
+        let client = &self.group.client;
+        let group = self.group.id.clone();
+        let agent = self.id.clone();
+        let key = Some(key.into());
+        let (_, io) = timeout(Duration::from_secs(30), async {
+            if context.is_empty() {
+                client
+                    .begin(
+                        Command::Exec {
+                            group,
+                            agent,
+                            argv,
+                            timeout_s,
+                        },
+                        key,
+                    )
+                    .await
+            } else {
+                client.require("exec_context").await?;
+                client
+                    .begin(
+                        ExtendedCommand::Exec {
+                            group,
+                            agent,
+                            argv,
+                            timeout_s,
+                            context,
+                        },
+                        key,
+                    )
+                    .await
+            }
+        })
         .await
         .map_err(|_| Error::unknown())??;
         Ok(io)

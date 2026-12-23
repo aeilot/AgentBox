@@ -9,6 +9,7 @@ from dataclasses import asdict
 from uuid import uuid4
 
 from . import AgentBoxError, Client, Group, __version__
+from .transport import require_capability
 
 OBJECT_LIMIT = 128 * 1024
 INPUT_LIMIT = 16 * 1024 * 1024
@@ -66,6 +67,14 @@ def parser() -> argparse.ArgumentParser:
         help="pin the trusted guest digest (default: AGENTBOX_IMAGE_DIGEST or server)",
     )
     run.add_argument("--input", help="file or - for stdin, up to 16 MiB (default: empty)")
+    run.add_argument("--cwd", help="existing absolute directory under /workspace in this VM")
+    run.add_argument(
+        "--env",
+        metavar="KEY=VALUE",
+        action="append",
+        default=[],
+        help="one command environment entry, repeat for different keys (avoid secrets)",
+    )
     run.add_argument("--timeout", type=int, default=60, help="guest timeout, 1–3600 seconds")
     run.add_argument(
         "--queue-timeout", type=int, default=60, help="admission timeout, 1–300 seconds"
@@ -110,6 +119,8 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
     image = args.image if args.image is not None else info["image"]
     if image != info["image"]:
         raise AgentBoxError("IsolationUnavailable", "configured image differs from the host digest")
+    if args.cwd is not None or args.env:
+        require_capability(info, "exec_context")
 
     if args.group is None:
         group = await Group.create(
@@ -126,7 +137,9 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
             timeout_s=args.queue_timeout,
             lease_s=min(3600, args.timeout + 30),
         ) as agent:
-            result = await agent.run(args.argv, stdin=data, timeout_s=args.timeout)
+            result = await agent.run(
+                args.argv, stdin=data, timeout_s=args.timeout, cwd=args.cwd, env=args.env
+            )
             sys.stdout.buffer.write(result.stdout)
             sys.stderr.buffer.write(result.stderr)
             return result.code if 0 <= result.code <= 255 else 125
@@ -178,6 +191,13 @@ def main() -> int:
     root = parser()
     args = root.parse_args()
     if args.command == "run":
+        environment = {}
+        for item in args.env:
+            key, separator, value = item.partition("=")
+            if not key or not separator or key in environment:
+                root.error("--env needs a distinct KEY=VALUE for each entry")
+            environment[key] = value
+        args.env = environment
         if args.argv[:1] == ["--"]:
             args.argv = args.argv[1:]
         if not args.argv or not args.argv[0]:

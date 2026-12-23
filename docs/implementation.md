@@ -2,6 +2,8 @@
 
 1.0 延续早期设计，把跨 Group 池的授权、回收、计量和事故处置落实到运行时。目标工作负载是三个独占 Guest 上的 Python AI Pipeline。以下约束优先于吞吐量和启动速度。
 
+准备迁移更多 BoxLite 调用方时，先看[差距分析](boxlite-gap-analysis.md)，再按[验收用例](boxlite-workloads.md)选择目标，具体开发顺序见[实施交接](boxlite-roadmap.md)。
+
 ## 1.0 产品范围
 
 1.0 支持单机 Linux KVM、固定镜像与独占 MicroVM。默认私有执行，受控主机可显式启用单次预热，原机重置仍处于实验阶段。版本号表示接口和交付范围。长测尚未完成，隔离尚未通过独立评审。

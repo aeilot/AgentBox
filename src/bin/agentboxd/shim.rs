@@ -43,6 +43,7 @@ pub enum Control {
     Run {
         lease: String,
         argv: Vec<String>,
+        context: wire::ExecOptions,
         timeout_s: u32,
         execution: String,
     },
@@ -166,13 +167,14 @@ struct Worker {
 
 #[derive(Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
-enum Credit {
+enum GuestControl {
     Consumed { size: usize },
+    ContextRejected,
 }
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum GuestFrame {
-    Credit(Credit),
+    Control(GuestControl),
     Output(Event),
 }
 
@@ -252,6 +254,7 @@ impl Worker {
             Control::Run {
                 lease,
                 argv,
+                context,
                 timeout_s,
                 execution,
             } => {
@@ -269,7 +272,7 @@ impl Worker {
                         self.vm.guest.get_mut(),
                         &json!({
                             "epoch":self.vm.proof.verification, "execution":execution,
-                            "body":{"op":"exec","argv":argv}
+                            "body":{"op":"exec","argv":argv,"context":context}
                         }),
                     )
                     .await?;
@@ -395,7 +398,18 @@ impl Worker {
                         "guest response outside current execution"
                     );
                     let event = match frame.body {
-                        GuestFrame::Credit(Credit::Consumed { size }) => {
+                        GuestFrame::Control(GuestControl::ContextRejected) => {
+                            session
+                                .emit(&Event::Failed {
+                                    error: Error::invalid(
+                                        "unavailable command directory or environment",
+                                    ),
+                                })
+                                .await;
+                            self.session = None;
+                            continue;
+                        }
+                        GuestFrame::Control(GuestControl::Consumed { size }) => {
                             session.in_flight = session
                                 .in_flight
                                 .checked_sub(size)

@@ -114,7 +114,8 @@ def verify_kernel(host, root):
 
 
 async def stream_recovery(host, group, agent):
-    io = await agent.exec(["cat"], request_id="stream")
+    context = dict(cwd="/workspace", env={"COLOR": "blue", "LABEL": "with space"})
+    io = await agent.exec(["cat"], **context, request_id="stream")
     await expect("Busy", agent.exec(["id"]))
     payload = bytes(range(256)) * 512
     await io.write(payload)
@@ -128,7 +129,8 @@ async def stream_recovery(host, group, agent):
     await io.close_stdin()
     result = await io.collect()
     assert result.code == 0 and result.stdout == b"after-recovery" and not result.stderr
-    await expect("OutcomeUnknown", agent.exec(["cat"], request_id="stream"))
+    await expect("OutcomeUnknown", agent.exec(["cat"], **context, request_id="stream"))
+    await expect("Conflict", agent.exec(["cat"], request_id="stream"))
     again = await Group.open(group.id, client=host.client("alice"))
     assert (await again.agent(agent.id)).batch_id == "alice-batch"
     assert await again.get("keep") == b"alice-secret"
@@ -147,6 +149,7 @@ assert os.getuid()==os.getgid()==65534
 assert not os.access('/dev/vport0p1',os.R_OK|os.W_OK)
 assert set(os.listdir('/sys/class/net')) <= {'lo'}
 assert not any(name.startswith('AGENTBOX_') for name in os.environ)
+assert 'COLOR' not in os.environ and 'LABEL' not in os.environ
 assert not Path('/workspace/marker').exists() and not Path('/tmp/marker').exists()
 print(json.dumps([identity,os.urandom(32).hex()]))
 """

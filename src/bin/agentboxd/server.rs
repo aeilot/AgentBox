@@ -5,8 +5,11 @@ use crate::{
     runtime::Runtime,
     store,
 };
-use agentbox::protocol::{Command, Decoder, Error, Request, Response, send};
+use agentbox::protocol::{
+    Command, Decoder, Error, ExecOptions, ExtendedCommand, Request, Response, send,
+};
 use anyhow::{Result, ensure};
+use serde::Deserialize;
 use std::{
     fs, io,
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
@@ -22,6 +25,36 @@ use tokio::{
     time::timeout,
 };
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Incoming {
+    Basic(Command),
+    Extended(ExtendedCommand),
+}
+
+impl Incoming {
+    fn split(self) -> (Command, ExecOptions) {
+        match self {
+            Self::Basic(command) => (command, ExecOptions::default()),
+            Self::Extended(ExtendedCommand::Exec {
+                group,
+                agent,
+                argv,
+                timeout_s,
+                context,
+            }) => (
+                Command::Exec {
+                    group,
+                    agent,
+                    argv,
+                    timeout_s,
+                },
+                context,
+            ),
+        }
+    }
+}
+
 pub fn failure(error: anyhow::Error) -> Response {
     let err = error.downcast::<Error>().unwrap_or_else(|e| {
         eprintln!("operation failed: {e:#}");
@@ -36,7 +69,7 @@ async fn serve_connection(
 ) -> Result<()> {
     let response = async {
         let mut reader = BufReader::new(&mut socket);
-        let request: Request = timeout(
+        let request: Request<Incoming> = timeout(
             Duration::from_secs(4),
             Decoder::default().receive(&mut reader),
         )
@@ -47,6 +80,13 @@ async fn serve_connection(
             Error::invalid("wait for the response before streaming")
         );
         let who = config::authenticate(&runtime.cfg.state, &request.token)?;
+        let (command, context) = request.command.split();
+        let request = Request {
+            v: request.v,
+            token: request.token,
+            id: request.id,
+            command,
+        };
         let _permit = if matches!(
             request.command,
             Command::Spawn { .. } | Command::Reclaimed { .. }
@@ -55,7 +95,7 @@ async fn serve_connection(
         } else {
             None
         };
-        runtime.dispatch(who, request, &socket).await
+        runtime.dispatch(who, request, context, &socket).await
     }
     .await;
     if let Some(response) = response.unwrap_or_else(|e| Some(failure(e))) {
