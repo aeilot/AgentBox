@@ -61,13 +61,15 @@ target/release/agentboxd audit --state-dir .run/state --after 0
 
 | 位置 | 用途 |
 | --- | --- |
-| `/usr/local/bin/agentboxd` | 管理员所有，普通用户只读、可执行 |
-| `/usr/local/lib/agentbox/delegated.py` | 管理员所有，普通用户可读 |
-| `/usr/local/lib/agentbox/guest/{kernel,initrd.gz}` | 独立可信构建的只读文件，服务账户可读 |
+| `/usr/local/lib/agentbox/current/agentboxd` | 管理员所有，普通用户只读、可执行 |
+| `/usr/local/lib/agentbox/current/deploy/delegated.py` | 管理员所有，普通用户可读 |
+| `/usr/local/lib/agentbox/current/image/{kernel,initrd.gz}` | 独立可信构建的只读文件，服务账户可读 |
 | `/etc/agentbox/host.env` | 管理员维护，写入 `AGENTBOX_IMAGE_DIGEST=sha256:…`。默认不设置 `AGENTBOX_POOL_FLAG` |
 | `/etc/systemd/system/agentbox.service` | 复制模板后用 `systemd-analyze verify` 校验 |
 | `/var/lib/agentbox` | 服务账户独占，0700，含账本、认证摘要、实例目录 |
 | `/run/agentbox/api.sock` | 0660，客户端需有 `agentbox-clients` 组权限和有效令牌 |
+
+下文操作命令中的 `agentboxd` 对应 `/usr/local/lib/agentbox/current/agentboxd`。服务单元从系统目录查找 QEMU。
 
 为 `agentbox` 创建无登录服务用户，主组为 `agentbox-clients`，补充组为 `kvm`。客户账户只加入 `agentbox-clients`。不要让租户以服务 UID 登录。安装后运行 `systemctl daemon-reload` 和 `systemctl start agentbox`。模板的 Python 监督进程位于 `control`，为 `slots` 开启三个控制器。每个 `abx-<id>` 叶节点仅承载该 VM 的 shim 及其后代。
 

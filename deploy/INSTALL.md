@@ -39,7 +39,7 @@ sudo systemctl start agentbox.service
 sudo systemctl status agentbox.service --no-pager
 ```
 
-The installer stages files under `/usr/local/lib/agentbox/releases`, switches the `current` link and preserves `/etc/agentbox/host.env`. It does not enable services at boot. The initially empty configuration keeps the warm pool off. A conflicting file or unmanaged installation must be reviewed separately. To rehearse the layout as a normal user, pass `--root` with an existing empty staging directory. This skips the target host and service checks.
+The installer stages files under `/usr/local/lib/agentbox/releases`, switches the `current` link and preserves `/etc/agentbox/host.env`. It does not enable services at boot. The initially empty configuration keeps the warm pool off. The unit loads the daemon and helper directly from `/usr/local/lib/agentbox/current`. It locates QEMU in system directories. No host executable is linked into a shared writable directory. Review any conflicting file or unmanaged installation separately. To rehearse the layout as a normal user, pass `--root` with an existing empty staging directory. This skips the target host and service checks.
 
 ## 3. Grant local access
 
@@ -47,7 +47,7 @@ The example uses one trusted local account. The service UID owns its state, incl
 
 ```sh
 sudo usermod -aG agentbox-clients "$(id -un)"
-sudo -u agentbox /usr/local/bin/agentboxd provision \
+sudo -u agentbox /usr/local/lib/agentbox/current/agentboxd provision \
   --state-dir /var/lib/agentbox --principal demo --out /var/lib/agentbox/demo.key
 install -d -m 700 "$HOME/.config/agentbox"
 test ! -e "$HOME/.config/agentbox/demo.key"
@@ -62,7 +62,7 @@ export AGENTBOX_SOCKET=/run/agentbox/api.sock
 export AGENTBOX_TOKEN_FILE="$HOME/.config/agentbox/demo.key"
 .venv/bin/agentbox info
 .venv/bin/agentbox run -- python3 -c 'print(6 * 7)'
-sudo -u agentbox /usr/local/bin/agentboxd inspect --state-dir /var/lib/agentbox
+sudo -u agentbox /usr/local/lib/agentbox/current/agentboxd inspect --state-dir /var/lib/agentbox
 ```
 
 Expect `42`, a zero exit status and no remaining slots on this otherwise idle host. Check `dev=false`, `enforced=true` and `accel=kvm`. To withdraw this credential, run `agentboxd revoke --state-dir /var/lib/agentbox --token-file /var/lib/agentbox/demo.key` as the service user. Removing just the application copy does not revoke it.

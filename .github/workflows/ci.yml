@@ -97,7 +97,7 @@ jobs:
           sudo systemd-sysusers "$PWD/.build/package/deploy/agentbox.sysusers.conf"
           sudo /usr/bin/python3 -I .build/package/deploy/install.py --image-dir .build/x86_64
           sudo /usr/bin/python3 -I .build/package/deploy/install.py --image-dir .build/x86_64 --verify
-          cmp /usr/local/bin/agentboxd target/release/agentboxd
+          cmp /usr/local/lib/agentbox/current/agentboxd target/release/agentboxd
           sudo systemctl daemon-reload
           agentbox_finish() {
             sudo systemctl stop agentbox.service
@@ -108,7 +108,7 @@ jobs:
           state=/var/lib/agentbox
           agentbox_operator() {
             sudo systemd-run --wait --collect --pipe --quiet --uid=agentbox \
-              /usr/local/bin/agentboxd "$@"
+              /usr/local/lib/agentbox/current/agentboxd "$@"
           }
           agentbox_operator provision --state-dir "$state" \
             --principal ci --out "$state/ci.key"

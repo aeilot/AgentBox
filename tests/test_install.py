@@ -48,7 +48,7 @@ class Files(unittest.TestCase):
         with self.assertRaises(ValueError):
             install.deploy(self.root, newer, other)
         install.deploy(self.root, newer, other, switch=True)
-        binary = self.root / "usr/local/bin/agentboxd"
+        binary = self.current / "agentboxd"
         self.assertEqual(binary.read_bytes(), b"new")
         self.assertTrue(os.access(binary, os.X_OK))
         self.assertEqual(install.deploy(self.root, self.meta, self.files, switch=True), first)
@@ -62,7 +62,7 @@ class Files(unittest.TestCase):
         self.assertEqual(binary.read_bytes(), b"different")
 
     def test_keep_unmanaged_files(self):
-        binary = self.root / "usr/local/bin/agentboxd"
+        binary = self.root / "etc/systemd/system/agentbox.service"
         binary.parent.mkdir(parents=True)
         binary.write_bytes(b"existing")
         with self.assertRaisesRegex(ValueError, "unmanaged"):
@@ -84,6 +84,22 @@ class Files(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unmanaged directory"):
             install.deploy(self.root, self.meta, self.files)
         self.assertFalse(self.current.exists())
+
+    def test_daemon_does_not_depend_on_local_bin_permissions(self):
+        shared = self.root / "usr/local/bin"
+        shared.mkdir(parents=True)
+        shared.chmod(0o777)
+        install.deploy(self.root, self.meta, self.files)
+        self.assertFalse(list(shared.iterdir()))
+        self.assertEqual(shared.stat().st_mode & 0o777, 0o777)
+        unit = (ROOT / "deploy/agentbox.service").read_text()
+        self.assertNotIn("/usr/local/bin", unit)
+        self.assertIn(f"/{install.CURRENT}/agentboxd serve", unit)
+        self.assertIn("Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin", unit)
+        self.assertEqual(
+            (self.root / "etc/systemd/system/agentbox.service").resolve(),
+            (self.current / "deploy/agentbox.service").resolve(),
+        )
 
     def test_image_pin_and_package_checksum(self):
         bundle = self.root / "bundle"

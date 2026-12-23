@@ -17,12 +17,7 @@ from pathlib import Path
 
 BUNDLE = Path(__file__).resolve().parents[1]
 CURRENT = Path("usr/local/lib/agentbox/current")
-LINKS = {
-    "usr/local/bin/agentboxd": "agentboxd",
-    "usr/local/lib/agentbox/delegated.py": "deploy/delegated.py",
-    "etc/systemd/system/agentbox.service": "deploy/agentbox.service",
-    "usr/local/lib/agentbox/guest": "image",
-}
+LINKS = {"etc/systemd/system/agentbox.service": "deploy/agentbox.service"}
 FILES = (
     "agentboxd",
     "deploy/agentbox.service",
