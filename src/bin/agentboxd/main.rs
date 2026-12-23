@@ -1,6 +1,7 @@
 mod admission;
 mod api;
 mod artifacts;
+mod catalog;
 mod config;
 mod guard;
 mod host;
@@ -77,17 +78,18 @@ async fn main() -> anyhow::Result<()> {
             let cfg = options.resolve()?;
             println!(
                 "{}",
-                serde_json::json!({"image":cfg.image.digest,"policy":cfg.policy,"accel":cfg.image.accel,
-                "dev":!cfg.image.hardened,"cgroups":cfg.cgroup.is_some(),
+                serde_json::json!({"image":cfg.catalog.primary.image.digest,"policy":cfg.catalog.primary.policy,"accel":cfg.catalog.primary.image.accel,
+                "dev":!cfg.catalog.primary.image.hardened,"cgroups":cfg.cgroup.is_some(),
                 "global":cfg.pool_admitting() && !inspect::reset_blocked(&cfg.state)?,
                 "pool_strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,
-                "landlock_scoped":cfg.image.scoped,
+                "landlock_scoped":cfg.catalog.primary.image.scoped,
                 "max_snapshot_resets":cfg.pool.max_resets,
                 "min_free_mib":cfg.min_free_mib,"min_free_inodes":cfg.min_free_inodes(),
                 "artifact_budget_bytes": cfg.artifact_budget_bytes,
                 "workspace_budget_bytes": cfg.workspace_budget_bytes,
                 "storage_pressure":cfg.storage_pressure()?,
-                "capacity":cfg.slots,"slot_memory_mib":cfg.slot_mib})
+                "profiles":cfg.catalog.describe(true), "host_vcpus":cfg.host_vcpus, "host_memory_mib":cfg.host_mib,
+                "capacity":cfg.slots,"slot_memory_mib":cfg.catalog.primary.slot_mib})
             );
             Ok(())
         }

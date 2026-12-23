@@ -16,6 +16,7 @@ def main():
         "context",
         "files",
         "workspaces",
+        "profiles",
         "pipeline",
         "lifecycle",
         "accounting",

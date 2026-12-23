@@ -156,7 +156,7 @@ impl Runtime {
                     && !db.read(store::pool_gate)?.blocked;
                 Response::Ok(json!({
                     "version": wire::VERSION,
-                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1},
+                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1, "profiles": 1},
                     "workspace_limits": {"tree_bytes":agentbox::tree::MAX_TREE, "chunk_bytes":wire::MAX_ARTIFACT},
                     "runtime_version": env!("CARGO_PKG_VERSION"),
                     "artifact_limits": {
@@ -164,13 +164,14 @@ impl Runtime {
                         "group_bytes": artifacts::GROUP_BYTES,
                         "group_objects": artifacts::GROUP_OBJECTS,
                     },
-                    "image": self.cfg.image.digest,
-                    "arch": self.cfg.image.arch,
-                    "accel": self.cfg.image.accel,
-                    "dev": !self.cfg.image.hardened,
+                    "image": self.cfg.catalog.primary.image.digest,
+                    "arch": self.cfg.catalog.primary.image.arch,
+                    "accel": self.cfg.catalog.primary.image.accel,
+                    "dev": !self.cfg.catalog.primary.image.hardened,
                     "enforced": self.cfg.cgroup.is_some(),
-                    "slot_memory_mib": self.cfg.slot_mib,
-                    "landlock_scoped": self.cfg.image.scoped,
+                    "profiles":self.cfg.catalog.describe(false),
+                    "slot_memory_mib": self.cfg.catalog.primary.slot_mib,
+                    "landlock_scoped": self.cfg.catalog.primary.image.scoped,
                     "global": global,
                     "pool_strategy": if global { self.cfg.pool.strategy() } else { "off" },
                 }))
@@ -196,7 +197,17 @@ impl Runtime {
                 store::resize(db, owner, &group, version, cpu, memory_mib)
             })?,
             Delete { group, force } => self.delete(owner, &group, force, key).await?,
-            Prewarm { group, count, .. } => self.prewarm(owner, &group, count, key)?,
+            Prewarm {
+                group,
+                count,
+                profile,
+            } => self.prewarm(
+                owner,
+                &group,
+                count,
+                key,
+                self.cfg.catalog.select(&profile)?,
+            )?,
             Spawn {
                 group,
                 profile,
@@ -211,6 +222,7 @@ impl Runtime {
                     group: &group,
                     key,
                     names: &names,
+                    machine: self.cfg.catalog.select(&profile)?,
                     pooled: profile.reuse != Reuse::None,
                     warm,
                     lease_s,
@@ -265,7 +277,7 @@ impl Runtime {
                 let s = db.write(|db| {
                     store::group(db, owner, &group, true)?;
                     let slot = store::current(db, &group, &agent)?;
-                    if !context.is_empty() && slot.policy != self.cfg.policy {
+                    if !context.is_empty() && self.cfg.catalog.for_slot(&slot).is_none() {
                         return Err(Error::new(
                             "Unsupported",
                             "start a new lease for this host version",

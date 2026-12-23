@@ -1,0 +1,187 @@
+//! The operator approves an immutable machine shape. A tenant can only select
+//! from these shapes and never supplies a path, QEMU argument or reservation.
+use crate::{
+    config::{Config, Pool},
+    store::Slot,
+    vm::{self, Image},
+};
+use agentbox::protocol::{self as wire, Error, Profile};
+use anyhow::{Result, ensure};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    image_dir: PathBuf,
+    image_digest: String,
+    vcpus: u32,
+    guest_memory_mib: u32,
+    slot_memory_mib: u64,
+}
+
+pub struct Machine {
+    pub image: Image,
+    pub policy: String,
+    pub slot_mib: u64,
+}
+impl Machine {
+    pub fn accepts(&self, s: &Slot) -> bool {
+        self.policy == s.policy && self.slot_mib == s.reserved_mib && self.image.vcpus == s.vcpus
+    }
+
+    fn matches(&self, profile: &Profile) -> bool {
+        self.image.digest == profile.image
+            && self.image.vcpus == profile.vcpus
+            && self.image.guest_memory_mib == profile.guest_memory_mib
+            && profile.network == "none"
+    }
+}
+
+pub struct Catalog {
+    pub primary: Machine,
+    others: Vec<Machine>,
+}
+
+impl Catalog {
+    pub fn load(
+        image: Image,
+        slot_mib: u64,
+        path: Option<&Path>,
+        cgroup: Option<&Path>,
+        pool: Pool,
+        idle_s: u32,
+    ) -> Result<Self> {
+        vm::check_arch(&image.dir, &image.arch)?;
+        let binary = vm::checksum(&env::current_exe()?)?;
+        let make = |image: Image, slot_mib| -> Result<Machine> {
+            let policy = hex::encode(Sha256::digest(serde_json::to_vec(&(
+                &image, &binary, slot_mib, cgroup, pool, idle_s,
+            ))?));
+            Ok(Machine {
+                image,
+                policy,
+                slot_mib,
+            })
+        };
+        let mut catalog = Catalog {
+            primary: make(image, slot_mib)?,
+            others: vec![],
+        };
+        if let Some(path) = path {
+            let meta = fs::metadata(path)?;
+            ensure!(
+                meta.is_file() && meta.len() <= 65536,
+                "expected a regular profiles file up to 64 KiB"
+            );
+            let entries: Vec<Entry> = serde_json::from_slice(&fs::read(path)?)?;
+            ensure!(entries.len() <= 31, "at most 31 additional profiles");
+            for entry in entries {
+                let Entry {
+                    image_dir,
+                    image_digest,
+                    vcpus,
+                    guest_memory_mib,
+                    slot_memory_mib,
+                } = entry;
+                ensure!(
+                    image_dir.is_absolute(),
+                    "expected an absolute image directory"
+                );
+                ensure!(
+                    (1..=16).contains(&vcpus)
+                        && (512..=65536).contains(&guest_memory_mib)
+                        && (u64::from(guest_memory_mib) + 128..=131072).contains(&slot_memory_mib),
+                    "invalid profile size or missing VMM reserve"
+                );
+                let dir = image_dir.canonicalize()?;
+                vm::check_arch(&dir, &catalog.primary.image.arch)?;
+                let digest = vm::image_id(&dir)?;
+                ensure!(digest == image_digest, "profile digest mismatch");
+                ensure!(
+                    !catalog.all().any(|m| {
+                        m.image.digest == digest
+                            && m.image.vcpus == vcpus
+                            && m.image.guest_memory_mib == guest_memory_mib
+                    }),
+                    "duplicate profile"
+                );
+                let image = Image {
+                    dir,
+                    digest,
+                    vcpus,
+                    guest_memory_mib,
+                    ..catalog.primary.image.clone()
+                };
+                catalog.others.push(make(image, slot_memory_mib)?);
+            }
+        }
+        Ok(catalog)
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &Machine> {
+        std::iter::once(&self.primary).chain(&self.others)
+    }
+
+    pub fn select(&self, profile: &Profile) -> wire::Result<&Machine> {
+        self.all()
+            .find(|m| m.matches(profile))
+            .ok_or_else(|| Error::new("IsolationUnavailable", "unsupported profile or image"))
+    }
+
+    pub fn for_slot(&self, slot: &Slot) -> Option<&Machine> {
+        self.all().find(|m| m.accepts(slot))
+    }
+
+    pub fn describe(&self, operator: bool) -> Vec<Value> {
+        self.all().map(|m| {
+            let mut out = json!({"image":m.image.digest, "arch":m.image.arch, "vcpus":m.image.vcpus,
+                "guest_memory_mib":m.image.guest_memory_mib, "slot_memory_mib":m.slot_mib,
+                "isolation":"microvm", "sharing":"exclusive", "network":"none"});
+            if operator {
+                out["policy"] = json!(&m.policy);
+            }
+            out
+        }).collect()
+    }
+}
+
+/// The same ledger snapshot drives all three limits. Retiring and resetting
+/// slots remain reservations. Projected removals only guide eviction decisions.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Used {
+    pub slots: usize,
+    pub vcpus: u64,
+    pub mib: u64,
+}
+impl Used {
+    pub fn total(slots: &[Slot]) -> Self {
+        Self {
+            slots: slots.len(),
+            vcpus: slots.iter().map(|s| u64::from(s.vcpus)).sum(),
+            mib: slots.iter().map(|s| s.reserved_mib).sum(),
+        }
+    }
+    pub fn subtract(&mut self, slot: &Slot) {
+        self.slots -= 1;
+        self.vcpus -= u64::from(slot.vcpus);
+        self.mib -= slot.reserved_mib;
+    }
+}
+
+impl Config {
+    pub fn free(&self, machine: &Machine, used: Used) -> usize {
+        self.slots
+            .saturating_sub(used.slots)
+            .min(
+                (self.host_vcpus.saturating_sub(used.vcpus) / u64::from(machine.image.vcpus))
+                    as usize,
+            )
+            .min((self.host_mib.saturating_sub(used.mib) / machine.slot_mib) as usize)
+    }
+}

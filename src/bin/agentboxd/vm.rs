@@ -108,6 +108,8 @@ use tokio::{
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Image {
+    pub vcpus: u32,
+    pub guest_memory_mib: u32,
     pub arch: String,
     pub dir: PathBuf,
     pub digest: String,
@@ -124,6 +126,20 @@ pub fn checksum(file: &Path) -> Result<String> {
     std::io::copy(&mut std::fs::File::open(file)?, &mut hash)?;
     Ok(hex::encode(hash.finalize()))
 }
+pub fn check_arch(dir: &Path, arch: &str) -> Result<()> {
+    let mut header = [0u8; 0x206];
+    File::open(dir.join("kernel"))?.read_exact(&mut header)?;
+    ensure!(
+        match arch {
+            "aarch64" => &header[56..60] == b"ARM\x64",
+            "x86_64" => &header[0x202..] == b"HdrS",
+            _ => false,
+        },
+        "kernel does not match the configured architecture"
+    );
+    Ok(())
+}
+
 pub fn image_id(dir: &Path) -> Result<String> {
     let kernel = checksum(&dir.join("kernel"))?;
     let initrd = checksum(&dir.join("initrd.gz"))?;
@@ -200,9 +216,9 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
             "-serial",
             "null",
             "-m",
-            "512M",
+            &format!("{}M", image.guest_memory_mib),
             "-smp",
-            "1",
+            &image.vcpus.to_string(),
             "-machine",
             &machine,
             "-accel",

@@ -123,6 +123,7 @@ pub struct Slot {
     pub reusable: bool,
     pub policy: String,
     pub reserved_mib: u64,
+    pub vcpus: u32,
     pub changed_ms: i64,
     pub cpu_start: Option<u64>,
     pub pool_start: Option<u64>,
@@ -152,6 +153,11 @@ impl Slot {
             reusable: r.get("reusable")?,
             policy: r.get("policy")?,
             reserved_mib: r.get("reserved_mib")?,
+            vcpus: match r.as_ref().column_index("vcpus") {
+                Ok(index) => r.get(index)?,
+                Err(rusqlite::Error::InvalidColumnName(_)) => 1,
+                Err(e) => return Err(e),
+            },
             changed_ms: r.get("changed_ms")?,
             cpu_start: r.get("cpu_start")?,
             pool_start: r.get("pool_start")?,
@@ -238,6 +244,16 @@ impl Store {
             )?;
         }
         migration.execute_batch(include_str!("schema.sql"))?;
+        for table in ["agents", "slots"] {
+            let present: bool = migration.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name='vcpus')",
+                [table],
+                |r| r.get(0),
+            )?;
+            if !present {
+                migration.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN vcpus INTEGER NOT NULL DEFAULT 1 CHECK(vcpus BETWEEN 1 AND 16)"))?;
+            }
+        }
         crate::artifacts::check_total(&migration)?;
         crate::workspace::verify(&migration)?;
         migration.commit()?;
@@ -378,7 +394,7 @@ pub fn resize(
 }
 pub fn usage(db: &Connection, gid: &str) -> Result<(u64, u64)> {
     Ok(db.query_row(
-        "SELECT count(*),COALESCE(sum(reserved_mib),0) FROM slots WHERE charged_to=?",
+        "SELECT COALESCE(sum(vcpus),0),COALESCE(sum(reserved_mib),0) FROM slots WHERE charged_to=?",
         [gid],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?)
@@ -402,18 +418,19 @@ pub fn add_slot(
     reusable: bool,
     policy: &str,
     reserved_mib: u64,
+    vcpus: u32,
 ) -> Result<Slot> {
     ensure!(
         pooled || !reusable,
         "snapshot requires a global reservation"
     );
     let sid = id();
-    db.execute("INSERT INTO slots(id,state,pooled,reusable,reserved_mib,policy,changed_ms) VALUES(?,'preparing',?,?,?,?,?)",
-        params![sid,pooled,reusable,reserved_mib,policy,now_ms()])?;
+    db.execute("INSERT INTO slots(id,state,pooled,reusable,reserved_mib,policy,changed_ms,vcpus) VALUES(?,'preparing',?,?,?,?,?,?)",
+        params![sid,pooled,reusable,reserved_mib,policy,now_ms(),vcpus])?;
     audit(
         db,
         "reserve",
-        json!({"slot":sid,"reserved_mib":reserved_mib,"pooled":pooled,"reusable":reusable}),
+        json!({"slot":sid,"reserved_mib":reserved_mib,"vcpus":vcpus,"policy":policy,"pooled":pooled,"reusable":reusable}),
     )?;
     slot(db, &sid)
 }
@@ -493,12 +510,13 @@ pub fn check_budget(
     gid: &str,
     names: &[String],
     mib: u64,
+    vcpus: u32,
 ) -> Result<()> {
     let g = group(db, owner, gid, true)?;
     let (assigned, reserved) = usage(db, gid)?;
     let n = names.len() as u64;
     if reserved + n * mib > g["memory_mib"].as_u64().unwrap()
-        || assigned + n > g["cpu"].as_u64().unwrap()
+        || assigned + n * u64::from(vcpus) > g["cpu"].as_u64().unwrap()
     {
         return Err(Error::capacity().into());
     }
@@ -512,7 +530,7 @@ pub fn check_budget(
 }
 pub fn freezing(db: &Connection, gid: &str) -> Result<u64> {
     Ok(db.query_row(
-        "SELECT COUNT(*) FROM agents WHERE gid=? AND closed_ms>?",
+        "SELECT COALESCE(sum(vcpus),0) FROM agents WHERE gid=? AND closed_ms>?",
         params![gid, now_ms() - 100],
         |r| r.get(0),
     )?)
@@ -531,8 +549,8 @@ pub fn bind(
     for (name, (s, cpu_start)) in names.iter().zip(candidates) {
         let agent = id();
         db.execute(
-            "INSERT INTO agents(id,gid,name,batch,phase) VALUES(?,?,?,?,'binding')",
-            params![agent, gid, name, batch],
+            "INSERT INTO agents(id,gid,name,batch,phase,vcpus) VALUES(?,?,?,?,'binding',?)",
+            params![agent, gid, name, batch, s.vcpus],
         )?;
         let changed = db.execute(
             "UPDATE slots SET state='binding',agent=?,charged_to=?,cpu_start=?,changed_ms=?
@@ -545,7 +563,7 @@ pub fn bind(
             db,
             "bind",
             json!({"group":gid,"batch":batch,"slot":s.id,"generation":s.generation,
-            "agent":agent,"cpu_start":cpu_start,"reserved_mib":s.reserved_mib}),
+            "agent":agent,"cpu_start":cpu_start,"reserved_mib":s.reserved_mib,"vcpus":s.vcpus}),
         )?;
         bindings.push(Assignment {
             slot: s.clone(),

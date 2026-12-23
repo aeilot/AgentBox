@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS agents (
     batch TEXT NOT NULL,
     phase TEXT NOT NULL CHECK(phase IN ('binding','leased','draining','resetting','reset_verified','destroyed')),
     expires_ms INTEGER NOT NULL DEFAULT 0,
+    vcpus INTEGER NOT NULL DEFAULT 1 CHECK(vcpus BETWEEN 1 AND 16),
     closed_ms INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS by_batch ON agents(gid, batch);
@@ -93,6 +94,7 @@ CREATE TABLE IF NOT EXISTS slots (
     pool_start INTEGER DEFAULT 0,
     final_cpu INTEGER CHECK(final_cpu IS NULL OR (state='retiring' AND final_cpu>=0)),
     reserved_mib INTEGER NOT NULL,
+    vcpus INTEGER NOT NULL DEFAULT 1 CHECK(vcpus BETWEEN 1 AND 16),
     policy TEXT NOT NULL,
     changed_ms INTEGER NOT NULL,
     CHECK (charged_to IS NULL OR agent IS NOT NULL),

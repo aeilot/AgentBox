@@ -29,6 +29,7 @@ from pydantic_ai.workspaces import (
 )
 
 from . import Agent, AgentBoxError, Client, Group, Workspace
+from .group import select_profile
 from .transport import require_capability
 from .tree import MAX_FILE
 from .workspace import PROJECT
@@ -74,6 +75,8 @@ class AgentBoxWorkspaceBackend:
         ref: WorkspaceRef | None = None,
         client: Client | None = None,
         image: str | None = None,
+        vcpus: int = 1,
+        guest_memory: str | int = 512,
         env: Mapping[str, str] | None = None,
         lease_s: int = 900,
         allow_dev: bool = False,
@@ -85,6 +88,8 @@ class AgentBoxWorkspaceBackend:
         self._ref = ref
         self._client = client
         self._image = image
+        self._vcpus = vcpus
+        self._guest_memory = guest_memory
         self._env = dict(env or {})
         self._lease_s = lease_s
         self._allow_dev = allow_dev
@@ -126,16 +131,18 @@ class AgentBoxWorkspaceBackend:
             or info.get("accel") != "kvm"
         ):
             raise WorkspaceUnavailableError("expected an enforced Linux KVM host")
-        if self._image is not None and self._image != info["image"]:
-            raise WorkspaceUnavailableError("host guest digest does not match the configured image")
+        try:
+            shape = select_profile(info, self._image, self._vcpus, self._guest_memory)
+        except AgentBoxError as exc:
+            raise WorkspaceUnavailableError("host did not approve the configured machine") from exc
         fresh = self._ref is None
         if fresh:
             nonce = uuid4().hex
             group = await Group.create(
                 client=client,
                 name="pydantic-" + nonce,
-                cpu=1,
-                memory=info["slot_memory_mib"],
+                cpu=self._vcpus,
+                memory=shape["slot_memory_mib"],
                 request_id=nonce,
             )
             self._ref = WorkspaceRef(provider="agentbox", id=f"{group.id}.{nonce}")
@@ -143,7 +150,13 @@ class AgentBoxWorkspaceBackend:
             group = await self._open()
         agent = None
         try:
-            agent = await group.spawn("worker", image=info["image"], lease_s=self._lease_s)
+            agent = await group.spawn(
+                "worker",
+                image=shape["image"],
+                vcpus=self._vcpus,
+                guest_memory=self._guest_memory,
+                lease_s=self._lease_s,
+            )
             self._project = await Workspace.checkout(agent)
             return self._project
         except BaseException:

@@ -52,17 +52,19 @@ pub fn check_root(dir: &Path) -> Result<()> {
 pub struct Leaf {
     pub dir: PathBuf,
     mib: u64,
+    vcpus: u32,
 }
 impl Leaf {
-    pub fn new(root: &Path, slot: &str, mib: u64) -> Self {
+    pub fn new(root: &Path, slot: &str, mib: u64, vcpus: u32) -> Self {
         Self {
             dir: root.join(format!("abx-{slot}")),
             mib,
+            vcpus,
         }
     }
     fn limits(&self) -> [(&'static str, String); 5] {
         [
-            ("cpu.max", "100000 100000".into()),
+            ("cpu.max", format!("{} 100000", self.vcpus * 100000)),
             ("memory.max", (self.mib * 1048576).to_string()),
             ("memory.swap.max", "0".into()),
             ("memory.oom.group", "1".into()),

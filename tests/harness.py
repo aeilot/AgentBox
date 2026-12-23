@@ -163,6 +163,9 @@ class Host:
         assert report["reservations"] == snapshot["created"]
         assert report["verified_resets"] == snapshot["reset_verified"]
         assert report["active_reservations"] == snapshot["slots"]
+        if "groups_vcpus" in snapshot:
+            assert report["groups_vcpus"] == snapshot["groups_vcpus"]
+            assert report["pool_vcpus"] == snapshot["pool_vcpus"]
         assert report["groups_mib"] == snapshot["groups_mib"]
         assert report["pool_mib"] == snapshot["pool_mib"]
         assert report["measured_group_cpu_us"] == cpu["groups"]

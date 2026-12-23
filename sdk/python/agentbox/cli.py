@@ -9,6 +9,7 @@ from dataclasses import asdict
 from uuid import uuid4
 
 from . import AgentBoxError, Client, Group, Workspace, __version__
+from .group import select_profile
 from .transport import require_capability
 
 OBJECT_LIMIT = 128 * 1024
@@ -85,6 +86,8 @@ def parser() -> argparse.ArgumentParser:
         default=os.environ.get("AGENTBOX_IMAGE_DIGEST"),
         help="pin the trusted guest digest (default: AGENTBOX_IMAGE_DIGEST or server)",
     )
+    run.add_argument("--vcpus", type=int, default=1, help="approved vCPU count")
+    run.add_argument("--guest-memory", default="512MiB", help="approved guest RAM, e.g. 1GiB")
     run.add_argument("--input", help="file or - for stdin, up to 16 MiB (default: empty)")
     run.add_argument("--cwd", help="existing absolute directory under /workspace in this VM")
     run.add_argument(
@@ -151,9 +154,7 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
         or info.get("accel") != "kvm"
     ):
         raise AgentBoxError("IsolationUnavailable", "expected an enforced KVM service")
-    image = args.image if args.image is not None else info["image"]
-    if image != info["image"]:
-        raise AgentBoxError("IsolationUnavailable", "configured image differs from the host digest")
+    shape = select_profile(info, args.image, args.vcpus, args.guest_memory)
     if args.cwd is not None or args.env:
         require_capability(info, "exec_context")
     if args.copy_in or args.copy_out:
@@ -161,13 +162,18 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
 
     if args.group is None:
         group = await Group.create(
-            client=client, name="run-" + uuid4().hex, cpu=1, memory=info["slot_memory_mib"]
+            client=client,
+            name="run-" + uuid4().hex,
+            cpu=args.vcpus,
+            memory=shape["slot_memory_mib"],
         )
     else:
         group = await Group.open(args.group, client=client)
     try:
         spec = dict(
-            image=image,
+            image=shape["image"],
+            vcpus=args.vcpus,
+            guest_memory=args.guest_memory,
             reuse=args.reuse,
             warm=args.warm,
             timeout_s=args.queue_timeout,

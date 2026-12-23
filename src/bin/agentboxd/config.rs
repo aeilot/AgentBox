@@ -1,4 +1,5 @@
 //! Operator configuration and credentials. No tenant supplies a host path.
+use crate::catalog::Catalog;
 use crate::vm::{self, Image};
 use agentbox::protocol::{Error, id};
 use anyhow::{Context, Result, bail, ensure};
@@ -140,6 +141,13 @@ pub struct Options {
     /// Total budget for the slot leaves, excluding the daemon and system reserve.
     #[arg(long,default_value_t=2304,value_parser=clap::value_parser!(u64).range(640..=1_048_576))]
     host_memory_mib: u64,
+    /// Total CPU reservation for all live slots, including idle pool inventory.
+    /// Defaults to max-slots.
+    #[arg(long, value_parser=clap::value_parser!(u64).range(1..=4096))]
+    host_vcpus: Option<u64>,
+    /// Operator-controlled JSON list of additional approved offline profiles.
+    #[arg(long)]
+    profiles_file: Option<PathBuf>,
     /// Each reservation includes 512 MiB of guest RAM and VMM overhead.
     #[arg(long,default_value_t=768,value_parser=clap::value_parser!(u64).range(640..=4096))]
     slot_memory_mib: u64,
@@ -153,11 +161,11 @@ pub struct Options {
 pub struct Config {
     pub state: PathBuf,
     pub socket: PathBuf,
-    pub image: Image,
-    pub policy: String,
+    pub catalog: Catalog,
+    pub host_vcpus: u64,
+    pub host_mib: u64,
     pub pool: Pool,
     pub slots: usize,
-    pub slot_mib: u64,
     pub min_free_mib: u64,
     pub artifact_budget_bytes: u64,
     pub workspace_budget_bytes: u64,
@@ -346,6 +354,8 @@ impl Options {
             .then(|| vm::checksum(&qemu_img))
             .transpose()?;
         let image = Image {
+            vcpus: 1,
+            guest_memory_mib: 512,
             arch,
             dir,
             digest,
@@ -357,7 +367,9 @@ impl Options {
             hardened: !self.dev,
             scoped,
         };
-        let capacity = (self.host_memory_mib / self.slot_memory_mib).min(self.max_slots as u64);
+        let host_vcpus = self.host_vcpus.unwrap_or(u64::from(self.max_slots));
+        let slot_limit = host_vcpus.min(u64::from(self.max_slots));
+        let capacity = (self.host_memory_mib / self.slot_memory_mib).min(slot_limit);
         ensure!(capacity > 0, "host budget smaller than one VM");
         ensure!(
             u64::from(self.warm_target) <= capacity,
@@ -371,22 +383,30 @@ impl Options {
                 0
             },
         };
-        let policy = hex::encode(Sha256::digest(serde_json::to_vec(&(
-            &image,
-            vm::checksum(&env::current_exe()?)?,
+        let catalog = Catalog::load(
+            image,
             self.slot_memory_mib,
-            &cgroup,
+            self.profiles_file.as_deref(),
+            cgroup.as_deref(),
             pool,
             self.idle_s,
-        ))?));
+        )?;
+        ensure!(
+            catalog
+                .all()
+                .all(|m| u64::from(m.image.vcpus) <= host_vcpus
+                    && m.slot_mib <= self.host_memory_mib),
+            "profile exceeds host limits"
+        );
+        let min_mib = catalog.all().map(|m| m.slot_mib).min().unwrap();
         Ok(Config {
             state,
             socket,
-            image,
-            policy,
+            catalog,
             pool,
-            slots: capacity as usize,
-            slot_mib: self.slot_memory_mib,
+            slots: (self.host_memory_mib / min_mib).min(slot_limit) as usize,
+            host_vcpus,
+            host_mib: self.host_memory_mib,
             min_free_mib: self.min_free_mib,
             artifact_budget_bytes: self.artifact_budget_mib * 1_048_576,
             workspace_budget_bytes: self.workspace_budget_mib * 1_048_576,

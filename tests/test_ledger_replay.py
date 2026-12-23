@@ -89,6 +89,34 @@ class LedgerTest(unittest.TestCase):
     def nth(self, kind, index=0):
         return [data for name, data in self.events if name == kind][index]
 
+    def test_profile_replay_checks_both_host_limits_and_the_group(self):
+        profile = dict(policy="test-policy", vcpus=2, guest_memory_mib=512, slot_memory_mib=768)
+        settings = self.nth("start")
+        settings.update(profiles=[profile], host_vcpus=1, host_memory_mib=1536)
+        self.nth("reserve").update(vcpus=2, policy="test-policy")
+        for i in range(2):
+            self.nth("bind", i).update(vcpus=2)
+        self.save()
+        with self.assertRaisesRegex(InvalidLedger, "host over budget"):
+            replay(self.file)
+        settings.update(host_vcpus=2, host_memory_mib=767)
+        self.save()
+        with self.assertRaisesRegex(InvalidLedger, "host over budget"):
+            replay(self.file)
+        settings["host_memory_mib"] = 768
+        self.save()
+        with self.assertRaisesRegex(InvalidLedger, "group over budget"):
+            replay(self.file)
+        for i in range(2):
+            self.nth("create", i).update(cpu=2)
+        self.change("UPDATE groups SET cpu=2")
+        self.save()
+        self.assertEqual(replay(self.file)["cross_group_transfers"], 1)
+        profile["vcpus"] = 1
+        self.save()
+        with self.assertRaisesRegex(InvalidLedger, "profile charge mismatch"):
+            replay(self.file)
+
     def test_valid_history_without_writes(self):
         original = self.file.read_bytes()
         report = replay(self.file)

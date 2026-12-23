@@ -166,9 +166,9 @@ fn object_limits_allow_exact_boundaries_and_overwrites() -> Result<()> {
 fn refuse_partial_or_misclassified_boot_proof() -> Result<()> {
     let (_tmp, store) = database()?;
     store.write(|db| {
-        assert!(add_slot(db, false, true, "policy", 768).is_err());
-        let fresh = add_slot(db, true, false, "policy", 768)?;
-        let snap = add_slot(db, true, true, "policy", 768)?;
+        assert!(add_slot(db, false, true, "policy", 768, 1).is_err());
+        let fresh = add_slot(db, true, false, "policy", 768, 1)?;
+        let snap = add_slot(db, true, true, "policy", 768, 1)?;
         let mut p = proof(42);
         assert!(ready(db, &fresh.id, &p).is_err());
         p.baseline_sha256 = Some("g".repeat(64));
@@ -196,7 +196,7 @@ fn proof(pid: u32) -> Proof {
     }
 }
 fn prepared(db: &Connection, pid: u32) -> Result<Slot> {
-    let s = add_slot(db, true, true, "policy", 768)?;
+    let s = add_slot(db, true, true, "policy", 768, 1)?;
     ready(db, &s.id, &proof(pid))?;
     slot(db, &s.id)
 }
@@ -612,7 +612,7 @@ fn maintenance_cannot_weaken_a_pause_or_reopen_a_live_pool() -> Result<()> {
     let (dir, db) = database()?;
     let root = dir.path();
     std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
-    let slot = db.write(|db| add_slot(db, true, false, "policy", 768))?;
+    let slot = db.write(|db| add_slot(db, true, false, "policy", 768, 1))?;
     assert_eq!(db.read(pool_epoch)?, 0);
     change_pool(root, Drain)?;
     assert!(pool_draining(root) && !pool_paused(root));
@@ -625,7 +625,7 @@ fn maintenance_cannot_weaken_a_pause_or_reopen_a_live_pool() -> Result<()> {
     db.write(|db| {
         retire(db, &slot.id)?;
         destroyed(db, &slot.id)?;
-        add_slot(db, false, false, "policy", 768)?;
+        add_slot(db, false, false, "policy", 768, 1)?;
         Ok(())
     })?;
     change_pool(root, Resume)?;
@@ -647,7 +647,7 @@ fn reset_fault_survives_a_restart_until_confirmed_empty_and_resumed() -> Result<
     let (dir, db) = database()?;
     let root = dir.path();
     std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
-    let slot = db.write(|db| add_slot(db, true, true, "policy", 768))?;
+    let slot = db.write(|db| add_slot(db, true, true, "policy", 768, 1))?;
     // No partial fault can be published by a rolled-back quarantine.
     let rollback: Result<()> = db.write(|db| {
         audit(db, "pool_reset_fault", json!({"quarantine_seq":1}))?;
@@ -780,8 +780,8 @@ fn operator_metrics_contain_only_fixed_series_and_preserve_old_incidents() -> Re
         for _ in 0..1001 {
             audit(db, "pool_cpu", json!({"cpu_us":0}))?;
         }
-        add_slot(db, true, true, "omit-me", 768)?;
-        add_slot(db, false, false, "omit-me", 768)?;
+        add_slot(db, true, true, "omit-me", 768, 1)?;
+        add_slot(db, false, false, "omit-me", 768, 1)?;
         Ok(())
     })?;
     let mut snapshot = crate::inspect::pool_status(dir.path())?;
@@ -794,6 +794,7 @@ fn operator_metrics_contain_only_fixed_series_and_preserve_old_incidents() -> Re
     assert!(output.contains("agentbox_pool_slots{state=\"ready\"} 0\n"));
     assert!(output.contains("agentbox_pool_slots{state=\"preparing\"} 1\n"));
     assert!(output.contains("agentbox_pool_reserved_bytes{payer=\"pool\"} 805306368\n"));
+    assert!(output.contains("agentbox_pool_reserved_vcpus{payer=\"pool\"} 1\n"));
     assert!(output.contains("agentbox_pool_oldest_transition_seconds 1.234\n"));
     assert!(output.contains("agentbox_host_last_unknown_cpu_sequence 3\n"));
     assert!(output.contains("agentbox_host_writer_locked 0\n"));
@@ -871,7 +872,7 @@ fn reboot_cleanup_refuses_live_ownership_and_ignores_an_old_pid() -> Result<()> 
     assert!(discard_previous_boot(&slots, &s, None).is_err());
     assert!(dir.exists());
     drop(lock);
-    let leaf = Leaf::new(tmp.path(), &s.id, s.reserved_mib);
+    let leaf = Leaf::new(tmp.path(), &s.id, s.reserved_mib, s.vcpus);
     std::fs::create_dir(&leaf.dir)?;
     assert!(discard_previous_boot(&slots, &s, Some(leaf.clone())).is_err());
     assert!(dir.exists());

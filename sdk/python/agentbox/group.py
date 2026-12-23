@@ -23,6 +23,36 @@ def memory_mib(value: str | int) -> int:
     raise ValueError("expected a positive integer MiB value or a MiB/GiB string")
 
 
+def select_profile(
+    info: dict, image: str | None, vcpus: int, guest_memory: str | int, network="none"
+) -> dict:
+    """Match all caller requirements before creating an automatically sized Group."""
+    digest = info["image"] if image is None else image
+    guest_mib = memory_mib(guest_memory)
+    if type(vcpus) is not int or vcpus <= 0:
+        raise ValueError("expected positive integer vcpus")
+    options = info.get("profiles")
+    if options is None:
+        options = [
+            dict(
+                image=info["image"],
+                vcpus=1,
+                guest_memory_mib=512,
+                network="none",
+                slot_memory_mib=info["slot_memory_mib"],
+            )
+        ]
+    for item in options:
+        if (item["image"], item["vcpus"], item["guest_memory_mib"], item["network"]) == (
+            digest,
+            vcpus,
+            guest_mib,
+            network,
+        ):
+            return item
+    raise AgentBoxError("IsolationUnavailable", "the host did not approve this machine profile")
+
+
 def profile(
     *,
     image: str,

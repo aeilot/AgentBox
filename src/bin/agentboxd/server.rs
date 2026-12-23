@@ -155,7 +155,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
     eprintln!(
         "listening at {} (dev={}, cgroups={}, pool={})",
         runtime.cfg.socket.display(),
-        !runtime.cfg.image.hardened,
+        !runtime.cfg.catalog.primary.image.hardened,
         runtime.cfg.cgroup.is_some(),
         runtime.cfg.pool.strategy()
     );

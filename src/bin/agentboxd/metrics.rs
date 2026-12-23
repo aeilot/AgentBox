@@ -65,6 +65,18 @@ pub fn render(status: &Value) -> Result<String> {
             bytes(status, key)?
         )?;
     }
+    gauge(
+        &mut out,
+        "pool_reserved_vcpus",
+        "CPU reservations for global VMs by current payer.",
+    )?;
+    for (payer, key) in [("pool", "pool_vcpus"), ("groups", "groups_vcpus")] {
+        writeln!(
+            out,
+            "agentbox_pool_reserved_vcpus{{payer=\"{payer}\"}} {}",
+            scalar(status, key)?
+        )?;
+    }
     for (name, key, help) in [
         (
             "pool_paused",

@@ -70,7 +70,7 @@ impl Config {
     pub fn leaf(&self, slot: &Slot) -> Option<Leaf> {
         self.cgroup
             .as_deref()
-            .map(|root| Leaf::new(root, &slot.id, slot.reserved_mib))
+            .map(|root| Leaf::new(root, &slot.id, slot.reserved_mib, slot.vcpus))
     }
     pub fn cpu(&self, slot: &Slot) -> Result<Option<u64>> {
         self.leaf(slot).map(|leaf| leaf.cpu()).transpose()
@@ -109,7 +109,7 @@ impl Config {
         agent: Option<&str>,
     ) -> Result<()> {
         ensure!(
-            slot.policy == self.policy
+            self.catalog.for_slot(slot).is_some()
                 && (!slot.pooled || self.pool_enabled())
                 && slot.reusable == (slot.pooled && self.pool.max_resets > 0)
                 && slot.reusable == status.proof.baseline_sha256.is_some(),
@@ -127,6 +127,10 @@ impl Config {
     }
 
     pub async fn boot(&self, slot: &Slot) -> Result<Proof> {
+        let machine = self
+            .catalog
+            .for_slot(slot)
+            .context("unknown machine policy")?;
         let dir = self.slot_dir(slot);
         ensure!(!dir.try_exists()?, "duplicate reservation path");
         config::private(&dir)?;
@@ -137,7 +141,7 @@ impl Config {
         if let Some(cgroup) = &leaf {
             cgroup.create()?;
         }
-        let guard = if self.image.hardened {
+        let guard = if machine.image.hardened {
             crate::guard::start(leaf.as_ref().context("no watchdog leaf")?, &self.state)?
         } else {
             Stdio::null()
@@ -161,7 +165,7 @@ impl Config {
             cgroup.attach(pid)?;
         }
         let boot = Boot {
-            image: self.image.clone(),
+            image: machine.image.clone(),
             slot: slot.id.clone(),
             idle_s: self.idle_s,
             reusable: slot.reusable,

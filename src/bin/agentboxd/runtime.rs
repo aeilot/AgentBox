@@ -90,10 +90,11 @@ impl Runtime {
             store::audit(
                 db,
                 "start",
-                json!({"boot":boot,"policy":cfg.policy,"image":cfg.image.digest,
+                json!({"boot":boot,"policy":cfg.catalog.primary.policy,"image":cfg.catalog.primary.image.digest,
                 "runtime_version":env!("CARGO_PKG_VERSION"),"artifact_budget_bytes":cfg.artifact_budget_bytes,
                 "workspace_budget_bytes":cfg.workspace_budget_bytes,
-                "hardened":cfg.image.hardened,"capacity":cfg.slots,"slot_mib":cfg.slot_mib,
+                "hardened":cfg.catalog.primary.image.hardened,"capacity":cfg.slots,"slot_mib":cfg.catalog.primary.slot_mib,
+                "profiles":cfg.catalog.describe(true), "host_vcpus":cfg.host_vcpus, "host_memory_mib":cfg.host_mib,
                 "strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,"max_resets":cfg.pool.max_resets,
                 "min_free_mib":cfg.min_free_mib,"min_free_inodes":cfg.min_free_inodes()}),
             )

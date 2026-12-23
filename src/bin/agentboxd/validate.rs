@@ -178,10 +178,7 @@ fn validate_profile(
 ) -> wire::Result<()> {
     if profile.isolation != "microvm"
         || profile.sharing != "exclusive"
-        || profile.vcpus != 1
-        || profile.network != "none"
-        || profile.guest_memory_mib != 512
-        || profile.image != cfg.image.digest
+        || cfg.catalog.select(profile).is_err()
     {
         return Err(Error::new(
             "IsolationUnavailable",

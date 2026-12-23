@@ -32,6 +32,8 @@ class Slot:
     reusable: bool
     size: int
     limit: int
+    vcpus: int = 1
+    policy: str | None = None
     state: str = "preparing"
     proof: dict | None = None
     agent: str | None = None
@@ -111,14 +113,37 @@ class Replay:
         require(type(pooled) is bool and type(reusable) is bool, "invalid pool class")
         require(not pooled or (not self.fault and cfg["strategy"] != "off"), "pool closed")
         require(reusable == (pooled and cfg["strategy"] == "snapshot"), "invalid reuse policy")
-        require(data["reserved_mib"] == cfg["slot_mib"] > 0, "invalid reservation size")
-        self.live[key] = Slot(pooled, reusable, data["reserved_mib"], cfg["max_resets"])
+        mib = data["reserved_mib"]
+        vcpus = data.get("vcpus", 1)
+        policy = data.get("policy")
+        require(natural(mib) and natural(vcpus) and 1 <= vcpus <= 16, "invalid resources")
+        if "profiles" in cfg:
+            matches = [m for m in cfg["profiles"] if m["policy"] == policy]
+            require(len(matches) == 1, "unknown or ambiguous machine policy")
+            machine = matches[0]
+            require(
+                vcpus == machine["vcpus"]
+                and mib == machine["slot_memory_mib"]
+                and mib >= machine["guest_memory_mib"] + 128,
+                "profile charge mismatch",
+            )
+            require(
+                sum(s.vcpus for s in self.live.values()) + vcpus <= cfg["host_vcpus"]
+                and sum(s.size for s in self.live.values()) + mib <= cfg["host_memory_mib"],
+                "host over budget",
+            )
+        else:
+            require(vcpus == 1 and mib == cfg["slot_mib"] > 0, "invalid reservation size")
+        self.live[key] = Slot(pooled, reusable, mib, cfg["max_resets"], vcpus, policy)
         self.reservations.add(key)
 
     def budget(self, gid):
         count, memory = self.budgets[gid]
-        sizes = [s.size for s in self.live.values() if s.group == gid]
-        require(len(sizes) <= count and sum(sizes) <= memory, "group over budget")
+        slots = [s for s in self.live.values() if s.group == gid]
+        require(
+            sum(s.vcpus for s in slots) <= count and sum(s.size for s in slots) <= memory,
+            "group over budget",
+        )
 
     def activate(self, data):
         ids = [entry["id"] for entry in data["agents"]]
@@ -221,6 +246,11 @@ class Replay:
             require(s.state == "ready" and data["generation"] == s.generation, "stale binding")
             require(not (s.pooled and self.fault), "binding after pool fault")
             require(s.size == data["reserved_mib"] and data["cpu_start"] == s.cpu, "bad charge")
+            require(s.vcpus == data.get("vcpus", 1), "bad CPU charge")
+            if "profiles" in self.config:
+                require(
+                    any(m["policy"] == s.policy for m in self.config["profiles"]), "stale profile"
+                )
             s.state, s.agent, s.group, s.batch = (
                 "binding",
                 data["agent"],
@@ -285,6 +315,8 @@ class Replay:
             require(
                 s.agent == row["agent"]
                 and s.group == row["charged_to"]
+                and s.vcpus == (row["vcpus"] if "vcpus" in row.keys() else 1)
+                and (s.policy is None or s.policy == row["policy"])
                 and s.size == row["reserved_mib"],
                 "current charge mismatch",
             )
@@ -335,6 +367,8 @@ class Replay:
             "events": self.seq,
             "reservations": len(self.reservations),
             "active_reservations": slots,
+            "groups_vcpus": sum(s.vcpus for s in self.live.values() if s.group is not None),
+            "pool_vcpus": sum(s.vcpus for s in self.live.values() if s.group is None),
             "groups_mib": sum(s.size for s in self.live.values() if s.group is not None),
             "pool_mib": sum(s.size for s in self.live.values() if s.group is None),
             "verified_resets": self.resets,

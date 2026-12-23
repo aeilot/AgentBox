@@ -1,6 +1,7 @@
 //! Each batch has one durable intent. Candidates become charged together before
 //! activation, and no exec request is allowed until all acknowledgements commit.
 use crate::{
+    catalog::{Machine, Used},
     now_ms,
     runtime::Runtime,
     shim::Control,
@@ -23,6 +24,7 @@ struct Ticket {
     id: String,
     group: String,
     pooled: bool,
+    policy: String,
     count: usize,
 }
 struct Waiting<'a> {
@@ -46,11 +48,12 @@ impl Queue {
         let mut seen = HashSet::new();
         q.iter().any(|t| seen.insert(&t.group) && !t.pooled)
     }
-    fn enter(&self, group: &str, pooled: bool, count: usize) -> Result<Waiting<'_>> {
+    fn enter(&self, group: &str, pooled: bool, count: usize, policy: &str) -> Result<Waiting<'_>> {
         let ticket = Ticket {
             id: id(),
             group: group.to_owned(),
             pooled,
+            policy: policy.to_owned(),
             count,
         };
         let mut q = self.0.lock().unwrap();
@@ -68,11 +71,11 @@ impl Queue {
 #[test]
 fn refill_respects_the_first_eligible_request_per_group() {
     let queue = Queue::default();
-    let warm = queue.enter("a", true, 1).unwrap();
-    let later = queue.enter("a", false, 1).unwrap();
+    let warm = queue.enter("a", true, 1, "policy").unwrap();
+    let later = queue.enter("a", false, 1, "policy").unwrap();
     assert!(!later.turn(1));
     assert!(!queue.waiting_private());
-    let other = queue.enter("b", false, 1).unwrap();
+    let other = queue.enter("b", false, 1, "policy").unwrap();
     assert!(queue.waiting_private() && other.turn(1));
     drop(other);
     assert!(!queue.waiting_private());
@@ -90,7 +93,9 @@ impl Waiting<'_> {
                 return true;
             }
             if t.group == self.ticket.group
-                || (t.pooled == self.ticket.pooled && available >= t.count)
+                || (t.pooled == self.ticket.pooled
+                    && t.policy == self.ticket.policy
+                    && available >= t.count)
             {
                 return false;
             }
@@ -113,6 +118,7 @@ pub struct Batch<'a> {
     pub group: &'a str,
     pub key: &'a Key,
     pub names: &'a [String],
+    pub machine: &'a Machine,
     pub pooled: bool,
     pub warm: Warm,
     pub timeout_s: u32,
@@ -143,31 +149,32 @@ impl Backoff {
 /// Pending teardown can reduce the number of *additional* evictions. It
 /// cannot increase free capacity. Stop waiting on a stalled teardown after
 /// one normal Linux cleanup budget, but keep charging it until confirmed.
-fn evictions(slots: &[Slot], shortage: usize, now: i64) -> usize {
-    let pending = slots
-        .iter()
-        .filter(|s| {
-            (s.state == "retiring" || (s.state == "draining" && !s.reusable))
-                && now.saturating_sub(s.changed_ms) < 5000
-        })
-        .count();
-    shortage.saturating_sub(pending)
+fn projected(slots: &[Slot], now: i64) -> Used {
+    let mut used = Used::total(slots);
+    for s in slots {
+        if (s.state == "retiring" || (s.state == "draining" && !s.reusable))
+            && now.saturating_sub(s.changed_ms) < 5000
+        {
+            used.subtract(s);
+        }
+    }
+    used
 }
 
 #[test]
 fn pending_cleanup_only_offsets_new_evictions() -> Result<()> {
     let db = rusqlite::Connection::open_in_memory()?;
     db.execute_batch(include_str!("schema.sql"))?;
-    let first = store::add_slot(&db, true, false, "policy", 768)?;
-    let second = store::add_slot(&db, true, false, "policy", 768)?;
+    let first = store::add_slot(&db, true, false, "policy", 768, 1)?;
+    let second = store::add_slot(&db, true, false, "policy", 768, 1)?;
     store::retire(&db, &first.id)?;
     let since = store::slot(&db, &first.id)?.changed_ms;
     let current = store::slots(&db)?;
-    assert_eq!(evictions(&current, 1, since + 50), 0);
-    assert_eq!(evictions(&current, 2, since + 50), 1);
-    assert_eq!(evictions(&current, 1, since + 5000), 1);
+    assert_eq!(projected(&current, since + 50).slots, 1);
+    assert_eq!(projected(&current, since + 50).mib, 768);
+    assert_eq!(projected(&current, since + 5000).slots, 2);
     store::retire(&db, &second.id)?;
-    assert_eq!(evictions(&store::slots(&db)?, 1, since + 100), 0);
+    assert_eq!(projected(&store::slots(&db)?, since + 100).vcpus, 0);
     assert_eq!(store::slots(&db)?.len(), 2);
     Ok(())
 }
@@ -182,7 +189,39 @@ impl Runtime {
         delay.lock().unwrap()
     }
 
-    fn stock(&self, db: &rusqlite::Connection, count: usize, automatic: bool) -> Result<Vec<Slot>> {
+    fn make_room(
+        &self,
+        db: &rusqlite::Connection,
+        slots: &[Slot],
+        machine: &Machine,
+        missing: usize,
+        candidate: impl Fn(&Slot) -> bool,
+    ) -> Result<()> {
+        let mut used = projected(slots, now_ms());
+        let mut evict = Vec::new();
+        for s in slots.iter().filter(|s| s.state == "ready" && candidate(s)) {
+            if self.cfg.free(machine, used) >= missing {
+                break;
+            }
+            evict.push(s);
+            used.subtract(s);
+        }
+        // If active leases prevent admission, keep useful warm inventory.
+        if self.cfg.free(machine, used) >= missing {
+            for slot in evict {
+                store::retire(db, &slot.id)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn stock(
+        &self,
+        db: &rusqlite::Connection,
+        count: usize,
+        automatic: bool,
+        machine: &Machine,
+    ) -> Result<Vec<Slot>> {
         if !self.cfg.pool_admitting() || store::pool_gate(db)?.blocked {
             if automatic {
                 return Ok(vec![]);
@@ -197,24 +236,18 @@ impl Runtime {
             .iter()
             .filter(|s| {
                 s.pooled
-                    && s.policy == self.cfg.policy
+                    && machine.accepts(s)
                     && matches!(s.state.as_str(), "preparing" | "ready" | "resetting")
             })
             .count();
         let missing = count.saturating_sub(stocked);
-        let free = self.cfg.slots.saturating_sub(slots.len());
+        let free = self.cfg.free(machine, Used::total(&slots));
         let mut need = missing.min(free);
         if automatic {
             // A timed-out private request can leave an unleased VM behind.
             // Once private waiters have gone, reclaim only the shortfall.
             if missing > free {
-                for old in slots
-                    .iter()
-                    .filter(|s| !s.pooled && s.state == "ready")
-                    .take(evictions(&slots, missing - free, now_ms()))
-                {
-                    store::retire(db, &old.id)?;
-                }
+                self.make_room(db, &slots, machine, missing, |s| !s.pooled)?;
             }
             let starting = slots.iter().filter(|s| s.state == "preparing").count();
             need = need.min(3_usize.saturating_sub(starting));
@@ -225,8 +258,9 @@ impl Runtime {
                     db,
                     true,
                     self.cfg.pool.max_resets > 0,
-                    &self.cfg.policy,
-                    self.cfg.slot_mib,
+                    &machine.policy,
+                    machine.slot_mib,
+                    machine.image.vcpus,
                 )
             })
             .collect()
@@ -240,7 +274,7 @@ impl Runtime {
             return Ok(());
         }
         let slots = self.db.write(|db| {
-            let slots = self.stock(db, target, true)?;
+            let slots = self.stock(db, target, true, &self.cfg.catalog.primary)?;
             if !slots.is_empty() {
                 store::audit(db, "replenish", json!({"target":target, "new":slots.len()}))?;
             }
@@ -258,20 +292,22 @@ impl Runtime {
         group: &str,
         count: u32,
         key: &Key,
+        machine: &Machine,
     ) -> Result<Response> {
         let mut builds = Vec::new();
         let response = self.db.local(key, |db| {
             let g = store::group(db, owner, group, true)?;
-            if g["cpu"].as_u64().unwrap() < u64::from(count)
-                || g["memory_mib"].as_u64().unwrap() < u64::from(count) * self.cfg.slot_mib
+            if count as usize > self.cfg.free(machine, Used::default())
+                || g["cpu"].as_u64().unwrap() < u64::from(count) * u64::from(machine.image.vcpus)
+                || g["memory_mib"].as_u64().unwrap() < u64::from(count) * machine.slot_mib
             {
                 return Err(Error::capacity().into());
             }
-            builds = self.stock(db, count as usize, false)?;
+            builds = self.stock(db, count as usize, false, machine)?;
             store::audit(
                 db,
                 "prewarm",
-                json!({"group":group,"count":count,"new":builds.len()}),
+                json!({"group":group,"count":count,"new":builds.len(),"policy":machine.policy}),
             )?;
             Ok(json!({"accepted":true}))
         })?;
@@ -300,19 +336,34 @@ impl Runtime {
                 return Err(Error::denied().into());
             }
             let count = b.names.len();
-            store::check_budget(db, b.owner, b.group, b.names, self.cfg.slot_mib)?;
+            store::check_budget(
+                db,
+                b.owner,
+                b.group,
+                b.names,
+                b.machine.slot_mib,
+                b.machine.image.vcpus,
+            )?;
             let g = store::group(db, b.owner, b.group, true)?;
             let active = store::usage(db, b.group)?.0;
-            if active + store::freezing(db, b.group)? + count as u64 > g["cpu"].as_u64().unwrap() {
+            if active
+                + store::freezing(db, b.group)?
+                + count as u64 * u64::from(b.machine.image.vcpus)
+                > g["cpu"].as_u64().unwrap()
+            {
                 return Ok(Decision::Wait);
             }
             let slots = store::slots(db)?;
-            if slots.len() > self.cfg.slots {
+            let used = Used::total(&slots);
+            if used.slots > self.cfg.slots
+                || used.mib > self.cfg.host_mib
+                || used.vcpus > self.cfg.host_vcpus
+            {
                 return Ok(Decision::Wait);
             }
             let matching = |s: &&Slot| {
                 s.pooled == b.pooled
-                    && s.policy == self.cfg.policy
+                    && b.machine.accepts(s)
                     && s.reusable == (b.pooled && self.cfg.pool.max_resets > 0)
             };
             let ready: Vec<_> = slots
@@ -353,15 +404,9 @@ impl Runtime {
                 .filter(|s| matches!(s.state.as_str(), "preparing" | "resetting"))
                 .count();
             let missing = count.saturating_sub(ready.len() + upcoming);
-            let free = self.cfg.slots.saturating_sub(slots.len());
+            let free = self.cfg.free(b.machine, used);
             if missing > free {
-                for old in slots
-                    .iter()
-                    .filter(|slot| slot.state == "ready" && !matching(slot))
-                    .take(evictions(&slots, missing - free, now_ms()))
-                {
-                    store::retire(db, &old.id)?;
-                }
+                self.make_room(db, &slots, b.machine, missing, |s| !matching(&s))?;
                 return Ok(Decision::Wait);
             }
             if missing == 0 {
@@ -373,8 +418,9 @@ impl Runtime {
                     db,
                     b.pooled,
                     b.pooled && self.cfg.pool.max_resets > 0,
-                    &self.cfg.policy,
-                    self.cfg.slot_mib,
+                    &b.machine.policy,
+                    b.machine.slot_mib,
+                    b.machine.image.vcpus,
                 )?);
             }
             Ok(Decision::Launch(builds))
@@ -423,10 +469,12 @@ impl Runtime {
         })
     }
     async fn wait_for_batch(self: &Arc<Self>, b: &Batch<'_>, epoch: u64) -> Result<Response> {
-        if b.names.len() > self.cfg.slots {
+        if b.names.len() > self.cfg.free(b.machine, Used::default()) {
             return Err(Error::capacity().into());
         }
-        let ticket = self.queue.enter(b.group, b.pooled, b.names.len())?;
+        let ticket = self
+            .queue
+            .enter(b.group, b.pooled, b.names.len(), &b.machine.policy)?;
         let deadline = Instant::now() + Duration::from_secs(b.timeout_s.into());
         loop {
             if Instant::now() >= deadline {
@@ -486,7 +534,14 @@ impl Runtime {
             if let Some(cached) = b.key.cached(db)? {
                 return Ok(Some(cached));
             }
-            store::check_budget(db, b.owner, b.group, b.names, self.cfg.slot_mib)?;
+            store::check_budget(
+                db,
+                b.owner,
+                b.group,
+                b.names,
+                b.machine.slot_mib,
+                b.machine.image.vcpus,
+            )?;
             if b.pooled {
                 epoch = store::pool_epoch(db)?;
             }

@@ -56,10 +56,13 @@ pub fn pool_status(state: &Path) -> Result<Value> {
     let mut generation = 0;
     let mut charged = 0;
     let mut reserved = 0;
+    let (mut reserved_vcpus, mut group_vcpus) = (0u64, 0u64);
     for slot in crate::store::slots(&conn)?.into_iter().filter(|s| s.pooled) {
+        reserved_vcpus += u64::from(slot.vcpus);
         reserved += slot.reserved_mib;
         if slot.group.is_some() {
             charged += slot.reserved_mib;
+            group_vcpus += u64::from(slot.vcpus);
         }
         if !matches!(slot.state.as_str(), "ready" | "leased") {
             oldest = oldest.max(now.saturating_sub(slot.changed_ms));
@@ -108,6 +111,8 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         "states":states,"oldest_transition_ms":oldest,
         "max_live_generation":generation,"max_snapshot_resets":config["max_resets"],
         "reserved_mib":reserved,"groups_mib":charged,"pool_mib":reserved-charged,
+        "reserved_vcpus":reserved_vcpus,"groups_vcpus":group_vcpus,"pool_vcpus":reserved_vcpus-group_vcpus,
+        "host_vcpus":config["host_vcpus"],"host_memory_mib":config["host_memory_mib"],
         "storage_available_mib":free.mib,"min_free_mib":config["min_free_mib"],
         "storage_available_inodes":free.inodes,"min_free_inodes":min_inodes,
         "storage_pressure":config["min_free_mib"].as_u64().map(|limit|free.low(limit,min_inodes)),
@@ -144,12 +149,30 @@ pub fn inspect(state: &Path) -> Result<Value> {
         )? == 0,
         "lease without reservation or reservation after final receipt"
     );
+    let shaped = count(
+        &conn,
+        "SELECT count(*) FROM pragma_table_info('slots') WHERE name='vcpus'",
+    )? > 0;
+    let cpus = if shaped {
+        ensure!(
+            count(
+                &conn,
+                "SELECT count(*) FROM slots s JOIN agents a ON a.id=s.agent WHERE a.vcpus<>s.vcpus"
+            )? == 0,
+            "slot and lease CPU mismatch"
+        );
+        "sum(s.vcpus)"
+    } else {
+        "count(*)"
+    };
     ensure!(
         count(
             &conn,
-            "SELECT count(*) FROM (
+            &format!(
+                "SELECT count(*) FROM (
         SELECT g.id FROM groups g JOIN slots s ON g.id=s.charged_to GROUP BY g.id
-        HAVING count(*)>g.cpu OR SUM(s.reserved_mib)>g.memory_mib OR g.state='deleted')"
+        HAVING {cpus}>g.cpu OR SUM(s.reserved_mib)>g.memory_mib OR g.state='deleted')"
+            )
         )? == 0,
         "group exceeds its budget"
     );
@@ -173,6 +196,11 @@ pub fn inspect(state: &Path) -> Result<Value> {
         charged += group_mib;
         slots += n;
     }
+    let reserved_vcpus = count(&conn, &format!("SELECT coalesce({cpus},0) FROM slots s"))?;
+    let group_vcpus = count(
+        &conn,
+        &format!("SELECT coalesce({cpus},0) FROM slots s WHERE charged_to IS NOT NULL"),
+    )?;
     let retired = count(&conn, "SELECT count(*) FROM audit WHERE kind='destroyed'")?;
     let created = count(&conn, "SELECT count(*) FROM audit WHERE kind='reserve'")?;
     ensure!(
@@ -208,6 +236,7 @@ pub fn inspect(state: &Path) -> Result<Value> {
         "pooled_slots":pooled,"snapshot_slots":snapshots,"pool_paused":crate::config::pool_paused(state),
         "pool_draining":crate::config::pool_draining(state) || crate::store::pool_gate(&conn)?.blocked,
         "storage_available_mib":free.mib,"storage_available_inodes":free.inodes,
+        "reserved_vcpus":reserved_vcpus,"groups_vcpus":group_vcpus,"pool_vcpus":reserved_vcpus-group_vcpus,
         "reserved_mib":total,"groups_mib":charged,"pool_mib":total-charged,
         "created":created,"destroyed":retired,"reset_verified":resets,
         "settled_cpu_us":{"pool":pool_cpu,"groups":group_cpu,"unknown_intervals":missing}}),
