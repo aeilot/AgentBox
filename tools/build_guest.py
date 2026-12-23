@@ -149,7 +149,7 @@ def base_guest(arch, cache, offline=False):
         "ash sh cat chmod cp date dd echo env false grep head id kill ln ls "
         "mkdir mv od printf ps pwd rm sed sha256sum sleep sort stat tail tar "
         "test touch tr true uname wc whoami yes mount chown base64 find cut readlink "
-        "tail dirname basename realpath mktemp rmdir diff cmp awk xargs du df setsid"
+        "tail dirname basename realpath mktemp rmdir diff cmp awk xargs du df free setsid"
     ).split():
         fs.symlink("bin/" + applet, "busybox")
     # DeerFlow's virtual paths stay inside this VM. Targets appear only

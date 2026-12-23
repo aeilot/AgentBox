@@ -105,6 +105,24 @@ jobs:
             --setenv=PYTHONPATH="$PWD/.build/deerflow" --working-directory="$PWD" \
             /usr/bin/python3 deploy/delegated.py run "$PWD/.build/df-venv/bin/python" -Bu \
             tests/retention_provider.py --daemon "$PWD/target/release/agentboxd"
+      - name: Migrate pinned async and blocking BoxLite examples
+        run: |
+          folder=.build/boxlite-v0.17.4/examples/python/01_getting_started
+          mkdir -p "$folder"
+          for name in run_simplebox run_simplebox_sync run_codebox run_codebox_sync; do
+            curl -fsSL --proto '=https' --max-time 45 --retry 3 \
+              "https://raw.githubusercontent.com/boxlite-ai/boxlite/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/01_getting_started/$name.py" \
+              -o "$folder/$name.py"
+          done
+          .venv/bin/python -m pip download --only-binary=:all: --no-deps \
+            --dest .build/wheelhouse pip==26.3.1 idna==3.11
+          for suite in wheels compatibility; do
+            sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
+              --property=SupplementaryGroups=kvm \
+              --property=Delegate=yes --property=DelegateSubgroup=control \
+              --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+              "$PWD/.venv/bin/python" -u "tests/$suite.py" --daemon "$PWD/target/release/agentboxd"
+          done
 
   microvm:
     if: github.event_name != 'workflow_dispatch'

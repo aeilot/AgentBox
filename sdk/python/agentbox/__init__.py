@@ -7,6 +7,7 @@ from .remote import RemoteClient
 from .transport import AgentBoxError, Client, Completed, Execution
 from .visual import Browser, Desktop
 from .volume import Volume, VolumeCheckout
+from .wheels import Wheelhouse
 from .workspace import Workspace
 
 __version__ = "1.1.0"
@@ -30,6 +31,7 @@ __all__ = [
     "Session",
     "Volume",
     "VolumeCheckout",
+    "Wheelhouse",
     "Workspace",
     "WorkspaceArchive",
     "__version__",
