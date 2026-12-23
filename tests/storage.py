@@ -50,15 +50,30 @@ def reserve_to(fd, device, remaining):
 @contextmanager
 def reserve_inodes(directory, device, remaining):
     stat = os.statvfs(directory)
-    if directory.stat().st_dev != device or not 0 <= remaining < stat.f_favail <= 256:
+    if (
+        directory.stat().st_dev != device
+        or stat.f_files != 256
+        or not 0 <= remaining < stat.f_favail <= stat.f_files
+    ):
         raise RuntimeError("unexpected inode budget on test mount")
     created = []
     try:
-        for index in range(stat.f_favail - remaining):
-            path = directory / f"ballast-{index}"
-            path.touch(exist_ok=False)
-            created.append(path)
-        assert os.statvfs(directory).f_favail == remaining
+        # A file unlinked before the daemon exited can release its inode
+        # during allocation. Use the observed balance, with a hard bound
+        # on the number of files. Never relax the exact pressure target.
+        available = stat.f_favail
+        while available != remaining:
+            needed = available - remaining
+            if needed < 0 or len(created) + available > stat.f_files:
+                raise RuntimeError(
+                    f"unstable test mount: {len(created)} reserved, {available} free, "
+                    f"wanted {remaining} free"
+                )
+            for _ in range(needed):
+                path = directory / f"ballast-{len(created)}"
+                path.touch(exist_ok=False)
+                created.append(path)
+            available = os.statvfs(directory).f_favail
         yield
     finally:
         for path in created:
