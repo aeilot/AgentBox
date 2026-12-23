@@ -1,7 +1,7 @@
 //! One private controller per VM. A daemon crash does not close the active client stream.
 use super::{
     transfer,
-    vm::{Image, Proof, Vm},
+    vm::{Image, Proof, Stage, Vm},
 };
 use agentbox::protocol::{self as wire, Decoder, Error, Event, Input, Response, send};
 use anyhow::{Context, Result, ensure};
@@ -56,6 +56,7 @@ pub enum Control {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct Status {
     pub slot: String,
     pub phase: String,
@@ -65,14 +66,46 @@ pub struct Status {
     pub proof: Proof,
 }
 
+// The daemon can be one release ahead of an old shim during recovery.
+// Keep successful status frames unchanged. Never forward arbitrary error
+// strings from a guest or QMP to the host journal or the lease holder.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rejection {
+    pub failed: Stage,
+    pub errno: Option<i32>,
+}
+
+impl std::fmt::Display for Rejection {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "shim rejected operation at {}", self.failed)?;
+        if let Some(code) = self.errno {
+            write!(out, " (errno {code})")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Rejection {}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Reply {
+    Status(Status),
+    Rejected(Rejection),
+}
+
 pub async fn call(dir: &Path, action: Control, client: Option<&UnixStream>) -> Result<Status> {
     let mut connection = UnixStream::connect(dir.join("shim.sock")).await?;
     transfer::pass(&connection, client).await?;
     send(&mut connection, &action).await?;
-    let response: Status = Decoder::default()
+    match Decoder::default()
         .receive(&mut BufReader::new(connection))
-        .await?;
-    Ok(response)
+        .await?
+    {
+        Reply::Status(status) => Ok(status),
+        Reply::Rejected(error) => Err(error.into()),
+    }
 }
 
 struct Session {
@@ -172,13 +205,13 @@ impl Worker {
     fn expired(&self) -> bool {
         Instant::now() >= self.cutoff || self.wall_deadline.is_some_and(|d| super::now_ms() >= d)
     }
-    async fn handle(&mut self, mut socket: UnixStream) -> Result<bool> {
+    async fn handle(&mut self, socket: &mut UnixStream) -> Result<bool> {
         // An interrupted daemon request before the commit frame has no effect.
-        let Ok(client) = transfer::take(&socket).await else {
+        let Ok(client) = transfer::take(socket).await else {
             return Ok(true);
         };
         let Ok(action) = Decoder::default()
-            .receive::<Control>(&mut BufReader::new(&mut socket))
+            .receive::<Control>(&mut BufReader::new(&mut *socket))
             .await
         else {
             return Ok(true);
@@ -266,8 +299,11 @@ impl Worker {
                     return Ok(false);
                 }
                 if self.phase == "leased" {
-                    self.vm.pause().await?;
-                    self.guard.disarm().await?;
+                    if self.boot.reusable {
+                        self.vm.quiesce().await.context(Stage::Quiesce)?;
+                    }
+                    self.vm.pause().await.context(Stage::DrainPause)?;
+                    self.guard.disarm().await.context(Stage::Disarm)?;
                 }
                 self.phase = "drained";
                 self.wall_deadline = None;
@@ -287,7 +323,7 @@ impl Worker {
             _ => (),
         }
         // If the control plane died after the operation, a reconnect can still query it.
-        let _ = send(&mut socket, &self.status()).await;
+        let _ = send(socket, &self.status()).await;
         Ok(true)
     }
 
@@ -315,11 +351,32 @@ impl Worker {
                 break;
             }
             match incoming {
-                Next::Request(socket) => {
+                Next::Request(mut socket) => {
                     let limit = Duration::from_secs(15)
                         .min(self.cutoff.saturating_duration_since(Instant::now()));
-                    if !timeout(limit, self.handle(socket)).await?? {
-                        break;
+                    match timeout(limit, self.handle(&mut socket))
+                        .await
+                        .context(Stage::Timeout)
+                        .and_then(|outcome| outcome)
+                    {
+                        Ok(true) => (),
+                        Ok(false) => break,
+                        Err(error) => {
+                            if let Some(&failed) = error.downcast_ref::<Stage>() {
+                                let diagnostic = Rejection {
+                                    failed,
+                                    errno: error
+                                        .downcast_ref::<std::io::Error>()
+                                        .and_then(std::io::Error::raw_os_error),
+                                };
+                                let _ = timeout(
+                                    Duration::from_millis(100),
+                                    send(&mut socket, &diagnostic),
+                                )
+                                .await;
+                            }
+                            return Err(error);
+                        }
                     }
                 }
                 Next::Guest(msg) => {
@@ -431,6 +488,15 @@ impl Worker {
     }
 }
 
+fn publish(dir: &Path) -> Result<UnixListener> {
+    // bind(2) creates the filesystem entry before listen(2) succeeds.
+    // Publish only the listening endpoint. The host sends Status exactly once.
+    let pending = dir.join("shim.pending");
+    let listener = UnixListener::bind(&pending)?;
+    std::fs::rename(pending, dir.join("shim.sock"))?;
+    Ok(listener)
+}
+
 pub async fn serve(boot: Boot) -> Result<()> {
     #[cfg(target_os = "linux")]
     if boot.image.hardened {
@@ -451,7 +517,7 @@ pub async fn serve(boot: Boot) -> Result<()> {
         boot,
         vm,
     };
-    let listener = UnixListener::bind("shim.sock")?;
+    let listener = publish(Path::new("."))?;
     let result = worker.loop_until_exit(listener).await;
     worker.vm.destroy().await?;
     if worker.wall_deadline.is_some() {
@@ -459,4 +525,54 @@ pub async fn serve(boot: Boot) -> Result<()> {
         let _ = timeout(IO_LIMIT, worker.guard.disarm()).await;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn published_endpoint_accepts_first_call_and_returns_typed_failure() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        let listener = publish(dir)?;
+        assert!(!dir.join("shim.pending").exists());
+        let serve = async {
+            let (mut io, _) = listener.accept().await?;
+            assert!(transfer::take(&io).await?.is_none());
+            let control: Control = Decoder::default()
+                .receive(&mut BufReader::new(&mut io))
+                .await?;
+            assert!(matches!(control, Control::Reset { generation: 14 }));
+            send(
+                &mut io,
+                &Rejection {
+                    failed: Stage::Copy,
+                    errno: Some(libc::ENOSPC),
+                },
+            )
+            .await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let (served, response) = timeout(Duration::from_secs(3), async {
+            tokio::join!(serve, call(dir, Control::Reset { generation: 14 }, None))
+        })
+        .await?;
+        served?;
+        let rejection = response.unwrap_err().downcast::<Rejection>()?;
+        assert!(matches!(rejection.failed, Stage::Copy));
+        assert_eq!(rejection.errno, Some(libc::ENOSPC));
+        Ok(())
+    }
+
+    #[test]
+    fn reject_diagnostics_outside_the_fixed_vocabulary() {
+        for value in [
+            json!({"failed":"invalid_step","errno":null}),
+            json!({"failed":"digest","errno":null,"message":"untrusted"}),
+            json!({"failed":"pause","errno":"untrusted"}),
+        ] {
+            assert!(serde_json::from_value::<Reply>(value).is_err());
+        }
+    }
 }

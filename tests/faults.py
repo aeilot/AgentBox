@@ -108,7 +108,10 @@ async def race_and_corrupt(host):
     report = await agents[0].group.wait_reclaimed("race", timeout_s=30)
     assert (report.reset_verified, report.destroyed) == (2, 1), report
     assert not path.exists()
-    assert any(q["reason"] == "reset_failed" for q in rows(host, "quarantine"))
+    (failure,) = [q for q in rows(host, "quarantine") if q["reason"] == "reset_failed"]
+    assert failure["slot"] == binding["slot"] and failure["generation"] == 0
+    assert failure["shim"] == {"failed": "digest", "errno": None}, failure
+    assert failure["oom_kills"] == (0 if "--cgroup-root" in host.args else None)
     await expect(
         "PoolTimeout",
         loser.spawn_many(("c", "r", "t"), timeout_s=1, warm="required", **host.profile),

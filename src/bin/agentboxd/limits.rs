@@ -90,6 +90,9 @@ impl Leaf {
         fs::write(self.dir.join("cgroup.procs"), pid.to_string())?;
         self.contains(pid)
     }
+    pub fn oom_kills(&self) -> Result<u64> {
+        field(&self.dir, "memory.events", "oom_kill")
+    }
     pub fn contains(&self, pid: u32) -> Result<()> {
         let members = read(&self.dir, "cgroup.procs")?;
         ensure!(

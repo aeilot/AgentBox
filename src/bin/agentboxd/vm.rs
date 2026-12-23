@@ -17,6 +17,35 @@ use std::{
 const BASELINE: &str = "baseline.qcow2";
 const WORKING: &str = "vmm/state.qcow2";
 
+/// Bounded vocabulary for logging a failed handover without any frame contents.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Quiesce,
+    DrainPause,
+    Disarm,
+    BeforeRestore,
+    Copy,
+    Digest,
+    Attach,
+    Load,
+    Detach,
+    Unlink,
+    AfterRestore,
+    Resume,
+    Verify,
+    Pause,
+    AfterVerify,
+    Generation,
+    Timeout,
+}
+
+impl std::fmt::Display for Stage {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "{self:?}")
+    }
+}
+
 /// QMP can update qcow2 metadata on load. Never re-seal bytes from a restore.
 /// The baseline is outside the VMM's writable subtree. Each attachment uses a
 /// private, newly created file with the exact same digest as the first save.
@@ -276,7 +305,7 @@ impl Vm {
         }
         let ready: Value = vm.decoder.receive(&mut vm.guest).await?;
         ensure!(
-            ready["event"] == "ready" && ready["version"] == 2,
+            ready["event"] == "ready" && ready["version"] == 3,
             "invalid guest handshake"
         );
         if reusable {
@@ -380,14 +409,43 @@ impl Vm {
         Ok(())
     }
 
+    pub async fn quiesce(&mut self) -> Result<()> {
+        // An exit frame closes the guest -> host side of one command. A
+        // final EOF or cancellation may still be on the opposite path.
+        // Hold the watchdog until PID 1 acknowledges this in-order barrier.
+        let nonce = id();
+        send(
+            self.guest.get_mut(),
+            &json!({"op":"quiesce","epoch":self.proof.verification,"nonce":nonce}),
+        )
+        .await?;
+        let reply: Value = self.decoder.receive(&mut self.guest).await?;
+        ensure!(
+            reply == json!({"event":"quiesced","epoch":self.proof.verification,"nonce":nonce}),
+            "guest did not confirm quiescence"
+        );
+        self.quiet_channel()
+    }
+
     fn quiet_channel(&self) -> Result<()> {
         ensure!(
             self.decoder.is_empty() && self.guest.buffer().is_empty(),
             "unconsumed guest frame"
         );
+        // Check the kernel queue directly. The Tokio readiness cache can
+        // report WouldBlock without issuing a syscall.
+        use nix::sys::socket::{MsgFlags, recv};
+        use std::os::fd::AsRawFd;
         let mut byte = [0; 1];
         ensure!(
-            matches!(self.guest.get_ref().try_read(&mut byte),Err(e) if e.kind()==io::ErrorKind::WouldBlock),
+            matches!(
+                recv(
+                    self.guest.get_ref().as_raw_fd(),
+                    &mut byte,
+                    MsgFlags::MSG_PEEK | MsgFlags::MSG_DONTWAIT
+                ),
+                Err(nix::errno::Errno::EAGAIN)
+            ),
             "residual data or closed channel"
         );
         Ok(())
@@ -431,30 +489,34 @@ impl Vm {
     }
 
     pub async fn reset(&mut self) -> Result<()> {
-        self.quiet_channel()?;
-        ensure!(
-            Some(copy_state(Path::new(BASELINE), Path::new(WORKING))?)
-                == self.proof.baseline_sha256,
-            "restore copy does not match original baseline"
-        );
+        self.quiet_channel().context(Stage::BeforeRestore)?;
+        let digest = copy_state(Path::new(BASELINE), Path::new(WORKING)).context(Stage::Copy)?;
+        if self.proof.baseline_sha256.as_ref() != Some(&digest) {
+            return Err(anyhow::anyhow!(
+                "restore copy does not match original baseline"
+            ))
+            .context(Stage::Digest);
+        }
         self.qmp(
             "blockdev-add",
             json!({"node-name":"state","driver":"qcow2",
             "file":{"driver":"file","filename":"state.qcow2"}}),
         )
-        .await?;
-        self.snapshot("load").await?;
-        self.detach_state().await?;
-        fs::remove_file(WORKING)?;
-        self.resume().await?;
-        self.verify().await?;
-        self.pause().await?;
-        self.quiet_channel()?;
+        .await
+        .context(Stage::Attach)?;
+        self.snapshot("load").await.context(Stage::Load)?;
+        self.detach_state().await.context(Stage::Detach)?;
+        fs::remove_file(WORKING).context(Stage::Unlink)?;
+        self.quiet_channel().context(Stage::AfterRestore)?;
+        self.resume().await.context(Stage::Resume)?;
+        self.verify().await.context(Stage::Verify)?;
+        self.pause().await.context(Stage::Pause)?;
+        self.quiet_channel().context(Stage::AfterVerify)?;
         self.proof.generation = self
             .proof
             .generation
             .checked_add(1)
-            .context("generation overflow")?;
+            .context(Stage::Generation)?;
         Ok(())
     }
 

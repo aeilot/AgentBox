@@ -13,6 +13,10 @@ class GuestScope(unittest.TestCase):
         self.worker.epoch = "2" * 32
         self.worker.execution = "1" * 32
         self.worker.proc = None
+        self.worker.pending = bytearray()
+        self.worker.output = set()
+        self.worker.buffer = bytearray()
+        self.worker.quiesced = False
         self.worker.launch = Mock()
         self.command = {
             "epoch": self.worker.epoch,
@@ -59,6 +63,42 @@ class GuestScope(unittest.TestCase):
             self.worker.handle(verify)
         with self.assertRaisesRegex(ValueError, "stale generation"):
             self.worker.handle(self.command)
+
+    def test_quiesce_drains_late_input_and_permanently_closes_the_epoch(self):
+        request = {"op": "quiesce", "epoch": self.worker.epoch, "nonce": "5" * 32}
+        self.worker.send = Mock()
+        self.worker.handle(
+            self.command | {"execution": self.worker.execution, "body": {"op": "eof"}}
+        )
+        for change in ({"epoch": "1" * 32}, {"nonce": "bad"}, {"extra": "unexpected"}):
+            with self.assertRaisesRegex(ValueError, "invalid quiesce"):
+                self.worker.handle(request | change)
+        for name in ("proc", "pending", "output", "buffer"):
+            with (
+                patch.object(self.worker, name, object()),
+                self.assertRaisesRegex(ValueError, "still busy"),
+            ):
+                self.worker.handle(request)
+        self.worker.send.assert_not_called()
+        self.worker.handle(request)
+        self.worker.send.assert_called_once_with(
+            "quiesced", epoch=self.worker.epoch, nonce=request["nonce"]
+        )
+        for frame in (request, self.command, {"op": "verify"}):
+            with self.assertRaisesRegex(ValueError, "already quiesced"):
+                self.worker.handle(frame)
+        self.worker.launch.assert_not_called()
+
+    def test_idle_lease_can_quiesce_before_first_command(self):
+        self.worker.execution = None
+        self.worker.channel = 99
+        request = {"op": "quiesce", "epoch": self.worker.epoch, "nonce": "5" * 32}
+        with patch("guest.guest.os.write", side_effect=lambda _, data: len(data)) as write:
+            self.worker.handle(request)
+            self.assertEqual(
+                json.loads(bytes(write.call_args.args[1])),
+                {"event": "quiesced", "epoch": self.worker.epoch, "nonce": request["nonce"]},
+            )
 
     def test_receipts_include_both_scopes(self):
         self.worker.channel = 99

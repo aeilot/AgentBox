@@ -59,12 +59,13 @@ class Supervisor:
         self.pending = bytearray()
         self.eof = False
         self.fresh = True
+        self.quiesced = False
         self.epoch = None
         self.execution = None
 
     def send(self, kind, **fields):
         frame = dict(event=kind, **fields)
-        if kind not in {"ready", "verified"}:
+        if kind not in {"ready", "verified", "quiesced"}:
             if not self.epoch or not self.execution:
                 raise ValueError("missing execution scope")
             frame = dict(epoch=self.epoch, execution=self.execution, body=frame)
@@ -160,6 +161,22 @@ class Supervisor:
         return identity.hex
 
     def handle(self, msg):
+        if self.quiesced:
+            raise ValueError("guest already quiesced")
+        if msg.get("op") == "quiesce":
+            if (
+                not self.epoch
+                or msg.get("epoch") != self.epoch
+                or not valid_id(msg.get("nonce"))
+                or set(msg) != {"op", "epoch", "nonce"}
+            ):
+                raise ValueError("invalid quiesce request")
+            if self.proc or self.pending or self.output or self.buffer:
+                raise ValueError("guest still busy")
+            # This incarnation accepts no more work, even if pause fails.
+            self.quiesced = True
+            self.send("quiesced", epoch=self.epoch, nonce=msg["nonce"])
+            return
         if msg.get("op") == "verify":
             if self.epoch is not None or not valid_id(msg.get("challenge")):
                 raise ValueError("invalid verification epoch")
@@ -250,7 +267,7 @@ class Supervisor:
             self.proc = None
 
     def run(self):
-        self.send("ready", version=2)
+        self.send("ready", version=3)
         while True:
             for key, _ in self.events.select(timeout=0.03 if self.proc else None):
                 if key.data == "control":

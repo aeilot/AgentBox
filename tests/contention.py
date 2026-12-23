@@ -74,7 +74,13 @@ async def mixed(host, waves, snapshot):
         await asyncio.gather(*(agent.stop() for agent in agents))
         receipt = await group.wait_reclaimed(agents[0].batch_id)
         resets = count if snapshot and not private else 0
-        assert (receipt.reset_verified, receipt.destroyed) == (resets, count - resets)
+        assert (receipt.reset_verified, receipt.destroyed) == (resets, count - resets), (
+            wave,
+            kind,
+            count,
+            receipt,
+            rows(host, "quarantine")[-3:],
+        )
         await expect("StaleLease", agents[0].exec(["id"]))
 
     for wave in range(1, waves + 1):
@@ -102,7 +108,7 @@ async def mixed(host, waves, snapshot):
     events = host.audit()
     for row in events:
         event, data = row["kind"], row["details"]
-        assert event not in ("batch_aborted", "quarantine")
+        assert event not in ("batch_aborted", "quarantine"), row
         if event == "reserve":
             assert len(inventory) < 3 and data["slot"] not in inventory
             assert data["reusable"] == (snapshot and data["pooled"])

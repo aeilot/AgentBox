@@ -2,7 +2,7 @@
 use crate::{
     config::{self, Config},
     host, now_ms,
-    shim::Control,
+    shim::{Control, Rejection},
     store::{self, Slot, Store},
 };
 use anyhow::{Result, ensure};
@@ -78,6 +78,13 @@ impl Runtime {
     /// Compare the entire handover identity. An old watchdog cannot invalidate
     /// an instance that was revoked, verified and leased again during its RPC.
     pub fn retire_if_current(&self, old: &Slot, why: &str) -> Result<()> {
+        self.quarantine(old, why, None)
+    }
+
+    fn quarantine(&self, old: &Slot, why: &str, error: Option<&anyhow::Error>) -> Result<()> {
+        // Missing diagnostics must never keep a suspect slot in circulation.
+        let step = error.and_then(|e| e.downcast_ref::<Rejection>());
+        let oom_kills = self.cfg.leaf(old).and_then(|leaf| leaf.oom_kills().ok());
         self.db.write(|db| {
             let Ok(now) = store::slot(db, &old.id) else {
                 return Ok(());
@@ -87,7 +94,8 @@ impl Runtime {
                 store::audit(
                     db,
                     "quarantine",
-                    json!({"slot":old.id,"generation":old.generation,"reason":why}),
+                    json!({"slot":old.id,"generation":old.generation,"reason":why,
+                        "shim":step,"oom_kills":oom_kills}),
                 )?;
                 store::retire(db, &old.id)?;
             }
@@ -151,7 +159,7 @@ impl Runtime {
         tokio::spawn(async move {
             if let Err(e) = runtime.drain(&slot).await {
                 eprintln!("drain {}: {e:#}", slot.id);
-                if let Err(e) = runtime.retire_if_current(&slot, "drain_unconfirmed") {
+                if let Err(e) = runtime.quarantine(&slot, "drain_unconfirmed", Some(&e)) {
                     eprintln!("drain cleanup: {e:#}");
                 }
             }
@@ -223,7 +231,7 @@ impl Runtime {
         .await;
         if let Err(e) = result {
             eprintln!("reset {}: {e:#}", slot.id);
-            self.retire_if_current(&resetting, "reset_failed")?;
+            self.quarantine(&resetting, "reset_failed", Some(&e))?;
         }
         self.changed.notify_waiters();
         Ok(())
