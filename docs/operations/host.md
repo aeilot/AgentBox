@@ -1,15 +1,17 @@
 # 单机部署与操作
 
-1.0 提供 x86_64 和 AArch64 静态宿主包，以及带 `agentbox` 命令行的 Python wheel。首选[发布包安装指南](../../deploy/INSTALL.md)。下文还保留手工源码构建方式。安装包将宿主程序、脚本和已验证的本地 Guest 指向同一版本目录。`/usr/local/lib/agentbox/current/guest.env` 中的镜像摘要优先于 `host.env`。不要把两套安装路径交叉覆盖。
+1.1 提供 x86_64 和 AArch64 静态宿主包、带 `agentbox` 命令行的 Python wheel、Node.js 包与独立校验和。首选[发布包安装指南](../../deploy/INSTALL.md)。下文还保留手工源码构建方式。安装包将宿主程序、脚本和已验证的本地 Guest 指向同一版本目录。`/usr/local/lib/agentbox/current/guest.env` 中的镜像摘要优先于 `host.env`。不要把两套安装路径交叉覆盖。
 
 宿主通过 `--artifact-budget-mib` 控制全体 Group 的对象正文总量，默认 1024 MiB。`pool-status` 中的 `artifact_bytes` 和 `artifact_budget_bytes` 分别给出当前用量与上限。写入、覆盖、单键删除和整组删除与总量变更在同一事务。降额后仍可等长或缩小覆盖。磁盘水位独立控制写入。对象预算不覆盖审计历史、请求回执、WAL 和快照文件。
+
+工作区与命名卷的宿主预算由 `--workspace-budget-mib` 和 `--volume-budget-mib` 分别设置，默认各 1024 MiB。工作区发布时要同时容纳旧版本和暂存预留。命名卷只在同组内复用相同数据块，提交前需要容纳新旧版本的全部不同块。
 
 ## 前提
 
 - Linux x86_64 或 AArch64，原生 KVM，统一 cgroup v2，`cpu`、`memory` 和 `pids` 控制器，`memory.swap.max`、`memory.oom.group`、`cgroup.kill` 可用。私有执行要求 Landlock ABI 3+，全局池要求 ABI 6+，以 `doctor` 实际探测为准。推荐使用专用机器和当前受支持的内核。
-- QEMU 系统模拟器和内置 seccomp，快照策略另需 `qemu-img`。验证过的 Linux 组合见[实测记录](../verification.md)。选择支持 `snapshot-save`、`snapshot-load` 和相应 QMP 作业接口的版本才能使用实验池。
+- QEMU 系统模拟器和内置 seccomp，快照策略另需 `qemu-img`。验证过的 Linux 组合见[发布记录](../qualification.md)。选择支持 `snapshot-save`、`snapshot-load` 和相应 QMP 作业接口的版本才能使用实验池。
 - Rust 1.90+、C 编译器、Python 3.11+、curl。系统服务模板依赖 systemd 254+ 的 [DelegateSubgroup](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html#DelegateSubgroup=)。也可直接提供已有委托的空子树。
-- 默认最多 3 台，每台 768 MiB 的宿主限额包含 512 MiB Guest RAM 和相关开销。默认池预算为 2304 MiB。额外预留操作系统、控制面、共享内存页和磁盘空间。该配置不为物理内存提供独占保留。请在目标机器上测量上界。
+- 默认最多 3 台，每台 768 MiB 的宿主限额包含 512 MiB Guest RAM 和相关开销。默认全机预算为 3 vCPU 和 2304 MiB。额外预留操作系统、控制面、共享内存页和磁盘空间。该配置不为物理内存提供独占保留。请在目标机器上测量上界。
 
 ## 构建
 
@@ -76,6 +78,20 @@ target/release/agentboxd audit --state-dir .run/state --after 0
 `agentboxd` 异常退出时，监督进程在同一服务内重启它，保留独立 shim。在一分钟内最多重试三次，之后由 systemd 按单元策略处理。**整个单元停止、监督进程死亡或机器重启都可能终止工作负载。** 单独的控制面崩溃恢复不能替代应用检查点。
 
 同版本、配置不变时，可以用 `systemctl reload agentbox.service` 做计划内的控制面交接。监督进程仅替换 Daemon。已建立的命令流由 shim 保持，新请求在交接窗口可能短暂不可用。[重载命令](../../deploy/delegated.py)通过 pidfd 通知监督进程，在新 Daemon 完成启动对账、建立监听、核实进程身份后才成功返回。40 秒内无法确认会报错，先检查单元日志和账本，避免盲目重放命令。重载不会更新监督进程的环境变量，变更模板、镜像或二进制文件请走排空升级流程。
+
+### 规格、预算和资源压力
+
+初装的主规格为 1 vCPU、512 MiB Guest RAM，宿主为每台预留 768 MiB。通过 `/etc/agentbox/host.env` 添加额外规格时，先将[规格目录](../1.1.md#approve-additional-machine-profiles)和构建产物放在管理员控制、服务账户可读的固定路径。用同样的配置运行 `doctor`，排空并停服后再改配置。
+
+```sh
+AGENTBOX_MAX_SLOTS=6
+AGENTBOX_HOST_MEMORY_MIB=8192
+AGENTBOX_HOST_OPTIONS="--host-vcpus 8 --min-available-memory-mib 1024 --profiles-file /etc/agentbox/profiles.json"
+```
+
+主机还要给控制面、内核和其他进程预留足够资源。三个上限同时约束新建、在用、停放、重置和等待销毁的实例。不要按 Agent 数量规划物理容量。
+
+可用内存低于水位时，新申请会收到 `MemoryPressure`。运行时先缩减就绪库存，再选择最早停放的会话。若内存读数不可用，只阻止新增分配，保留停放会话。恢复后允许继续补货。`--min-available-memory-mib 0` 关闭这项检查。
 
 ### 凭据
 
@@ -146,6 +162,18 @@ agentboxd inspect --state-dir "$state"
 
 状态和承担方标签使用固定枚举。全局槽位按 7 种状态分列，预留按 `groups` 与 `pool` 分列，均排除私有实例。`agentbox_host_pending_admissions` 包含所有已写入且未结束的准入，包括私有请求。账本大小是主文件、WAL 和共享内存的逻辑长度总和。驻留内存和文件系统实际占用仍需宿主指标。所有样本使用 [Prometheus 基础单位](https://prometheus.io/docs/practices/naming/)。指标和状态不含主体名、租约标识、命令或令牌。
 
+### 全机指标与全局池指标
+
+`pool-status` 的 `states`、`reserved_mib` 和 `reserved_vcpus` 仍只描述全局池。使用同一快照的 `host_reservations` 同时查看私有和全局预留。对比[混合规格验收](../../tests/profiles.py)中 1 vCPU 的单次预热实例和 2 vCPU 的私有实例，池指标是 1 vCPU，全机指标是 3 vCPU。
+
+| Prometheus 指标前缀 `agentbox_host_` | 观察口径 |
+| --- | --- |
+| `reserved_slots`、`reserved_vcpus`、`reserved_bytes` | 所有尚未释放的物理预留，与 `capacity_slots`、`capacity_vcpus`、`capacity_bytes` 对照。全机数已含池中实例 |
+| `parked_sessions`、`shared_members` | 逻辑对象数。两位共享成员可只占一台 VM，停放的原 VM 继续占额 |
+| `memory_available_bytes`、`memory_watermark_bytes` | 宿主可用内存估算与准入水位。关闭检查或读数不可用时，可用量显示 `NaN` |
+| `workspace_bytes`、`workspace_staged_bytes` | 两项相加对照 `workspace_budget_bytes`。暂存预留已包含 `workspace_uploaded_bytes` |
+| `volumes`、`volume_logical_bytes`、`volume_stored_bytes` | 卷数量、逻辑大小和按组去重后的字节。仅最后一项计入 `volume_budget_bytes` |
+
 ### 告警规则样例
 
 [规则文件](../../deploy/agentbox.rules.yml)只定义检测条件，不会修改池状态。它假设监控任务名为 `agentbox`，每个实例标签只对应一台主机，每 30 秒更新一次采样并评估规则。按实际采集配置替换 `job` 选择器、时钟偏差及等待窗口。用[规则测试](../../deploy/agentbox.rules.test.yml)验证触发和解除条件，详见 Prometheus 的[规则配置](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)和[规则单元测试](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)。
@@ -170,7 +198,7 @@ promtool check metrics < agentbox.prom
 
 ### 对照历史事件复算
 
-在隔离的恢复副本或停服后的私有状态目录中，用服务账户运行[独立复核工具](../../tools/check_ledger.py)。它以 SQLite 只读模式访问一份完整 0.2 或 1.0 账本，保持一个一致的读取视图。命令不访问 Guest、执行客户代码或写入账本记录。
+在隔离的恢复副本或停服后的私有状态目录中，用服务账户运行[独立复核工具](../../tools/check_ledger.py)。它以 SQLite 只读模式访问一份完整的 0.2、1.0 或 1.1 账本，保持一个一致的读取视图。命令不访问 Guest、执行客户代码或写入账本记录。
 
 ```sh
 agentboxd inspect --state-dir "$state"
@@ -232,7 +260,15 @@ sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
 
 [临时文件系统](https://docs.kernel.org/filesystems/tmpfs.html)必须为空、独立挂载，容量 64 MiB，限 256 个 inode。测试分别耗用 inode 和数据块至低水位以下，核对拒绝新工作、保留读操作和回收。停掉测试控制面后，确认分配数据块和新建空文件都返回 `ENOSPC`，再排空并检查原租约双向读写，紧急暂停并检查旧流结束。释放测试文件后重启，核对持久对象、旧租约和 CPU，再恢复发租。实际磁盘、只读文件系统、I/O 故障和断电需另外验收。
 
-### 从 0.2 升到 1.0
+### 从 0.2 或 1.0 升到 1.1
+
+停止新增申请，排空全局池和私有租约，处理尚未保存的工作区及停放会话。`inspect` 报告零实例后停服并使用旧版工具备份。重新构建 Guest。宿主、Guest 协议 7、镜像摘要、特殊工具镜像与服务模板需一起更新。
+
+首次启动将账本从版本 2 或 3 迁移至 7。检查 `inspect`、`pool-status`、`info`、历史对象与用量。用新 Group 完成一次私有租约及保存、读回、回收，再逐步恢复全局库存。测试范围见[升级与回退](../../tests/upgrade.py)。
+
+回退时使用原程序和原 Guest，在单独目录恢复升级前备份。旧程序拒绝版本 7。升级后的新写入、凭据撤销、外部副作用和已消费请求键必须另行对账。不要手工降级版本号。见[安装与恢复](../../deploy/INSTALL.md#upgrades-and-recovery)。
+
+### 从 0.2 升到 1.0 的历史步骤
 
 停止新的客户端提交，使用 `pool-drain` 排空并检查私有和全局实例全部归零。停服后，用[离线备份工具](../../tools/backup_ledger.py)在独立私有目录生成副本并单独保存摘要。先在新目录演练恢复。只有应用数据、历史回执和资源计量随账本保留。凭据需重新签发，恢复目录中的全局池默认暂停。具体命令见[升级和回退](../../deploy/INSTALL.md#upgrades-and-recovery)。
 

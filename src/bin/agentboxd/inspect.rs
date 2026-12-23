@@ -57,7 +57,11 @@ pub fn pool_status(state: &Path) -> Result<Value> {
     let mut charged = 0;
     let mut reserved = 0;
     let (mut reserved_vcpus, mut group_vcpus) = (0u64, 0u64);
-    for slot in crate::store::slots(&conn)?.into_iter().filter(|s| s.pooled) {
+    let all = crate::store::slots(&conn)?;
+    let host = crate::catalog::Used::total(&all);
+    // Pool fields retain their v1 interpretation. Shared members and parked
+    // sessions already have a physical slot, so never sum them into capacity.
+    for slot in all.into_iter().filter(|s| s.pooled) {
         reserved_vcpus += u64::from(slot.vcpus);
         reserved += slot.reserved_mib;
         if slot.group.is_some() {
@@ -98,7 +102,8 @@ pub fn pool_status(state: &Path) -> Result<Value> {
             .as_u64()
             .unwrap_or_default(),
     );
-    let used = if count(&conn, "PRAGMA user_version")? >= 3 {
+    let schema = count(&conn, "PRAGMA user_version")?;
+    let used = if schema >= 3 {
         Some(crate::artifacts::total(&conn)?)
     } else {
         None
@@ -124,6 +129,26 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         "quarantines_last_1000_events":recent,"last_seq":seq,
         "last_quarantine_seq":last_quarantine,"last_unknown_cpu_seq":last_gap,
         "pending_admissions":pending,"ledger_bytes":ledger_bytes(state)?
+    });
+    let (parked, shared) = if schema >= 5 {
+        (
+            Some(count(
+                &conn,
+                "SELECT count(*) FROM retained WHERE parked_ms IS NOT NULL",
+            )?),
+            Some(count(
+                &conn,
+                "SELECT count(*) FROM shared_members m
+                JOIN agents a ON a.id=m.lease WHERE a.phase='leased'
+                AND m.closing_ms IS NULL AND m.closed_ms IS NULL",
+            )?),
+        )
+    } else {
+        (None, None)
+    };
+    report["host_reservations"] = json!({
+        "slots":host.slots, "vcpus":host.vcpus, "mib":host.mib,
+        "parked_sessions":parked, "shared_members":shared,
     });
     report["workspace"] = crate::workspace::totals(&conn)?;
     report["volumes"] = crate::volume::totals(&conn)?;

@@ -5,6 +5,7 @@ import json
 
 from harness import AgentBoxError, Group, Host, Workspace, options
 from lifecycle import expect, project, read_exact, rows
+from policies import metrics
 
 
 async def retained(args):
@@ -43,6 +44,11 @@ async def retained(args):
         assert stats["leases"]["parked"] == stats["leases"]["leased"] == 1
         assert stats["usage"]["reserved_bytes"] == 768 << 20
         assert host.inspect()["pooled_slots"] == 0
+        parked = metrics(host)
+        assert (
+            parked["agentbox_host_parked_sessions"] == parked["agentbox_host_reserved_slots"] == 1
+        )
+        assert parked["agentbox_host_reserved_bytes"] == 768 << 20
         host.verify_history(host.inspect())
         host.crash()
         host.start()
@@ -59,6 +65,7 @@ async def retained(args):
         (loser,) = [r for r in race if isinstance(r, AgentBoxError)]
         assert loser.code == "Busy"
         assert second.resumed and second.agent.id != first.agent.id
+        assert metrics(host)["agentbox_host_parked_sessions"] == 0
         assert second.agent.expires_ms == first.agent.expires_ms
         assert (await again.agents())[0].id == second.agent.id
         assert (

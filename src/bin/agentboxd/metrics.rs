@@ -30,6 +30,30 @@ fn gauge(out: &mut String, name: &str, help: &str) -> std::fmt::Result {
     writeln!(out, "# TYPE agentbox_{name} gauge")
 }
 
+/// Old ledgers and hosts with memory sampling disabled have unknown fields.
+/// Only a null value denotes absence. Never turn a malformed sample into zero.
+fn reading(
+    out: &mut String,
+    name: &str,
+    help: &str,
+    source: &Value,
+    key: &str,
+    mib: bool,
+) -> Result<()> {
+    gauge(out, name, help)?;
+    if source.is_null() || source.get(key).is_some_and(Value::is_null) {
+        writeln!(out, "agentbox_{name} NaN")?;
+    } else {
+        let value = if mib {
+            bytes(source, key)?
+        } else {
+            scalar(source, key)?
+        };
+        writeln!(out, "agentbox_{name} {value}")?;
+    }
+    Ok(())
+}
+
 /// Construct a complete sample before writing to stdout. All names and
 /// label values are static, including the zero series for missing states.
 pub fn render(status: &Value) -> Result<String> {
@@ -115,20 +139,74 @@ pub fn render(status: &Value) -> Result<String> {
         gauge(&mut out, name, help)?;
         writeln!(out, "agentbox_{name} {}", u8::from(enabled))?;
     }
-    gauge(
+    reading(
         &mut out,
         "host_storage_available_inodes",
         "Minimum available inodes on reporting state and slot volumes, or NaN if unknown.",
+        status,
+        "storage_available_inodes",
+        false,
     )?;
-    if status["storage_available_inodes"].is_null() {
-        writeln!(out, "agentbox_host_storage_available_inodes NaN")?;
-    } else {
-        writeln!(
-            out,
-            "agentbox_host_storage_available_inodes {}",
-            scalar(status, "storage_available_inodes")?
-        )?;
+    for (name, key, help) in [
+        (
+            "host_capacity_bytes",
+            "host_memory_mib",
+            "Host memory reservation budget including VM overhead.",
+        ),
+        (
+            "host_memory_available_bytes",
+            "memory_available_mib",
+            "MemAvailable estimate, or NaN if disabled or unreadable.",
+        ),
+        (
+            "host_memory_watermark_bytes",
+            "min_available_memory_mib",
+            "Minimum available memory for admission, zero when disabled.",
+        ),
+    ] {
+        reading(&mut out, name, help, status, key, true)?;
     }
+    reading(
+        &mut out,
+        "host_capacity_vcpus",
+        "Configured vCPU limit across private and global VMs.",
+        status,
+        "host_vcpus",
+        false,
+    )?;
+    let reservations = &status["host_reservations"];
+    for (name, key, help) in [
+        (
+            "host_reserved_slots",
+            "slots",
+            "All physical VM reservations including private and retiring VMs.",
+        ),
+        (
+            "host_reserved_vcpus",
+            "vcpus",
+            "Summed vCPUs of all physical VM reservations.",
+        ),
+        (
+            "host_parked_sessions",
+            "parked_sessions",
+            "Parked private sessions, already counted in reservations.",
+        ),
+        (
+            "host_shared_members",
+            "shared_members",
+            "Active logical members of shared private VMs.",
+        ),
+    ] {
+        reading(&mut out, name, help, reservations, key, false)?;
+    }
+    reading(
+        &mut out,
+        "host_reserved_bytes",
+        "Memory reserved for all private and global VMs.",
+        reservations,
+        "mib",
+        true,
+    )?;
     for (key, help) in [
         (
             "artifact_bytes",
@@ -142,14 +220,12 @@ pub fn render(status: &Value) -> Result<String> {
             "workspace_budget_bytes",
             "Host budget for published and staged Group project trees.",
         ),
+        (
+            "volume_budget_bytes",
+            "Host budget for distinct blocks of named Group volumes.",
+        ),
     ] {
-        let name = format!("host_{key}");
-        gauge(&mut out, &name, help)?;
-        if status[key].is_null() {
-            writeln!(out, "agentbox_{name} NaN")?;
-        } else {
-            writeln!(out, "agentbox_{name} {}", scalar(status, key)?)?;
-        }
+        reading(&mut out, &format!("host_{key}"), help, status, key, false)?;
     }
     for (key, help) in [
         ("bytes", "Published project bytes across all Groups."),
@@ -162,17 +238,33 @@ pub fn render(status: &Value) -> Result<String> {
             "Received project bytes within staging reservations.",
         ),
     ] {
-        let name = format!("host_workspace_{key}");
-        gauge(&mut out, &name, help)?;
-        if status["workspace"].is_null() {
-            writeln!(out, "agentbox_{name} NaN")?;
-        } else {
-            writeln!(
-                out,
-                "agentbox_{name} {}",
-                scalar(&status["workspace"], key)?
-            )?;
-        }
+        reading(
+            &mut out,
+            &format!("host_workspace_{key}"),
+            help,
+            &status["workspace"],
+            key,
+            false,
+        )?;
+    }
+    for (name, key, help) in [
+        (
+            "host_volumes",
+            "count",
+            "Number of named Group volumes, including sealed forks.",
+        ),
+        (
+            "host_volume_logical_bytes",
+            "logical_bytes",
+            "Sum of all named volume tree sizes before block sharing.",
+        ),
+        (
+            "host_volume_stored_bytes",
+            "stored_bytes",
+            "Bytes charged for distinct volume blocks across Groups.",
+        ),
+    ] {
+        reading(&mut out, name, help, &status["volumes"], key, false)?;
     }
     for (name, value, help) in [
         (

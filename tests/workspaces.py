@@ -11,6 +11,7 @@ from contextlib import closing
 
 from harness import Group, Host, options
 from lifecycle import expect, project, rows
+from policies import metrics
 from recovery import backup
 
 
@@ -51,6 +52,9 @@ async def partial(host, group, agent):
     status = await group.workspace_info()
     assert status["version"] == version and status["sha256"] == info["sha256"]
     assert status["staged_bytes"] == 2 * len(payload) and status["uploaded_bytes"] == len(payload)
+    sample = metrics(host)
+    assert sample["agentbox_host_workspace_staged_bytes"] == 2 * len(payload)
+    assert sample["agentbox_host_workspace_uploaded_bytes"] == len(payload)
     assert (await group._workspace("append", **append, request_id="part"))["received"] == len(
         payload
     )

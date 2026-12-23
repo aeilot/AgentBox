@@ -182,6 +182,8 @@ An automatic drain calls for investigation. Save the incident sequence, inspect 
 
 `agentbox_operator pool-status --prometheus` emits operator-only text metrics. Collect them into a private file and atomically replace the previous sample. The [example rules](../deploy/agentbox.rules.yml) assume one target per host in the `agentbox` job. They cover reset blocks, quarantines, CPU gaps, free capacity, data budgets, memory pressure, stalled transitions, writer availability and stale collection. Separate application health checks remain necessary.
 
+The `agentbox_pool_*` series cover only global inventory. The `host_reservations` object and `agentbox_host_reserved_slots`, `agentbox_host_reserved_vcpus` and `agentbox_host_reserved_bytes` cover all physical slots. This includes private VMs, parked sessions and pending destruction. Shared members count separately from VMs. Compare charged volume blocks with the volume budget. For projects, add published bytes and staged reservations. The uploaded bytes are already included in staging.
+
 `agentbox_operator inspect` runs consistency checks. To replay the complete history, run the installed verifier against an offline copy as the account that owns the backup.
 
 ```sh

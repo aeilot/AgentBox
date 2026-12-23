@@ -7,7 +7,7 @@ import random
 from archives import finish
 from harness import Host, options
 from lifecycle import expect, project, rows
-from policies import operator
+from policies import metrics, operator
 from workspaces import cli
 
 # isort: split
@@ -67,6 +67,11 @@ async def exercise(args):
             count=3, stored_bytes=size, logical_bytes=3 * size
         )
         assert await red.volumes() == [branch, root, sealed]
+        totals = metrics(host)
+        assert totals["agentbox_host_volumes"] == 4
+        assert totals["agentbox_host_volume_logical_bytes"] == 4 * size
+        assert totals["agentbox_host_volume_stored_bytes"] == 2 * size
+        assert totals["agentbox_host_volume_budget_bytes"] == 1 << 20
         path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
         changed = WorkspaceArchive.pack(directory)
         await expect("Conflict", sealed.publish(changed))
@@ -177,6 +182,7 @@ async def exercise(args):
         report = host.verify_history(host.inspect(), empty=True)
         assert report["volume_bytes"] == report["volume_logical_bytes"] == 0
         assert host.inspect()["volumes"] == dict(count=0, stored_bytes=0, logical_bytes=0)
+        assert metrics(host)["agentbox_host_volume_stored_bytes"] == 0
         print("PASS  private copy, lease fence during save, bounded volume count and final refund")
 
 

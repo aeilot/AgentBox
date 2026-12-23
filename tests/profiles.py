@@ -8,6 +8,7 @@ from pathlib import Path
 
 from harness import ROOT, Host, options
 from lifecycle import expect, project, rows
+from policies import metrics
 
 sys.path.insert(0, str(ROOT / "tools"))
 from build_guest import Archive, digest  # noqa: E402
@@ -126,6 +127,14 @@ async def mixed(args):
         assert (await a.stats())["config"]["allocated_cpu"] == 1
         private = await b.spawn("private", **(spec | dict(reuse="none")))
         await verify(private, large=True)
+        sample = metrics(host)
+        assert sample["agentbox_host_capacity_slots"] == sample["agentbox_host_capacity_vcpus"] == 3
+        assert sample["agentbox_host_capacity_bytes"] == 2304 << 20
+        assert sample["agentbox_host_reserved_slots"] == 2
+        assert sample["agentbox_host_reserved_vcpus"] == 3
+        assert sample["agentbox_host_reserved_bytes"] == 2048 << 20
+        assert sample['agentbox_pool_reserved_vcpus{payer="groups"}'] == 1
+        assert sample['agentbox_pool_reserved_bytes{payer="groups"}'] == 768 << 20
         await asyncio.gather(private.stop(), small.stop())
         await a.wait_reclaimed(small.batch_id)
         await b.wait_reclaimed(private.batch_id)

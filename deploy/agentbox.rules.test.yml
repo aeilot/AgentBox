@@ -190,3 +190,46 @@ tests:
       - alertname: AgentBoxArtifactBudget
         eval_time: 3m
         exp_alerts: []
+
+  - name: Count reserved staging once and charge distinct volume blocks
+    interval: 30s
+    input_series:
+      - series: 'agentbox_host_workspace_budget_bytes{job="agentbox",instance="host-a"}'
+        values: '100+0x6'
+      - series: 'agentbox_host_workspace_bytes{job="agentbox",instance="host-a"}'
+        values: '50+0x6'
+      - series: 'agentbox_host_workspace_staged_bytes{job="agentbox",instance="host-a"}'
+        values: '40 41 41 41 41 41 0'
+      - series: 'agentbox_host_workspace_uploaded_bytes{job="agentbox",instance="host-a"}'
+        values: '20+0x6'
+      - series: 'agentbox_host_volume_budget_bytes{job="agentbox",instance="host-a"}'
+        values: '100+0x6'
+      - series: 'agentbox_host_volume_stored_bytes{job="agentbox",instance="host-a"}'
+        values: '90 91 91 91 91 91 80'
+      - series: 'agentbox_host_volume_logical_bytes{job="agentbox",instance="host-a"}'
+        values: '400+0x6'
+    alert_rule_test:
+      - alertname: AgentBoxWorkspaceBudget
+        eval_time: 2m
+        exp_alerts: []
+      - alertname: AgentBoxWorkspaceBudget
+        eval_time: 150s
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: host-a, severity: warning}
+            exp_annotations:
+              summary: Published and staged projects exceed 90% of the host workspace budget. Check active writers and saved trees.
+      - alertname: AgentBoxWorkspaceBudget
+        eval_time: 3m
+        exp_alerts: []
+      - alertname: AgentBoxVolumeBudget
+        eval_time: 2m
+        exp_alerts: []
+      - alertname: AgentBoxVolumeBudget
+        eval_time: 150s
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: host-a, severity: warning}
+            exp_annotations:
+              summary: Distinct volume blocks exceed 90% of the host volume budget. Allow headroom for the next save.
+      - alertname: AgentBoxVolumeBudget
+        eval_time: 3m
+        exp_alerts: []

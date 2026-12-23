@@ -6,6 +6,7 @@ import json
 from faults import eventually
 from harness import Group, Host, options
 from lifecycle import expect, project, read_exact, rows
+from policies import metrics
 
 
 async def two_members(host, group):
@@ -20,6 +21,9 @@ async def two_members(host, group):
     stats = await group.stats()
     assert stats["config"]["allocated_cpu"] == stats["leases"]["leased"] == 1
     assert stats["usage"]["reserved_bytes"] == 768 << 20
+    sample = metrics(host)
+    assert sample["agentbox_host_shared_members"] == 2
+    assert sample["agentbox_host_reserved_slots"] == sample["agentbox_host_reserved_vcpus"] == 1
     assert {x["id"] for x in stats["agents"]} == {planner.id, coder.id}
     assert (await planner.run(["sh", "-c", "echo checklist >plan"])).code == 0
     assert (await coder.run(["cat", "plan"])).stdout == b"checklist\n"

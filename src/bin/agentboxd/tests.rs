@@ -797,6 +797,13 @@ fn operator_metrics_contain_only_fixed_series_and_preserve_old_incidents() -> Re
     assert!(output.contains("agentbox_pool_slots{state=\"preparing\"} 1\n"));
     assert!(output.contains("agentbox_pool_reserved_bytes{payer=\"pool\"} 805306368\n"));
     assert!(output.contains("agentbox_pool_reserved_vcpus{payer=\"pool\"} 1\n"));
+    assert!(output.contains("agentbox_host_reserved_slots 2\n"));
+    assert!(output.contains("agentbox_host_reserved_vcpus 2\n"));
+    assert!(output.contains("agentbox_host_reserved_bytes 1610612736\n"));
+    assert!(output.contains("agentbox_host_capacity_vcpus NaN\n"));
+    assert!(output.contains("agentbox_host_memory_available_bytes NaN\n"));
+    assert!(output.contains("agentbox_host_volume_stored_bytes 0\n"));
+    assert!(output.contains("agentbox_host_volume_budget_bytes NaN\n"));
     assert!(output.contains("agentbox_pool_oldest_transition_seconds 1.234\n"));
     assert!(output.contains("agentbox_host_last_unknown_cpu_sequence 3\n"));
     assert!(output.contains("agentbox_host_writer_locked 0\n"));
@@ -806,6 +813,14 @@ fn operator_metrics_contain_only_fixed_series_and_preserve_old_incidents() -> Re
         crate::metrics::render(&snapshot)?.contains("agentbox_host_storage_available_inodes NaN\n")
     );
     assert!(output.ends_with('\n'));
+    let mut legacy = snapshot.clone();
+    legacy["volumes"] = json!(null);
+    assert!(crate::metrics::render(&legacy)?.contains("agentbox_host_volume_stored_bytes NaN\n"));
+    legacy["volumes"] = json!({"count":0});
+    assert!(crate::metrics::render(&legacy).is_err());
+    legacy["volumes"] = json!(null);
+    legacy["host_memory_mib"] = json!(u64::MAX);
+    assert!(crate::metrics::render(&legacy).is_err());
     snapshot["states"]["unknown"] = json!(1);
     assert!(crate::metrics::render(&snapshot).is_err());
     Ok(())
