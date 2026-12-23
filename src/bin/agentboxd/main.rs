@@ -1,5 +1,6 @@
 mod admission;
 mod api;
+mod artifacts;
 mod config;
 mod guard;
 mod host;
@@ -82,6 +83,7 @@ async fn main() -> anyhow::Result<()> {
                 "landlock_scoped":cfg.image.scoped,
                 "max_snapshot_resets":cfg.pool.max_resets,
                 "min_free_mib":cfg.min_free_mib,"min_free_inodes":cfg.min_free_inodes(),
+                "artifact_budget_bytes": cfg.artifact_budget_bytes,
                 "storage_pressure":cfg.storage_pressure()?,
                 "capacity":cfg.slots,"slot_memory_mib":cfg.slot_mib})
             );

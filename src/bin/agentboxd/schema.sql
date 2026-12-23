@@ -18,6 +18,24 @@ CREATE TABLE IF NOT EXISTS artifacts (
     body BLOB NOT NULL,
     PRIMARY KEY(gid, name)
 ) STRICT;
+-- One host-wide payload counter. A legacy ledger is seeded under the same
+-- write transaction that installs the triggers. Deletes include Group teardown.
+CREATE TABLE IF NOT EXISTS artifact_usage (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    bytes INTEGER NOT NULL CHECK(bytes>=0)
+) STRICT;
+INSERT INTO artifact_usage
+    SELECT 1, (SELECT coalesce(sum(length(body)),0) FROM artifacts)
+    WHERE NOT EXISTS (SELECT 1 FROM artifact_usage);
+CREATE TRIGGER IF NOT EXISTS artifact_insert AFTER INSERT ON artifacts BEGIN
+    UPDATE artifact_usage SET bytes=bytes+length(NEW.body) WHERE singleton=1;
+END;
+CREATE TRIGGER IF NOT EXISTS artifact_resize AFTER UPDATE OF body ON artifacts BEGIN
+    UPDATE artifact_usage SET bytes=bytes-length(OLD.body)+length(NEW.body) WHERE singleton=1;
+END;
+CREATE TRIGGER IF NOT EXISTS artifact_delete AFTER DELETE ON artifacts BEGIN
+    UPDATE artifact_usage SET bytes=bytes-length(OLD.body) WHERE singleton=1;
+END;
 CREATE TABLE IF NOT EXISTS agents (
     id TEXT PRIMARY KEY,
     gid TEXT NOT NULL REFERENCES groups(id),
@@ -85,4 +103,4 @@ CREATE INDEX IF NOT EXISTS live_agent ON agents(gid, phase, closed_ms);
 CREATE INDEX IF NOT EXISTS recent_close ON agents(gid, closed_ms) WHERE closed_ms IS NOT NULL;
 CREATE INDEX IF NOT EXISTS pending_admissions ON requests(admitting) WHERE admitting=1 AND reply IS NULL;
 CREATE INDEX IF NOT EXISTS unfinished ON agents(gid) WHERE phase NOT IN ('reset_verified','destroyed');
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;

@@ -112,6 +112,24 @@ pub fn render(status: &Value) -> Result<String> {
             scalar(status, "storage_available_inodes")?
         )?;
     }
+    for (key, help) in [
+        (
+            "artifact_bytes",
+            "Live Group object payloads, excluding database overhead.",
+        ),
+        (
+            "artifact_budget_bytes",
+            "Host budget for live Group object payloads.",
+        ),
+    ] {
+        let name = format!("host_{key}");
+        gauge(&mut out, &name, help)?;
+        if status[key].is_null() {
+            writeln!(out, "agentbox_{name} NaN")?;
+        } else {
+            writeln!(out, "agentbox_{name} {}", scalar(status, key)?)?;
+        }
+    }
     for (name, value, help) in [
         (
             "host_capacity_slots",

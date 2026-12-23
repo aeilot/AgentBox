@@ -90,7 +90,14 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         "SELECT count(*) FROM requests WHERE admitting=1 AND reply IS NULL",
     )?;
     let gate = crate::store::pool_gate(&conn)?;
+    let used = if count(&conn, "PRAGMA user_version")? == 3 {
+        Some(crate::artifacts::total(&conn)?)
+    } else {
+        None
+    };
     Ok(json!({
+        "artifact_bytes":used, "artifact_budget_bytes":config["artifact_budget_bytes"],
+        "runtime_version":config["runtime_version"],
         "checked_ms":now,"writer_locked":writer_locked,
         "paused":crate::config::pool_paused(state),
         "draining":crate::config::pool_draining(state) || gate.blocked,
@@ -189,8 +196,14 @@ pub fn inspect(state: &Path) -> Result<Value> {
             OR (proof IS NOT NULL AND (json_extract(proof,'$.baseline_sha256') IS NOT NULL)<>reusable)")? == 0,
         "invalid pool class or baseline"
     );
+    let used = if count(&conn, "PRAGMA user_version")? == 3 {
+        Some(crate::artifacts::check_total(&conn)?)
+    } else {
+        None
+    };
     Ok(
         json!({"checked_ms":now_ms(),"ledger":"ok","slots":slots,"states":by_state,
+        "artifact_bytes":used,
         "pooled_slots":pooled,"snapshot_slots":snapshots,"pool_paused":crate::config::pool_paused(state),
         "pool_draining":crate::config::pool_draining(state) || crate::store::pool_gate(&conn)?.blocked,
         "storage_available_mib":free.mib,"storage_available_inodes":free.inodes,

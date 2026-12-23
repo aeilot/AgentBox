@@ -1,27 +1,27 @@
 """Restore a cleanly drained test ledger into a new service with fresh credentials."""
 
 import asyncio
-import sqlite3
-from contextlib import closing
+import json
+import subprocess
+import sys
 
 from faults import eventually
-from harness import Client, Group, Host, options
+from harness import ROOT, Client, Group, Host, options
 from lifecycle import expect, isolation, project, rows
 from policies import operator
 
 
-def offline_copy(source, target):
-    # Both paths belong to this test. Do not transplant sockets, live slots,
-    # credentials or sidecars. The new operator applies a fresh admission fence.
-    assert source.proc.poll() == 0 and not source.pool_status()["writer_locked"]
-    assert source.inspect()["slots"] == 0 and not list((source.db / "slots").iterdir())
-    uri = (source.db / "ledger.sqlite").as_uri() + "?mode=ro"
-    path = target.db / "ledger.sqlite"
-    path.touch(mode=0o600, exist_ok=False)
-    with closing(sqlite3.connect(uri, uri=True)) as original, closing(sqlite3.connect(path)) as db:
-        original.backup(db)
-        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
-        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+def backup(*args, success=True):
+    result = subprocess.run(
+        [sys.executable, "-I", ROOT / "tools/backup_ledger.py", *args],
+        capture_output=True,
+        timeout=20,
+    )
+    if not success:
+        assert result.returncode == 2 and b"Traceback" not in result.stderr
+        return result.stderr
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
 
 
 async def exercise(args):
@@ -36,14 +36,24 @@ async def exercise(args):
         await original.stop()
         assert (await group.wait_reclaimed("before")).destroyed == 1
         totals = (await group.stats())["usage"]
+        archive = source.root / "backup.sqlite"
+        save = ["save", "--state-dir", source.db, "--out", archive]
+        assert b"stop agentboxd" in backup(*save, success=False)
+        assert not archive.exists()
         source.proc.terminate()
         assert await asyncio.to_thread(source.proc.wait, 30) == 0
 
         target = Host(args, slots=1, pool=False, target=1)
+        report = backup(*save)
+        assert report["schema"] == 3 and archive.stat().st_mode & 0o777 == 0o600
+        backup(*save, success=False)
+        restore = ["restore", "--backup", archive, "--state-dir", target.db, "--sha256"]
+        assert b"digest mismatch" in backup(*restore, "0" * 64, success=False)
+        assert not target.db.exists()
+        assert backup(*restore, report["sha256"])["pool_paused"]
+        backup(*restore, report["sha256"], success=False)
         replacement = target.provision("new", principal="owner")
         other = target.provision("different")
-        operator(target, "pool-drain")
-        offline_copy(source, target)
         with target:
             denied = Client(target.socket, (source.root / "owner").read_text().strip())
             await expect("PermissionDenied", denied.info())

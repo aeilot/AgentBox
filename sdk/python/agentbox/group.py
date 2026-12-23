@@ -2,6 +2,8 @@
 
 import base64
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -35,6 +37,14 @@ def profile(
         guest_memory_mib=memory_mib(guest_memory),
         network=network,
     )
+
+
+@dataclass(frozen=True)
+class Artifact:
+    """Metadata for one durable Group object."""
+
+    key: str
+    bytes: int
 
 
 @dataclass(frozen=True)
@@ -102,6 +112,16 @@ class Group:
         value = await self._request("get", key=key)
         return base64.b64decode(value["data"], validate=True)
 
+    async def artifacts(self) -> list[Artifact]:
+        """List object metadata in key order, without downloading contents."""
+        result = await self._request("artifacts")
+        return [Artifact(item["key"], item["bytes"]) for item in result["artifacts"]]
+
+    async def remove(self, key: str, *, request_id: str | None = None) -> bool:
+        """Return whether the key existed at the original commit of this request."""
+        result = await self._request("remove", key=key, request_id=request_id)
+        return result["removed"]
+
     async def prewarm(self, *, count: int, request_id=None, **spec) -> dict:
         return await self._request(
             "prewarm", profile=profile(**spec), count=count, request_id=request_id
@@ -133,6 +153,20 @@ class Group:
 
     async def spawn(self, name: str, **kwargs) -> "Agent":
         return (await self.spawn_many([name], **kwargs))[0]
+
+    @asynccontextmanager
+    async def lease(self, name: str, **kwargs) -> AsyncIterator["Agent"]:
+        """Stop a single Agent on scope exit and wait for its final receipt."""
+        agent = await self.spawn(name, **kwargs)
+        try:
+            yield agent
+        finally:
+            try:
+                await agent.stop()
+            except AgentBoxError as exc:
+                if exc.code != "CleanupPending":
+                    raise
+            await self.wait_reclaimed(agent.batch_id)
 
     async def agents(self) -> list["Agent"]:
         result = await self._request("agents")

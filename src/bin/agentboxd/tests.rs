@@ -33,7 +33,7 @@ fn migrate_live_v1_inventory_once() -> Result<()> {
     for _ in 0..2 {
         Store::open(&path)?.read(|db| {
             let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            assert_eq!(version, 2);
+            assert_eq!(version, 3);
             let old = slot(db, "old")?;
             assert!(old.pooled && old.reusable);
             assert_eq!(old.policy, "previous");
@@ -43,6 +43,123 @@ fn migrate_live_v1_inventory_once() -> Result<()> {
         })?;
     }
     Ok(())
+}
+
+#[test]
+fn migrate_objects_and_preserve_budget_on_retries_and_rollbacks() -> Result<()> {
+    use crate::artifacts::{check_total, get, list, put, remove};
+    let (temp, store) = database()?;
+    let path = temp.path().join("ledger.sqlite");
+    let (a, b) = store.write(|db| {
+        let a = new_group(db, "a")?;
+        let b = new_group(db, "b")?;
+        // Model the previous schema with data and no derived accounting.
+        db.execute_batch(
+            "DROP TRIGGER artifact_insert; DROP TRIGGER artifact_resize;
+            DROP TRIGGER artifact_delete; DROP TABLE artifact_usage; PRAGMA user_version=2;",
+        )?;
+        db.execute(
+            "INSERT INTO artifacts VALUES(?,?,?)",
+            params![a, "old", b"data"],
+        )?;
+        Ok((a, b))
+    })?;
+    drop(store);
+    let store = Store::open(&path)?;
+    store.write(|db| {
+        assert_eq!(check_total(db)?, 4);
+        assert_eq!(get(db, &a, "old")?, b"data");
+        put(db, &b, "other", b"abc", 7)?;
+        let full = put(db, &a, "new", b"x", 7).unwrap_err();
+        assert_eq!(
+            full.downcast_ref::<Error>().unwrap().code,
+            "StorageCapacityExceeded"
+        );
+        put(db, &a, "old", b"XY", 1)?;
+        put(db, &b, "other", b"ABC", 1)?;
+        assert!(put(db, &a, "old", b"XYZ", 1).is_err());
+        assert_eq!(
+            list(db, &a)?,
+            json!({"artifacts":[{"key":"old","bytes":2}]})
+        );
+        assert_eq!(check_total(db)?, 5);
+        Ok(())
+    })?;
+    let rolled_back: Result<()> = store.write(|db| {
+        remove(db, &a, "old")?;
+        put(db, &b, "other", b"z", 7)?;
+        assert_eq!(check_total(db)?, 1);
+        anyhow::bail!("test rollback")
+    });
+    assert!(rolled_back.is_err());
+    let key = Key::new(
+        "a",
+        &Command::Remove {
+            group: a.clone(),
+            key: "old".into(),
+        },
+        "one",
+    )?;
+    let delete = || {
+        store
+            .local(&key, |db| remove(db, &a, "old"))?
+            .result()
+            .map_err(anyhow::Error::from)
+    };
+    assert_eq!(store.read(check_total)?, 5);
+    assert_eq!(delete()?, json!({"removed":true}));
+    store.write(|db| put(db, &a, "old", b"new", 7))?;
+    assert_eq!(delete()?, json!({"removed":true}));
+    store.write(|db| {
+        assert_eq!(get(db, &a, "old")?, b"new");
+        assert_eq!(remove(db, &a, "missing")?, json!({"removed":false}));
+        start_delete(db, "a", &a, false)?;
+        finish_deletes(db)?;
+        assert_eq!(check_total(db)?, 3);
+        Ok(())
+    })?;
+    drop(store);
+    assert_eq!(Store::open(&path)?.read(check_total)?, 3);
+    Connection::open(&path)?.execute("UPDATE artifact_usage SET bytes=0", [])?;
+    assert!(Store::open(&path).is_err());
+    assert!(crate::inspect::inspect(temp.path()).is_err());
+    Ok(())
+}
+
+#[test]
+fn object_limits_allow_exact_boundaries_and_overwrites() -> Result<()> {
+    use crate::artifacts::{GROUP_BYTES, GROUP_OBJECTS, check_total, list, put};
+    use agentbox::protocol::{MAX_ARTIFACT, MAX_FRAME};
+    let (_tmp, store) = database()?;
+    store.write(|db| {
+        let gid = new_group(db, "a")?;
+        let payload = vec![0; MAX_ARTIFACT];
+        let count = GROUP_BYTES / MAX_ARTIFACT as u64;
+        for index in 0..GROUP_OBJECTS {
+            let data = if index < count {
+                payload.as_slice()
+            } else {
+                &[]
+            };
+            put(db, &gid, &format!("{index:096}"), data, GROUP_BYTES * 2)?;
+        }
+        assert!(serde_json::to_vec(&list(db, &gid)?)?.len() < MAX_FRAME);
+        assert!(put(db, &gid, "one-too-many", b"", GROUP_BYTES * 2).is_err());
+        assert!(put(db, &gid, &format!("{count:096}"), b"+", GROUP_BYTES * 2).is_err());
+        assert!(
+            put(
+                db,
+                &gid,
+                &format!("{:096}", 0),
+                &vec![0; MAX_ARTIFACT + 1],
+                GROUP_BYTES * 2
+            )
+            .is_err()
+        );
+        put(db, &gid, &format!("{:096}", 0), b"smaller", GROUP_BYTES)?;
+        assert_eq!(check_total(db)?, GROUP_BYTES - MAX_ARTIFACT as u64 + 7);
+        Ok(())
+    })
 }
 
 #[test]
@@ -245,7 +362,7 @@ fn deletion_waits_for_a_terminal_reset_or_confirmed_destruction() -> Result<()> 
         let (gid, slot_id) = store.write(|db| {
             let gid = new_group(db, "alice")?;
             let s = prepared(db, 41)?;
-            put(db, &gid, "keep", b"private")?;
+            crate::artifacts::put(db, &gid, "keep", b"private", 1024)?;
             bind(db, &gid, "batch", &["one".into()], &[(s.clone(), Some(11))])?;
             draining(db, &slot(db, &s.id)?)?;
             revoked(db, &slot(db, &s.id)?, Some(15))?;
@@ -281,7 +398,7 @@ fn deletion_waits_for_a_terminal_reset_or_confirmed_destruction() -> Result<()> 
                 finish_deletes(db)?;
             }
             assert!(deleted(db, "alice", &gid)?);
-            assert!(artifact(db, &gid, "keep").is_err());
+            assert!(crate::artifacts::get(db, &gid, "keep").is_err());
             Ok(())
         })?;
     }
@@ -427,7 +544,7 @@ fn ledger_recovers_without_replaying_streams() -> Result<()> {
     store.write(|db| {
         batch.begin(db)?;
         run.begin(db)?;
-        put(db, &gid, "source", b"keep")?;
+        crate::artifacts::put(db, &gid, "source", b"keep", 1024)?;
         Ok(())
     })?;
     drop(store);
@@ -440,7 +557,7 @@ fn ledger_recovers_without_replaying_streams() -> Result<()> {
             "IsolationUnavailable"
         );
         assert_eq!(status(run.cached(db).unwrap_err()), "OutcomeUnknown");
-        assert_eq!(artifact(db, &gid, "source")?, b"keep");
+        assert_eq!(crate::artifacts::get(db, &gid, "source")?, b"keep");
         assert_eq!(
             status(group(db, "stranger", &gid, true).unwrap_err()),
             "NotFound"

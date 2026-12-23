@@ -119,7 +119,7 @@ pub fn request(cfg: &Config, identity: &Identity, r: &wire::Request) -> wire::Re
             key(batch)?;
             check(*timeout_s <= 300, "timeout")?;
         }
-        Put { key: name, .. } | Get { key: name, .. } => label(name)?,
+        Put { key: name, .. } | Get { key: name, .. } | Remove { key: name, .. } => label(name)?,
         _ => (),
     }
     Ok(())

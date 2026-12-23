@@ -100,6 +100,13 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(report["active_reservations"], 0)
         self.assertEqual(self.file.read_bytes(), original)
 
+    def test_cross_check_object_total(self):
+        with closing(sqlite3.connect(self.file)) as db:
+            db.execute("UPDATE artifact_usage SET bytes=1")
+            db.commit()
+        with self.assertRaisesRegex(InvalidLedger, "artifact total"):
+            replay(self.file)
+
     def test_unknown_is_not_zero(self):
         self.nth("revoked", 1).update(cpu_end=None, cpu_us=None)
         self.nth("pool_cpu", 2).update(cpu_start=None, cpu_us=None)

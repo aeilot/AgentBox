@@ -1,9 +1,12 @@
 [package]
 name = "agentbox"
-version = "0.2.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.90"
 publish = false
+license = "MIT"
+repository = "https://github.com/aeilot/AgentBox"
+readme = "README.md"
 description = "Group-first local execution runtime for isolated Linux agents"
 
 [features]

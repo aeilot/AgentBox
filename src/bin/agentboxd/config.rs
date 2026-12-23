@@ -126,6 +126,9 @@ pub struct Options {
     /// Stop admitting new work below this free-space watermark. Leave room for cleanup.
     #[arg(long, default_value_t = 128, value_parser=clap::value_parser!(u64).range(1..=1_099_511_627_776))]
     min_free_mib: u64,
+    /// Limit total live Group object payloads. Separate from the disk watermarks.
+    #[arg(long, default_value_t = 1024, value_parser=clap::value_parser!(u64).range(1..=1_048_576))]
+    artifact_budget_mib: u64,
     /// Retire an instance after this many successful restores.
     #[arg(long, default_value_t = 1000, value_parser=clap::value_parser!(u64).range(1..=1_000_000))]
     max_snapshot_resets: u64,
@@ -153,6 +156,7 @@ pub struct Config {
     pub slots: usize,
     pub slot_mib: u64,
     pub min_free_mib: u64,
+    pub artifact_budget_bytes: u64,
     pub idle_s: u32,
     pub cgroup: Option<PathBuf>,
 }
@@ -380,6 +384,7 @@ impl Options {
             slots: capacity as usize,
             slot_mib: self.slot_memory_mib,
             min_free_mib: self.min_free_mib,
+            artifact_budget_bytes: self.artifact_budget_mib * 1_048_576,
             idle_s: self.idle_s,
             cgroup,
         })

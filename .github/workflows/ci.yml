@@ -50,19 +50,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build both clients, daemon and reproducible guest
-        run: |
-          cargo build --release --locked
-          cargo build --release --locked --no-default-features --example hello
-          python3 tools/build_guest.py
-          python3 tools/build_guest.py --offline --output .build/rebuilt
-          diff -r .build/x86_64 .build/rebuilt
-      - name: Install QEMU
+      - name: Install QEMU and the Linux build tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils musl-tools
           uname -r
           qemu-system-x86_64 --version
+      - name: Build and verify the distribution and guest
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --component rust-docs --target x86_64-unknown-linux-musl
+          export RUSTUP_TOOLCHAIN=1.98.0
+          cargo fetch --locked --target x86_64-unknown-linux-musl
+          python3 tools/package_release.py --arch x86_64 --out target/dist
+          cargo build --release --locked --no-default-features --example hello
+          python3 -m venv .venv
+          .venv/bin/python -m pip wheel --no-deps --wheel-dir target/dist ./sdk/python
+          .venv/bin/python -m pip install --no-index target/dist/*.whl
+          .venv/bin/agentbox --version
+          mkdir -p .build/package
+          tar -xzf target/dist/agentbox-*-linux-x86_64.tar.gz -C .build/package --strip-components=1
+          (cd .build/package && sha256sum -c --quiet SHA256SUMS)
+          install -m755 .build/package/agentboxd target/release/agentboxd
+          cmp target/release/agentboxd target/x86_64-unknown-linux-musl/release/agentboxd
+          python3 .build/package/tools/build_guest.py --output .build/x86_64 --cache .build/downloads
+          python3 tools/build_guest.py --offline --output .build/rebuilt
+          diff -r .build/x86_64 .build/rebuilt
+          test "$(cat .build/x86_64/digest)" = "$(jq -r .image_digest .build/package/release.json)"
       - name: Validate example alerts without starting a monitoring service
         run: |
           tools="$RUNNER_TEMP/prometheus"
@@ -117,22 +133,17 @@ jobs:
           test -c /dev/kvm || exit 0
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test ! -e /var/lib/agentbox
-          sudo groupadd --system agentbox-clients
-          sudo useradd --system --gid agentbox-clients --groups kvm \
-            --home-dir /var/lib/agentbox --shell /usr/sbin/nologin agentbox
-          sudo install -Dm755 target/release/agentboxd /usr/local/bin/agentboxd
-          sudo install -Dm644 deploy/delegated.py /usr/local/lib/agentbox/delegated.py
-          sudo install -Dm644 .build/x86_64/{kernel,initrd.gz} -t /opt/agentbox/guest/
-          printf 'AGENTBOX_IMAGE_DIGEST=%s\n' "$(cat .build/x86_64/digest)" > "$RUNNER_TEMP/host.env"
-          sudo install -Dm600 "$RUNNER_TEMP/host.env" /etc/agentbox/host.env
-          sudo install -Dm644 deploy/agentbox.service /run/systemd/system/agentbox-ci.service
+          sudo systemd-sysusers "$PWD/.build/package/deploy/agentbox.sysusers.conf"
+          sudo /usr/bin/python3 -I .build/package/deploy/install.py --image-dir .build/x86_64
+          sudo /usr/bin/python3 -I .build/package/deploy/install.py --image-dir .build/x86_64 --verify
+          cmp /usr/local/bin/agentboxd target/release/agentboxd
           sudo systemctl daemon-reload
           agentbox_finish() {
-            sudo systemctl stop agentbox-ci.service
-            sudo journalctl -u agentbox-ci.service --no-pager -n 60
+            sudo systemctl stop agentbox.service
+            sudo journalctl -u agentbox.service --no-pager -n 60
           }
           trap agentbox_finish EXIT
-          sudo systemctl start agentbox-ci.service
+          sudo systemctl start agentbox.service
           state=/var/lib/agentbox
           agentbox_operator() {
             sudo systemd-run --wait --collect --pipe --quiet --uid=agentbox \
@@ -151,15 +162,23 @@ jobs:
             sleep 0.2
           done
           test -e "$trial/active"
-          sudo systemctl reload agentbox-ci.service
+          sudo systemctl reload agentbox.service
           wait "$client"
           agentbox_operator inspect --state-dir "$state" \
             | jq -e '.ledger == "ok" and .slots == 0 and .created == 1 and .destroyed == 1'
 
+          # Run the installed wheel against the packaged service under the application UID.
+          sudo systemd-run --wait --collect --pipe --quiet --uid="$(id -u)" \
+            --property=SupplementaryGroups=agentbox-clients \
+            --setenv=AGENTBOX_TOKEN_FILE="$trial/token" --setenv=AGENTBOX_SOCKET=/run/agentbox/api.sock \
+            "$PWD/.venv/bin/agentbox" run -- python3 -c 'print(6 * 7)' | grep -Fx 42
+          agentbox_operator inspect --state-dir "$state" \
+            | jq -e '.slots == 0 and .created == 2 and .destroyed == 2 and .artifact_bytes == 0'
+
           # Restart with fresh global inventory. Keep the first credential private.
           printf '%s\n' 'AGENTBOX_POOL_FLAG=--warm-target=1' >> "$RUNNER_TEMP/host.env"
           sudo install -Dm600 "$RUNNER_TEMP/host.env" /etc/agentbox/host.env
-          sudo systemctl restart agentbox-ci.service
+          sudo systemctl restart agentbox.service
           agentbox_operator provision --state-dir "$state" \
             --principal pool-ci --global --out "$state/global.key"
           sudo install -o "$(id -un)" -m600 "$state/global.key" "$trial/global"
@@ -201,6 +220,15 @@ jobs:
           while read -r metric; do
             grep -q "^# TYPE $metric gauge$" "$sample"
           done < <(grep -oE 'agentbox_[a-z_]+' deploy/agentbox.rules.yml | sort -u)
+      - name: Retain the tested host archive and CLI wheel
+        if: github.event_name == 'push' && runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agentbox-linux-x86_64
+          path: target/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   endurance:
     if: github.event_name == 'workflow_dispatch'

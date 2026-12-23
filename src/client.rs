@@ -8,6 +8,13 @@ use std::{
 };
 use tokio::{io::BufReader, net::UnixStream, time::timeout};
 
+/// Metadata for one persistent object. The bytes stay on the host until fetched.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct Artifact {
+    pub key: String,
+    pub bytes: u64,
+}
+
 #[derive(Clone)]
 pub struct Client {
     socket: PathBuf,
@@ -315,6 +322,33 @@ impl Group {
         STANDARD
             .decode(string(&v, "data")?)
             .map_err(|_| Error::unknown())
+    }
+    /// Return metadata ordered by key. No object contents are fetched.
+    pub async fn artifacts(&self) -> Result<Vec<Artifact>> {
+        let mut result = self
+            .client
+            .request(
+                Command::Artifacts {
+                    group: self.id.clone(),
+                },
+                None,
+            )
+            .await?;
+        serde_json::from_value(result["artifacts"].take()).map_err(|_| Error::unknown())
+    }
+    /// Remove a key and report whether it existed when this request was committed.
+    pub async fn remove(&self, name: &str, request_id: &str) -> Result<bool> {
+        let result = self
+            .client
+            .request(
+                Command::Remove {
+                    group: self.id.clone(),
+                    key: name.into(),
+                },
+                Some(request_id.into()),
+            )
+            .await?;
+        result["removed"].as_bool().ok_or_else(Error::unknown)
     }
 }
 

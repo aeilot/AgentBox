@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a complete 0.2 ledger in one read transaction. Emit only aggregate results."""
+"""Replay a complete 0.2 or 1.x ledger in one read transaction. Emit only aggregate results."""
 
 import argparse
 import json
@@ -103,7 +103,7 @@ class Replay:
 
     def reserve(self, data):
         key, cfg = data["slot"], self.config
-        require(cfg and "strategy" in cfg, "requires 0.2 history from first reservation")
+        require(cfg and "strategy" in cfg, "requires 0.2 or newer history from first reservation")
         require(key not in self.reservations and len(self.live) < cfg["capacity"], "bad inventory")
         pooled, reusable = data["pooled"], data["reusable"]
         require(type(pooled) is bool and type(reusable) is bool, "invalid pool class")
@@ -299,7 +299,12 @@ def replay(path):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.executescript("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")
-        require(db.execute("PRAGMA user_version").fetchone()[0] == 2, "requires ledger version 2")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        require(version in (2, 3), "requires ledger version 2 or 3")
+        if version == 3:
+            total = db.execute("SELECT bytes FROM artifact_usage WHERE singleton=1").fetchone()
+            used = db.execute("SELECT coalesce(sum(length(body)),0) FROM artifacts").fetchone()[0]
+            require(total and total[0] == used, "artifact total disagrees with live objects")
         history = Replay()
         try:
             for seq, kind, raw in db.execute("SELECT seq,kind,details FROM audit ORDER BY seq"):

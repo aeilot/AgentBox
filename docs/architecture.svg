@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1128" viewBox="0 0 1280 1128" role="img" aria-labelledby="title desc" lang="zh-CN">
   <title id="title">AgentBox · Host-level Global Warm Sandbox Pool</title>
-  <desc id="desc">两组持有各自的预算、身份和持久数据。宿主 Daemon 按租约分配全局池里的三台独占 MicroVM。每台 VM 始终在自己的 cgroup 内。A 完成撤权后，宿主池接管额度，选择销毁补建或恢复可信基线。B 获得新的独占租约。任何不确定实例均隔离，禁止转租。</desc>
+  <desc id="desc">两组持有各自的预算、身份和持久数据。宿主 Daemon 按租约分配全局池里的三台独占 MicroVM。每台 VM 始终在自己的 cgroup 内。A 完成撤权后，宿主池接管额度，选择销毁补建或恢复可信基线。B 获得新的独占租约。任何不确定实例均隔离，禁止转租。重置未获确认时全局池自动排空，清场后由管理员恢复。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#3b536f"/></marker>
     <marker id="stream" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#087866"/></marker>
@@ -105,7 +105,7 @@
     <text x="751" y="823" class="paid" style="fill:#076959">宿主池销毁旧 VM，补入全新实例</text>
     <rect x="533" y="864" width="436" height="92" rx="10" fill="#d4eee6"/>
     <text x="751" y="901" class="step">可信域内重置  ·  snapshot</text>
-    <text x="751" y="935" class="paid" style="fill:#076959">宿主池恢复原始基线，复核身份并换代</text>
+    <text x="751" y="935" class="paid" style="fill:#076959">宿主池恢复基线，探测通道，验证身份并换代</text>
     <rect x="1039" y="752" width="197" height="204" rx="10" fill="#ece5fc"/>
     <text x="1137" y="823" class="step">B 领取新租约</text>
     <text x="1137" y="860" class="paid" style="fill:#65479e">Group B 占额</text>
@@ -118,7 +118,7 @@
     <path d="M368 956V979H751V956 M560 979V992" fill="none" stroke="#ad5139" stroke-width="2.2"/>
     <circle cx="560" cy="992" r="4" fill="#ad5139"/>
     <rect x="148" y="1003" width="984" height="87" rx="10" fill="#fff2e9" stroke="#ebc8b1"/>
-    <text x="640" y="1036" font-size="19" font-weight="600" style="fill:#913b26">撤权、重置或验证失败  →  隔离并销毁，禁止转租</text>
-    <text x="640" y="1069" class="sub">原租约未确认撤销时保留原组占额。实例未确认释放时保留宿主预留。</text>
+    <text x="640" y="1036" font-size="19" font-weight="600" style="fill:#913b26">撤权或验证失败时隔离销毁。重置未确认时，全局池停止发租并排空。</text>
+    <text x="640" y="1069" class="sub">撤权前保留原组占额，销毁前保留宿主预留。故障排空后由管理员确认恢复。</text>
   </g>
 </svg>

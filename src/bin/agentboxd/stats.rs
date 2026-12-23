@@ -53,11 +53,7 @@ impl Runtime {
             )?;
         }
         let (assigned, reserved) = store::usage(db, gid)?;
-        let storage: u64 = db.query_row(
-            "SELECT COALESCE(SUM(length(body)),0) FROM artifacts WHERE gid=?",
-            [gid],
-            |r| r.get(0),
-        )?;
+        let (objects, storage) = crate::artifacts::usage(db, gid)?;
         let resetting: u64 = db.query_row(
             "SELECT count(*) FROM agents WHERE gid=? AND phase='resetting'",
             [gid],
@@ -67,7 +63,7 @@ impl Runtime {
             "usage":{"cpu_us":complete.then_some(cpu),"measured_cpu_us":enforced.then_some(cpu),
                 "memory_current_bytes":memory_complete.then_some(bytes),
                 "memory_peak_sampled_bytes":enforced.then_some(peak),"reserved_bytes":reserved*1048576,
-                "storage_bytes":storage,"complete":complete && memory_complete},
+                "storage_bytes":storage,"artifact_count":objects,"complete":complete && memory_complete},
             "leases":{"binding":binding,"leased":leased,"draining":draining,"resetting":resetting},
             "allocated_cpu":assigned,"frozen_cpu":store::freezing(db,gid)?,
         }))

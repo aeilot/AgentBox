@@ -19,7 +19,12 @@ async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
     agent.stop(&request_id()).await?;
     let report = group.wait_reclaimed(&agent.batch_id, 30).await?;
     assert_eq!(report["destroyed"], 1);
+    let objects = group.artifacts().await?;
+    assert_eq!(objects.len(), 1);
+    assert_eq!(objects[0].key, "output");
+    assert_eq!(objects[0].bytes, payload.len() as u64);
     println!("{}", String::from_utf8_lossy(&group.get("output").await?));
+    assert!(group.remove("output", &request_id()).await?);
     Ok(())
 }
 

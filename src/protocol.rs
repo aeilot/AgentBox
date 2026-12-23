@@ -183,6 +183,13 @@ pub enum Command {
         group: String,
         key: String,
     },
+    Artifacts {
+        group: String,
+    },
+    Remove {
+        group: String,
+        key: String,
+    },
 }
 
 impl Command {
@@ -196,6 +203,7 @@ impl Command {
                 | Self::Agents { .. }
                 | Self::Reclaimed { .. }
                 | Self::Get { .. }
+                | Self::Artifacts { .. }
         )
     }
     pub fn scope(&self) -> &str {
@@ -210,6 +218,8 @@ impl Command {
             | Self::Agents { group }
             | Self::Reclaimed { group, .. }
             | Self::Get { group, .. }
+            | Self::Artifacts { group }
+            | Self::Remove { group, .. }
             | Self::Put { group, .. } => group,
             Self::Stop { agent, .. } | Self::Exec { agent, .. } => agent,
         }

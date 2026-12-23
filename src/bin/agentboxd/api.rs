@@ -1,5 +1,6 @@
 use crate::{
     admission::Batch,
+    artifacts,
     config::Identity,
     runtime::Runtime,
     shim::{self, Control},
@@ -134,7 +135,7 @@ impl Runtime {
         // A low watermark must not strand an active lease, consume additional
         // request IDs, or suppress a reply that is already durable.
         if !r.command.readonly()
-            && !matches!(r.command, Stop { .. } | Delete { .. })
+            && !matches!(r.command, Stop { .. } | Delete { .. } | Remove { .. })
             && self.cfg.storage_pressure()?
         {
             if let Some(reply) = db.read(|db| key.cached(db))? {
@@ -149,6 +150,12 @@ impl Runtime {
                     && !db.read(store::pool_gate)?.blocked;
                 Response::Ok(json!({
                     "version": wire::VERSION,
+                    "runtime_version": env!("CARGO_PKG_VERSION"),
+                    "artifact_limits": {
+                        "object_bytes": wire::MAX_ARTIFACT,
+                        "group_bytes": artifacts::GROUP_BYTES,
+                        "group_objects": artifacts::GROUP_OBJECTS,
+                    },
                     "image": self.cfg.image.digest,
                     "arch": self.cfg.image.arch,
                     "accel": self.cfg.image.accel,
@@ -226,15 +233,20 @@ impl Runtime {
                 let bytes = STANDARD
                     .decode(data)
                     .map_err(|_| Error::invalid("invalid base64"))?;
-                if bytes.len() > wire::MAX_ARTIFACT {
-                    return Err(Error::invalid("artifact too large").into());
-                }
-                store::put(db, &group, &name, &bytes)
+                artifacts::put(db, &group, &name, &bytes, self.cfg.artifact_budget_bytes)
             })?,
             Get { group, key: name } => Response::Ok(db.read(|db| {
                 store::group(db, owner, &group, true)?;
-                Ok(json!({"data":STANDARD.encode(store::artifact(db,&group,&name)?)}))
+                Ok(json!({"data":STANDARD.encode(artifacts::get(db,&group,&name)?)}))
             })?),
+            Artifacts { group } => Response::Ok(db.read(|db| {
+                store::group(db, owner, &group, true)?;
+                artifacts::list(db, &group)
+            })?),
+            Remove { group, key: name } => db.local(key, |db| {
+                store::group(db, owner, &group, true)?;
+                artifacts::remove(db, &group, &name)
+            })?,
             Exec {
                 group,
                 agent,

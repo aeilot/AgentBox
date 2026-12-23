@@ -1,0 +1,216 @@
+"""Local AgentBox client. Control operations emit JSON. Guest streams stay binary."""
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+from dataclasses import asdict
+from uuid import uuid4
+
+from . import AgentBoxError, Client, Group, __version__
+
+OBJECT_LIMIT = 128 * 1024
+INPUT_LIMIT = 16 * 1024 * 1024
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(
+        prog="agentbox",
+        description="Manage persistent Groups and run commands in exclusive MicroVMs.",
+        epilog="Set AGENTBOX_SOCKET and AGENTBOX_TOKEN_FILE to use a local service.",
+    )
+    root.add_argument("--version", action="version", version=f"agentbox {__version__}")
+    commands = root.add_subparsers(dest="command", required=True)
+    commands.add_parser("info", help="show the runtime, guest digest and allowed pool policy")
+    commands.add_parser("groups", help="list your Groups")
+    create = commands.add_parser("create", help="create a persistent Group")
+    create.add_argument("name")
+    create.add_argument("--cpu", type=int, default=1)
+    create.add_argument("--memory", help="Group budget, e.g. 2GiB (default: one slot per CPU)")
+    create.add_argument("--request-id")
+    for command, help_text in (
+        ("stats", "show limits, leases and measured usage"),
+        ("resize", "change a Group budget"),
+        ("delete", "delete a Group and its objects"),
+        ("artifacts", "list object keys and sizes"),
+        ("put", "save a binary object, up to 128 KiB"),
+        ("get", "write an object to stdout"),
+        ("remove", "delete one object"),
+    ):
+        op = commands.add_parser(command, help=help_text)
+        op.add_argument("group", metavar="GROUP_ID")
+        if command in {"put", "get", "remove"}:
+            op.add_argument("key")
+        if command in {"resize", "delete", "put", "remove"}:
+            op.add_argument("--request-id")
+        if command == "resize":
+            op.add_argument("--cpu", type=int)
+            op.add_argument("--memory", help="e.g. 2GiB")
+            op.add_argument("--version", type=int, help="required current Group version")
+        if command == "delete":
+            op.add_argument("--force", action="store_true", help="also revoke active leases")
+        if command == "put":
+            op.add_argument("--input", default="-", help="file or - for stdin (default)")
+    run = commands.add_parser(
+        "run",
+        help="run a command and reclaim the VM",
+        usage="agentbox run [options] -- PROGRAM [ARG ...]",
+        description="Run one argv without a shell. By default a temporary Group is deleted on exit.",
+    )
+    run.add_argument("--group", metavar="GROUP_ID", help="use an existing persistent Group")
+    run.add_argument("--name", default="worker", help="Agent name within the Group")
+    run.add_argument(
+        "--image",
+        default=os.environ.get("AGENTBOX_IMAGE_DIGEST"),
+        help="pin the trusted guest digest (default: AGENTBOX_IMAGE_DIGEST or server)",
+    )
+    run.add_argument("--input", help="file or - for stdin, up to 16 MiB (default: empty)")
+    run.add_argument("--timeout", type=int, default=60, help="guest timeout, 1–3600 seconds")
+    run.add_argument(
+        "--queue-timeout", type=int, default=60, help="admission timeout, 1–300 seconds"
+    )
+    run.add_argument(
+        "--reuse",
+        choices=("none", "fresh", "global"),
+        default="none",
+        help="private VM, never-leased pool VM, or accept host policy",
+    )
+    run.add_argument("--warm", choices=("prefer", "required"), default="prefer")
+    run.add_argument(
+        "--allow-dev",
+        action="store_true",
+        help="explicitly accept a development service for trusted commands",
+    )
+    run.add_argument("argv", nargs=argparse.REMAINDER)
+    return root
+
+
+def input_bytes(path: str | None, limit: int) -> bytes:
+    if path is None:
+        return b""
+    if path == "-":
+        data = sys.stdin.buffer.read(limit + 1)
+    else:
+        with open(path, "rb") as file:
+            data = file.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"input exceeds {limit} bytes")
+    return data
+
+
+async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
+    info = await client.info()
+    if not args.allow_dev and (
+        info.get("enforced") is not True
+        or info.get("dev") is not False
+        or info.get("accel") != "kvm"
+    ):
+        raise AgentBoxError("IsolationUnavailable", "expected an enforced KVM service")
+    image = args.image if args.image is not None else info["image"]
+    if image != info["image"]:
+        raise AgentBoxError("IsolationUnavailable", "configured image differs from the host digest")
+
+    if args.group is None:
+        group = await Group.create(
+            client=client, name="run-" + uuid4().hex, cpu=1, memory=info["slot_memory_mib"]
+        )
+    else:
+        group = await Group.open(args.group, client=client)
+    try:
+        async with group.lease(
+            args.name,
+            image=image,
+            reuse=args.reuse,
+            warm=args.warm,
+            timeout_s=args.queue_timeout,
+            lease_s=min(3600, args.timeout + 30),
+        ) as agent:
+            result = await agent.run(args.argv, stdin=data, timeout_s=args.timeout)
+            sys.stdout.buffer.write(result.stdout)
+            sys.stderr.buffer.write(result.stderr)
+            return result.code if 0 <= result.code <= 255 else 125
+    finally:
+        if args.group is None:
+            await group.delete(force=True)
+
+
+async def control(client: Client, args: argparse.Namespace, data: bytes):
+    cmd = args.command
+    if cmd == "info":
+        return await client.info()
+    if cmd == "groups":
+        return await client.groups()
+    if cmd == "create":
+        memory = args.memory
+        if memory is None:
+            memory = (await client.info())["slot_memory_mib"] * args.cpu
+        group = await Group.create(
+            client=client, name=args.name, cpu=args.cpu, memory=memory, request_id=args.request_id
+        )
+        return {"id": group.id, "name": group.name, "version": group.version}
+
+    # A successful delete must be replayable after the Group disappears.
+    if cmd == "delete":
+        return await client.request(
+            "delete", group=args.group, force=args.force, request_id=args.request_id
+        )
+    group = await Group.open(args.group, client=client)
+    if cmd == "stats":
+        return await group.stats()
+    if cmd == "resize":
+        return await group.resize(
+            cpu=args.cpu, memory=args.memory, version=args.version, request_id=args.request_id
+        )
+    if cmd == "artifacts":
+        return [asdict(item) for item in await group.artifacts()]
+    if cmd == "put":
+        await group.put(args.key, data, request_id=args.request_id)
+        return {"bytes": len(data)}
+    if cmd == "get":
+        return await group.get(args.key)
+    if cmd == "remove":
+        return {"removed": await group.remove(args.key, request_id=args.request_id)}
+    raise ValueError("unknown command")
+
+
+def main() -> int:
+    root = parser()
+    args = root.parse_args()
+    if args.command == "run":
+        if args.argv[:1] == ["--"]:
+            args.argv = args.argv[1:]
+        if not args.argv or not args.argv[0]:
+            root.error("run needs a command after --")
+        if not (1 <= args.timeout <= 3600 and 1 <= args.queue_timeout <= 300):
+            root.error("invalid command or admission timeout")
+        if args.reuse == "none" and args.warm == "required":
+            root.error("required inventory needs --reuse fresh or --reuse global")
+    if args.command == "resize" and args.cpu is None and args.memory is None:
+        root.error("resize needs --cpu or --memory")
+    if args.command == "resize" and args.request_id is not None and args.version is None:
+        root.error("resize with --request-id also needs --version for reliable replay")
+    try:
+        for key in ("AGENTBOX_SOCKET", "AGENTBOX_TOKEN_FILE"):
+            if not os.environ.get(key):
+                raise ValueError(f"missing {key}")
+        client = Client.from_env()
+        data = input_bytes(
+            getattr(args, "input", None), OBJECT_LIMIT if args.command == "put" else INPUT_LIMIT
+        )
+        if args.command == "run":
+            return asyncio.run(run(client, args, data))
+        result = asyncio.run(control(client, args, data))
+        if isinstance(result, bytes):
+            sys.stdout.buffer.write(result)
+        else:
+            print(json.dumps(result, sort_keys=True))
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except AgentBoxError as exc:
+        error = {"code": exc.code, "message": exc.message}
+    except (ValueError, OSError) as exc:
+        error = {"code": "ClientError", "message": str(exc)}
+    print(json.dumps({"error": error}), file=sys.stderr)
+    return 125

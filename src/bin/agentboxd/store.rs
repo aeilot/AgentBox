@@ -191,7 +191,7 @@ impl Store {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 2, "unsupported ledger version {version}");
+        ensure!(version <= 3, "unsupported ledger version {version}");
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;")?;
         let migration = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if version == 1 {
@@ -204,6 +204,7 @@ impl Store {
             )?;
         }
         migration.execute_batch(include_str!("schema.sql"))?;
+        crate::artifacts::check_total(&migration)?;
         migration.commit()?;
         Ok(Self(Mutex::new(db)))
     }
@@ -346,28 +347,6 @@ pub fn usage(db: &Connection, gid: &str) -> Result<(u64, u64)> {
         [gid],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?)
-}
-pub fn artifact(db: &Connection, gid: &str, name: &str) -> Result<Vec<u8>> {
-    db.query_row(
-        "SELECT body FROM artifacts WHERE gid=? AND name=?",
-        params![gid, name],
-        |r| r.get(0),
-    )
-    .optional()?
-    .ok_or_else(|| Error::not_found().into())
-}
-pub fn put(db: &Connection, gid: &str, name: &str, body: &[u8]) -> Result<Value> {
-    let (n, used): (usize, usize) = db.query_row(
-        "SELECT COUNT(*),COALESCE(SUM(length(body)),0) FROM artifacts WHERE gid=? AND name!=?",
-        params![gid, name],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    if used + body.len() > 8 * 1024 * 1024 || n >= 512 {
-        return Err(Error::capacity().into());
-    }
-    db.execute("INSERT INTO artifacts(gid,name,body) VALUES(?,?,?) ON CONFLICT(gid,name) DO UPDATE SET body=excluded.body",
-        params![gid,name,body])?;
-    Ok(json!({"bytes":body.len()}))
 }
 pub fn report(db: &Connection, gid: &str, batch: &str) -> Result<Option<Value>> {
     let (n, reset, destroyed): (u32, u32, u32) = db.query_row(
