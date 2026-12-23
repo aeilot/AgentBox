@@ -182,13 +182,15 @@ pub fn validate_profile(
             "unsupported profile or image",
         ));
     }
-    if !cfg.catalog.select(profile)?.permitted(identity) {
+    let machine = cfg.catalog.select(profile)?;
+    if !machine.permitted(identity) {
         return Err(Error::denied());
     }
-    if profile.network != "none" && profile.reuse != Reuse::None {
+    if (profile.network != "none" || machine.image.tools.is_some()) && profile.reuse != Reuse::None
+    {
         return Err(Error::new(
             "IsolationUnavailable",
-            "network requires a private lease",
+            "profile requires a private lease",
         ));
     }
     match profile.reuse {

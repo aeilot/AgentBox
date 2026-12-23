@@ -358,6 +358,7 @@ impl Options {
             .transpose()?;
         let image = Image {
             network: None,
+            tools: None,
             vcpus: 1,
             guest_memory_mib: 512,
             arch,

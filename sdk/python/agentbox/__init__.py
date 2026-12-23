@@ -4,6 +4,7 @@ from .archive import WorkspaceArchive
 from .group import Agent, Artifact, Group, ReclaimReport, Session
 from .jobs import Job, OutputFrame, OutputPage
 from .transport import AgentBoxError, Client, Completed, Execution
+from .visual import Browser, Desktop
 from .workspace import Workspace
 
 __version__ = "1.1.0"
@@ -12,7 +13,9 @@ __all__ = [
     "Agent",
     "AgentBoxError",
     "Artifact",
+    "Browser",
     "Client",
+    "Desktop",
     "Completed",
     "Execution",
     "Group",

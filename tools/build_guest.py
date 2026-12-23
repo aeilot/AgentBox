@@ -156,6 +156,38 @@ def base_guest(arch, cache, offline=False):
     return fs, kernel
 
 
+def install_profile(fs, arch, cache, role, offline):
+    """Add only pinned distribution files to a separate operator-selected image."""
+    lock = json.loads((GUEST / "profiles.lock.json").read_text())
+    for group in ("common", role):
+        for item, sha256 in lock[arch][group].items():
+            repo, name = item.split("/")
+            if repo not in ("main", "community") or not name.endswith(".apk"):
+                raise ValueError("invalid profile dependency")
+            data = fetch(cache, lock["release"], arch, name, sha256, offline, repo)
+            fs.add_apk(
+                data,
+                lambda path: (
+                    path.startswith(
+                        (
+                            "lib/",
+                            "usr/lib/",
+                            "usr/bin/",
+                            "usr/share/",
+                            "etc/fonts/",
+                            "etc/X11/",
+                            "etc/xdg/",
+                        )
+                    )
+                    and not path.startswith(("usr/share/doc/", "usr/share/man/"))
+                    and path not in fs.entries
+                ),
+            )
+    if role == "desktop":
+        fs.add("agentbox/desktop.py", (GUEST / "desktop.py").read_bytes())
+    fs.add("agentbox/profile", (role + "\n").encode())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -166,16 +198,27 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--cache", type=Path, default=ROOT / ".build/downloads")
     parser.add_argument("--offline", action="store_true")
-    parser.add_argument("--oci-layout", type=Path, help="offline, operator-approved OCI application")
+    parser.add_argument(
+        "--profile",
+        choices=["browser", "desktop"],
+        help="extra tools for a dedicated private guest",
+    )
+    parser.add_argument(
+        "--oci-layout", type=Path, help="offline, operator-approved OCI application"
+    )
     parser.add_argument("--oci-manifest", help="pin the platform manifest by sha256 digest")
     args = parser.parse_args()
     if (args.oci_layout is None) != (args.oci_manifest is None):
         parser.error("--oci-layout and --oci-manifest must be provided together")
     if args.oci_layout and not args.output:
         parser.error("use a separate --output directory for an application image")
+    if args.profile and (not args.output or args.oci_layout):
+        parser.error("--profile requires a separate --output and no --oci-layout")
     out = args.output or ROOT / ".build" / args.arch
     out.mkdir(parents=True, exist_ok=True)
     fs, kernel = base_guest(args.arch, args.cache / args.arch, args.offline)
+    if args.profile:
+        install_profile(fs, args.arch, args.cache / args.arch, args.profile, args.offline)
     fs.add("init", (GUEST / "init").read_bytes(), stat.S_IFREG | 0o755)
     fs.add("agentbox/guest.py", (GUEST / "guest.py").read_bytes())
     fs.add("agentbox/bridge.py", (GUEST / "bridge.py").read_bytes())

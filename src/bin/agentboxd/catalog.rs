@@ -25,6 +25,7 @@ struct Entry {
     guest_memory_mib: u32,
     slot_memory_mib: u64,
     network: Option<Network>,
+    tools: Option<String>,
 }
 
 pub struct Machine {
@@ -102,6 +103,7 @@ impl Catalog {
                     guest_memory_mib,
                     slot_memory_mib,
                     network,
+                    tools,
                 } = entry;
                 ensure!(
                     image_dir.is_absolute(),
@@ -117,6 +119,19 @@ impl Catalog {
                 vm::check_arch(&dir, &catalog.primary.image.arch)?;
                 let digest = vm::image_id(&dir)?;
                 ensure!(digest == image_digest, "profile digest mismatch");
+                match tools.as_deref() {
+                    Some("browser") => ensure!(
+                        guest_memory_mib >= 2048
+                            && network.as_ref().is_some_and(|p| !p.ingress.is_empty()),
+                        "browser requires at least 2048 MiB and a private inbound port"
+                    ),
+                    Some("desktop") => ensure!(
+                        guest_memory_mib >= 1024,
+                        "desktop requires at least 1024 MiB"
+                    ),
+                    Some(_) => anyhow::bail!("unknown guest tools"),
+                    None => (),
+                }
                 if let Some(policy) = &network {
                     ensure!(
                         catalog
@@ -137,6 +152,7 @@ impl Catalog {
                 );
                 let image = Image {
                     network,
+                    tools,
                     dir,
                     digest,
                     vcpus,
@@ -174,6 +190,9 @@ impl Catalog {
             let mut out = json!({"image":m.image.digest, "arch":m.image.arch, "vcpus":m.image.vcpus,
                 "guest_memory_mib":m.image.guest_memory_mib, "slot_memory_mib":m.slot_mib,
                 "isolation":"microvm", "sharing":"exclusive", "network":m.network()});
+            if let Some(role)=&m.image.tools {
+                out["tools"]=json!(role);
+            }
             if let Some(p) = &m.image.network {
                 out["routes"] = p.public();
             }

@@ -110,6 +110,8 @@ use tokio::{
 pub struct Image {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<crate::network::Network>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<String>,
     pub vcpus: u32,
     pub guest_memory_mib: u32,
     pub arch: String,
@@ -379,10 +381,12 @@ impl Vm {
         )
         .await?;
         let prepared: Value = vm.decoder.receive(&mut vm.guest).await?;
-        ensure!(
-            prepared == json!({"event":"prepared","version":GUEST_PROTOCOL}),
-            "guest preparation failed"
-        );
+        let mut expected = json!({"event":"prepared","version":GUEST_PROTOCOL});
+        if let Some(role) = &image.tools {
+            ensure!(!reusable, "interactive images need a private lease");
+            expected["tools"] = json!(role);
+        }
+        ensure!(prepared == expected, "guest preparation failed");
         vm.quiet_channel()?;
         if reusable {
             // Allow initial virtio traffic to settle before freezing. A quiet

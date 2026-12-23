@@ -12,6 +12,11 @@ mount -t sysfs -o nosuid,noexec,nodev,ro sysfs /sys
 mount -t tmpfs -o nosuid,nodev,size=48m,mode=1777 tmpfs /tmp
 mount -t tmpfs -o nosuid,nodev,size=128m,mode=0700 tmpfs /workspace
 chown 65534:65534 /workspace
+if [ -f /agentbox/profile ]; then
+    mkdir -p /dev/shm /var/tmp
+    mount -t tmpfs -o nosuid,nodev,noexec,size=128m,mode=1777 tmpfs /dev/shm
+    chmod 1777 /var/tmp
+fi
 if [ -f /agentbox/application.json ]; then
     mount -o bind /workspace /agentbox/application/workspace
     mount -o bind /tmp /agentbox/application/tmp

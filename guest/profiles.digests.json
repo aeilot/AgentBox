@@ -1,0 +1,10 @@
+{
+  "aarch64": {
+    "browser": "sha256:228e7a788047f3f5c96886cf11a80d45b1428c62ce70e6991bfeb378cff06b73",
+    "desktop": "sha256:ba5c1cb6f7b2cd619d0e58df0300497e57a6978fb778640a61a7b28874331ac4"
+  },
+  "x86_64": {
+    "browser": "sha256:87706aae44a578ae67ac120aa16e89b67e85567e9b5e41fe296e8c8cd7255813",
+    "desktop": "sha256:a6c705d46a39b478ffaef5dcb27eacf2e6c1c9aab1622808dc3ff21db9144acf"
+  }
+}

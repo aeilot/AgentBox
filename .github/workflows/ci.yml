@@ -42,6 +42,36 @@ jobs:
       - name: Verify service unit
         run: systemd-analyze verify deploy/agentbox.service
 
+  interactive:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the private tool images from pinned APKs
+        run: |
+          test -c /dev/kvm
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
+          cargo build --bin agentboxd --locked --release
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --only-binary=:all: playwright==1.66.1
+          python3 tools/build_guest.py --arch x86_64
+          for profile in browser desktop; do
+            folder=".build/x86_64-$profile"
+            python3 tools/build_guest.py --arch x86_64 --profile "$profile" --output "$folder"
+            test "$(cat "$folder/digest")" = "$(jq -r --arg p "$profile" '.x86_64[$p]' guest/profiles.digests.json)"
+          done
+      - name: Check an isolated Chromium and an offline X11 application
+        run: |
+          sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
+            --property=SupplementaryGroups=kvm \
+            --property=Delegate=yes --property=DelegateSubgroup=control \
+            --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+            "$PWD/.venv/bin/python" -u tests/visual.py --daemon "$PWD/target/release/agentboxd"
+
   microvm:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04

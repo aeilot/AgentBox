@@ -194,6 +194,10 @@ impl Runtime {
                 );
                 validate::validate_profile(&self.cfg, who, profile, Warm::Prefer)?;
                 let machine = self.cfg.catalog.select(profile)?;
+                ensure!(
+                    machine.image.tools.is_none(),
+                    Error::invalid("interactive tools require a new lease")
+                );
                 let thread_key = hex::encode(Sha256::digest(thread.as_bytes()));
                 let key = key.admission();
                 let reply = self.db.write(|db| {

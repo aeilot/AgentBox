@@ -267,7 +267,11 @@ class Supervisor:
             if self.prepared or msg != {"op": "prepare", "version": PROTOCOL}:
                 raise ValueError("invalid preparation")
             self.prepared = True
-            self.send("prepared", version=PROTOCOL)
+            extra = {}
+            if os.path.isfile("/agentbox/profile"):
+                with open("/agentbox/profile", encoding="ascii") as marker:
+                    extra["tools"] = marker.read(16).strip()
+            self.send("prepared", version=PROTOCOL, **extra)
             return
         if not self.prepared:
             raise ValueError("not prepared")

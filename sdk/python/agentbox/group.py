@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from . import tree
+from . import tree, visual
 from .archive import WorkspaceArchive, upload
 from .jobs import Job
 from .network import publish
@@ -273,6 +273,14 @@ class Group:
             request_id=batch,
         )
         return [Agent(self, a["id"], a["name"], a["expires_ms"], batch) for a in response["agents"]]
+
+    def browser(self, name: str, **options):
+        """Start an exclusive, operator-approved Chromium guest."""
+        return visual.browser(self, name, **options)
+
+    def desktop(self, name: str, **options):
+        """Start an exclusive, offline X11 desktop."""
+        return visual.desktop(self, name, **options)
 
     async def spawn(self, name: str, **kwargs) -> "Agent":
         return (await self.spawn_many([name], **kwargs))[0]
