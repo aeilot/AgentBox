@@ -1,124 +1,93 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1128" viewBox="0 0 1280 1128" role="img" aria-labelledby="title desc" lang="zh-CN">
-  <title id="title">AgentBox · Host-level global warm sandbox pool</title>
-  <desc id="desc">Each Group owns its budget and durable objects. The host assigns three exclusive MicroVMs to Group A, then revokes its leases. It either replaces each VM or restores it from a sealed baseline before admitting Group B. If a reset cannot be verified, the pool stops issuing leases.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1084" viewBox="0 0 1280 1084" role="img" aria-labelledby="title desc" lang="en">
+  <title id="title">One Group, two execution boundaries</title>
+  <desc id="desc">Three Agents in Group A occupy two virtual machines. Group B keeps its data without a lease. The host holds a third, ready machine for a future request.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#3b536f"/></marker>
-    <marker id="stream" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#087866"/></marker>
+    <marker id="navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#345177"/></marker>
+    <marker id="teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#087365"/></marker>
     <style>
-      text{font-family:"Helvetica Neue","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC",sans-serif;fill:#142d48}
-      .label{font-size:16px;font-weight:600;letter-spacing:1.2px;fill:#506782}
-      .heading{font-size:25px;font-weight:650}
-      .body{font-size:19px;fill:#405775}
-      .sub{font-size:17px;fill:#455d79}
-      .card{fill:#fff;stroke:#c1cedd;stroke-width:1.5}
-      .control{stroke:#3b536f;stroke-width:2.3;fill:none;marker-end:url(#arrow)}
-      .stream{stroke:#087866;stroke-width:2.3;stroke-dasharray:6 4;fill:none;marker-start:url(#stream);marker-end:url(#stream)}
-      .green{fill:#076959;font-size:18px;font-weight:600}
-      .role{font-size:23px;font-weight:600;fill:#fff;font-family:Menlo,Consolas,monospace}
-      .limit{font-size:18px;fill:#d6e8fb}
-      .step{font-size:20px;font-weight:600}
-      .paid{font-size:17px}
+      text{font-family:"Helvetica Neue","Arial","PingFang SC","Noto Sans CJK SC",sans-serif}
+      .mono{font-family:"SFMono-Regular","Menlo","DejaVu Sans Mono",monospace}
+      .wire{stroke-width:2.5;fill:none;stroke-linejoin:round;stroke-linecap:round}
     </style>
   </defs>
-  <rect width="1280" height="1128" rx="19" fill="#f5f8fc"/>
-  <text x="44" y="58" font-size="33" font-weight="700">The global warm sandbox pool</text>
-  <text x="1236" y="54" class="label" text-anchor="end">AGENTBOX  /  AI PIPELINE</text>
-  <text x="44" y="94" class="body">Each round leases three exclusive MicroVMs. The next Group receives new identities and execution rights.</text>
-
-  <g>
-    <rect x="44" y="128" width="334" height="148" rx="12" class="card"/>
-    <path d="M60 130H362" stroke="#305cb0" stroke-width="4" stroke-linecap="round"/>
-    <text x="67" y="168" class="heading" style="fill:#234f9b">Group A</text>
-    <text x="353" y="166" class="label" text-anchor="end">ROUND 1</text>
-    <text x="67" y="202" class="body">Identity, quota and stored objects</text>
-    <text x="67" y="245" class="sub">Group SDK  ·  application messages</text>
-    <rect x="475" y="128" width="330" height="148" rx="12" fill="#162f4d"/>
-    <text x="640" y="168" class="heading" text-anchor="middle" style="fill:#fff">Host daemon</text>
-    <text x="640" y="203" class="limit" text-anchor="middle">Admission  ·  leases  ·  verification</text>
-    <path d="M502 219H778" stroke="#48617e"/>
-    <text x="640" y="251" class="limit" text-anchor="middle">SQLite ledger and recovery</text>
-    <rect x="902" y="128" width="334" height="148" rx="12" class="card"/>
-    <path d="M918 130H1220" stroke="#7654ac" stroke-width="4" stroke-linecap="round"/>
-    <text x="925" y="168" class="heading" style="fill:#65479e">Group B</text>
-    <text x="1211" y="166" class="label" text-anchor="end">ROUND 2</text>
-    <text x="925" y="202" class="body">Identity, quota and stored objects</text>
-    <text x="925" y="245" class="sub">Group SDK  ·  application messages</text>
-    <path d="M378 205H472" class="control"/>
-    <path d="M902 205H808" class="control"/>
-    <text x="426" y="191" text-anchor="middle" class="sub">Request</text>
-    <text x="853" y="191" text-anchor="middle" class="sub">Request</text>
-    <path d="M211 279V347" class="stream"/>
-    <path d="M1069 279V347" class="stream"/>
-    <text x="229" y="320" class="green">During A’s lease</text>
-    <text x="1051" y="320" text-anchor="end" class="green">During B’s lease</text>
-    <path d="M640 276V347" class="control"/>
-    <text x="656" y="320" class="sub">Commit the batch</text>
-  </g>
-
-  <rect x="44" y="350" width="1192" height="312" rx="16" fill="#e5f3ef" stroke="#83b9ac" stroke-width="1.6"/>
-  <text x="70" y="394" class="heading">Host pool</text>
-  <text x="229" y="394" class="green">Exclusive MicroVM leases</text>
-  <text x="1210" y="393" text-anchor="end" class="green">Shims keep active streams alive during a daemon restart</text>
-  <g transform="translate(70 420)">
-    <rect width="364" height="168" rx="11" class="card"/>
-    <text x="19" y="33" font-size="19" font-weight="600">Sandbox 01</text>
-    <text x="346" y="33" class="sub" text-anchor="end">cgroup 01</text>
-    <text x="19" y="64" class="sub">shim + QEMU  ·  768 MiB reserved</text>
-    <rect x="13" y="82" width="338" height="73" rx="8" fill="#1a3a55"/>
-    <text x="32" y="128" class="role">coder</text>
-    <text x="332" y="126" class="limit" text-anchor="end">Kernel · 512 MiB</text>
-  </g>
-  <g transform="translate(458 420)">
-    <rect width="364" height="168" rx="11" class="card"/>
-    <text x="19" y="33" font-size="19" font-weight="600">Sandbox 02</text>
-    <text x="346" y="33" class="sub" text-anchor="end">cgroup 02</text>
-    <text x="19" y="64" class="sub">shim + QEMU  ·  768 MiB reserved</text>
-    <rect x="13" y="82" width="338" height="73" rx="8" fill="#1a3a55"/>
-    <text x="32" y="128" class="role">reviewer</text>
-    <text x="332" y="126" class="limit" text-anchor="end">Kernel · 512 MiB</text>
-  </g>
-  <g transform="translate(846 420)">
-    <rect width="364" height="168" rx="11" class="card"/>
-    <text x="19" y="33" font-size="19" font-weight="600">Sandbox 03</text>
-    <text x="346" y="33" class="sub" text-anchor="end">cgroup 03</text>
-    <text x="19" y="64" class="sub">shim + QEMU  ·  768 MiB reserved</text>
-    <rect x="13" y="82" width="338" height="73" rx="8" fill="#1a3a55"/>
-    <text x="32" y="128" class="role">tester</text>
-    <text x="332" y="126" class="limit" text-anchor="end">Kernel · 512 MiB</text>
-  </g>
-  <text x="70" y="633" font-size="20" font-weight="600">Linux  /  cgroup v2</text>
-  <text x="1210" y="633" class="body" text-anchor="end">Each VM keeps its cgroup. Each lease assigns the usage to one Group.</text>
-
-  <text x="44" y="722" class="heading">Between leases</text>
-  <text x="1236" y="721" text-anchor="end" class="sub">One pool policy per host</text>
-  <g text-anchor="middle">
-    <rect x="44" y="752" width="190" height="204" rx="10" fill="#dfeafc"/>
-    <text x="139" y="823" class="step">A runs</text>
-    <text x="139" y="860" class="paid" style="fill:#234f9b">Charge Group A</text>
-    <text x="139" y="899" class="sub">A has access</text>
-    <rect x="273" y="752" width="190" height="204" rx="10" fill="#dfeafc"/>
-    <text x="368" y="823" class="step">Revoke access</text>
-    <text x="368" y="860" class="paid" style="fill:#234f9b">Drain I/O and settle</text>
-    <text x="368" y="899" class="sub">A’s CPU usage</text>
-    <rect x="533" y="752" width="436" height="92" rx="10" fill="#d4eee6"/>
-    <text x="751" y="789" class="step">Replace  ·  single use</text>
-    <text x="751" y="823" class="paid" style="fill:#076959">Destroy the VM and prepare a fresh one.</text>
-    <rect x="533" y="864" width="436" height="92" rx="10" fill="#d4eee6"/>
-    <text x="751" y="901" class="step">Snapshot  ·  one trust domain</text>
-    <text x="751" y="935" class="paid" style="fill:#076959">Restore, probe the channel and verify a new identity.</text>
-    <rect x="1039" y="752" width="197" height="204" rx="10" fill="#ece5fc"/>
-    <text x="1137" y="823" class="step">B runs</text>
-    <text x="1137" y="860" class="paid" style="fill:#65479e">Charge Group B</text>
-    <text x="1137" y="899" class="sub">After batch commit</text>
-    <path d="M234 854H269" class="control"/>
-    <path d="M463 854H498V798H529" class="control"/>
-    <path d="M463 854H498V910H529" class="control"/>
-    <path d="M969 798H1004V854H1035" class="control"/>
-    <path d="M969 910H1004V854" fill="none" stroke="#3b536f" stroke-width="2.3"/>
-    <path d="M368 956V979H751V956 M560 979V992" fill="none" stroke="#ad5139" stroke-width="2.2"/>
-    <circle cx="560" cy="992" r="4" fill="#ad5139"/>
-    <rect x="148" y="1003" width="984" height="87" rx="10" fill="#fff2e9" stroke="#ebc8b1"/>
-    <text x="640" y="1036" font-size="19" font-weight="600" style="fill:#913b26">If a reset cannot be verified, stop issuing global leases and drain the pool.</text>
-    <text x="640" y="1069" class="sub">A retains its quota charge until revocation. The host retains capacity until teardown. An operator must confirm recovery.</text>
-  </g>
+  <rect x="0" y="0" width="1280" height="1084" rx="18" fill="#f5f8fc" stroke="none" stroke-width="1.8"/>
+  <text x="52" y="57" text-anchor="start" font-size="35" font-weight="700" fill="#122e50">One Group, two execution boundaries</text>
+  <text class="mono" x="1227" y="54" text-anchor="end" font-size="18" font-weight="700" fill="#2055a5">AGENTBOX   /   1.1</text>
+  <text x="52" y="96" text-anchor="start" font-size="20" font-weight="600" fill="#122e50">Single Linux host</text>
+  <path d="M342 89H405" stroke="#345177" class="wire" marker-end="url(#navy)"/>
+  <text x="422" y="96" text-anchor="start" font-size="18" font-weight="400" fill="#435e78">Control or assignment</text>
+  <path d="M683 89H747" stroke="#087365" stroke-dasharray="7 7" class="wire" marker-start="url(#teal)" marker-end="url(#teal)"/>
+  <text x="766" y="96" text-anchor="start" font-size="18" font-weight="400" fill="#435e78">Direct client stream after authorization</text>
+  <!-- Control plane -->
+  <rect x="53" y="128" width="312" height="128" rx="13" fill="white" stroke="#c2d1e3" stroke-width="1.8"/>
+  <text x="75" y="166" text-anchor="start" font-size="25" font-weight="700" fill="#122e50">Application</text>
+  <text x="75" y="201" text-anchor="start" font-size="20" font-weight="500" fill="#435e78">Group SDK  ·  CLI</text>
+  <text class="mono" x="75" y="232" text-anchor="start" font-size="17" font-weight="500" fill="#2055a5">spawn()   exec()   stop()</text>
+  <rect x="444" y="128" width="392" height="128" rx="13" fill="#122e50" stroke="none" stroke-width="1.8"/>
+  <text class="mono" x="640" y="166" text-anchor="middle" font-size="25" font-weight="600" fill="#fff">agentboxd</text>
+  <text x="640" y="201" text-anchor="middle" font-size="20" font-weight="500" fill="#e1ecff">Authorize, schedule and recover</text>
+  <text x="640" y="232" text-anchor="middle" font-size="18" font-weight="400" fill="#c1d7f6">One writer per state directory</text>
+  <rect x="915" y="128" width="312" height="128" rx="13" fill="#fff" stroke="#c2d1e3" stroke-width="1.8"/>
+  <text x="937" y="166" text-anchor="start" font-size="25" font-weight="700" fill="#122e50">SQLite ledger</text>
+  <text x="937" y="201" text-anchor="start" font-size="20" font-weight="400" fill="#435e78">Group data and quotas</text>
+  <text x="937" y="232" text-anchor="start" font-size="18" font-weight="400" fill="#435e78">Leases, usage and audit</text>
+  <path d="M367 192H440" stroke="#345177" class="wire" marker-end="url(#navy)"/>
+  <path d="M841 192H911" stroke="#345177" class="wire" marker-end="url(#navy)" marker-start="url(#navy)"/>
+  <path d="M640 256V290H485V323" stroke="#345177" class="wire" marker-end="url(#navy)"/>
+  <path d="M640 290H1040V323" stroke="#345177" class="wire" marker-end="url(#navy)"/>
+  <!-- Logical ownership -->
+  <rect x="53" y="327" width="770" height="182" rx="13" fill="#e9f2ff" stroke="#9ebce3" stroke-width="1.8"/>
+  <text x="77" y="367" text-anchor="start" font-size="26" font-weight="700" fill="#2055a5">Group A</text>
+  <text x="798" y="365" text-anchor="end" font-size="19" font-weight="600" fill="#2055a5">2 vCPUs   /   1,536 MiB charged</text>
+  <text x="77" y="400" text-anchor="start" font-size="20" font-weight="400" fill="#435e78">Workspace  ·  Volumes  ·  Objects</text>
+  <rect x="77" y="426" width="159" height="56" rx="9" fill="#ffffff" stroke="#a7bfe2" stroke-width="1.8"/>
+  <text class="mono" x="156.5" y="462" text-anchor="middle" font-size="23" font-weight="600" fill="#2055a5">planner</text>
+  <rect x="250" y="426" width="159" height="56" rx="9" fill="#ffffff" stroke="#a7bfe2" stroke-width="1.8"/>
+  <text class="mono" x="329.5" y="462" text-anchor="middle" font-size="23" font-weight="600" fill="#2055a5">coder</text>
+  <rect x="467" y="426" width="332" height="56" rx="9" fill="#ffffff" stroke="#a7bfe2" stroke-width="1.8"/>
+  <text class="mono" x="633.0" y="462" text-anchor="middle" font-size="23" font-weight="600" fill="#2055a5">tester</text>
+  <rect x="859" y="327" width="368" height="182" rx="13" fill="#f1edfc" stroke="#c5b5e4" stroke-width="1.8"/>
+  <text x="883" y="367" text-anchor="start" font-size="26" font-weight="700" fill="#67409e">Group B</text>
+  <text x="883" y="400" text-anchor="start" font-size="20" font-weight="400" fill="#435e78">Project ready to reopen</text>
+  <text x="883" y="443" text-anchor="start" font-size="20" font-weight="600" fill="#67409e">No active Agent or lease</text>
+  <text x="883" y="479" text-anchor="start" font-size="19" font-weight="600" fill="#67409e">0 vCPUs   /   0 MiB charged</text>
+  <path d="M156 482V530H235V582" stroke="#345177" class="wire" marker-end="url(#navy)"/>
+  <path d="M330 482V530H235" stroke="#345177" class="wire"/>
+  <path d="M633 482V582" stroke="#345177" class="wire" marker-end="url(#navy)"/>
+  <text x="260" y="567" text-anchor="start" font-size="18" font-weight="600" fill="#2055a5">1 shared lease</text>
+  <text x="657" y="567" text-anchor="start" font-size="18" font-weight="600" fill="#2055a5">1 exclusive lease</text>
+  <text x="1043" y="564" text-anchor="middle" font-size="19" font-weight="650" fill="#087365">Host-owned inventory</text>
+  <!-- Execution plane. One fixed cgroup leaf per physical slot. -->
+  <rect x="53" y="587" width="368" height="206" rx="13" fill="white" stroke="#b6cbe0" stroke-width="1.8"/>
+  <text class="mono" x="75" y="624" text-anchor="start" font-size="20" font-weight="600" fill="#122e50">S1   /   shim + QEMU</text>
+  <rect x="71" y="645" width="332" height="85" rx="8" fill="#122e50" stroke="none" stroke-width="1.8"/>
+  <text x="237" y="679" text-anchor="middle" font-size="23" font-weight="650" fill="white">Shared MicroVM</text>
+  <text x="237" y="710" text-anchor="middle" font-size="18" font-weight="400" fill="#e4f1fa">Two command streams</text>
+  <text x="237" y="769" text-anchor="middle" font-size="19" font-weight="500" fill="#122e50">Private to these members</text>
+  <rect x="455" y="587" width="368" height="206" rx="13" fill="white" stroke="#b6cbe0" stroke-width="1.8"/>
+  <text class="mono" x="477" y="624" text-anchor="start" font-size="20" font-weight="600" fill="#122e50">S2   /   shim + QEMU</text>
+  <rect x="473" y="645" width="332" height="85" rx="8" fill="#122e50" stroke="none" stroke-width="1.8"/>
+  <text x="639" y="679" text-anchor="middle" font-size="23" font-weight="650" fill="white">Exclusive MicroVM</text>
+  <text x="639" y="710" text-anchor="middle" font-size="18" font-weight="400" fill="#e4f1fa">One command stream</text>
+  <text x="639" y="769" text-anchor="middle" font-size="19" font-weight="500" fill="#122e50">Reserved for tester</text>
+  <rect x="859" y="587" width="368" height="206" rx="13" fill="white" stroke="#7cbaaf" stroke-width="1.8"/>
+  <text class="mono" x="881" y="624" text-anchor="start" font-size="20" font-weight="600" fill="#087365">S3   /   shim + QEMU</text>
+  <rect x="877" y="645" width="332" height="85" rx="8" fill="#087365" stroke="none" stroke-width="1.8"/>
+  <text x="1043" y="679" text-anchor="middle" font-size="23" font-weight="650" fill="white">Ready MicroVM</text>
+  <text x="1043" y="710" text-anchor="middle" font-size="18" font-weight="400" fill="#e4f1fa">No tenant access</text>
+  <text x="1043" y="769" text-anchor="middle" font-size="19" font-weight="500" fill="#087365">Available to eligible requests</text>
+  <path d="M51 221H24V616H49" stroke="#087365" stroke-dasharray="7 7" class="wire" marker-start="url(#teal)" marker-end="url(#teal)"/>
+  <path d="M335 258V292H438V616H451" stroke="#087365" stroke-dasharray="7 7" class="wire" marker-start="url(#teal)" marker-end="url(#teal)"/>
+  <text x="53" y="835" text-anchor="start" font-size="19" font-weight="650" fill="#122e50">Each slot has one fixed cgroup v2 leaf</text>
+  <text x="1227" y="835" text-anchor="end" font-size="18" font-weight="500" fill="#435e78">Each reserves 1 vCPU and 768 MiB. The host reserves 3 vCPUs and 2,304 MiB.</text>
+  <!-- Global inventory is distinct from same-Group concurrent sharing. -->
+  <rect x="53" y="866" width="1174" height="182" rx="13" fill="#e2f3ef" stroke="#a4cfc2" stroke-width="1.8"/>
+  <text x="77" y="906" text-anchor="start" font-size="25" font-weight="700" fill="#087365">Global warm sandbox pool</text>
+  <text x="77" y="942" text-anchor="start" font-size="20" font-weight="400" fill="#435e78">A new Group can lease S3 only after its own authorization and quota checks.</text>
+  <path d="M77 959L1203 959" stroke="#a4cfc2" stroke-width="1.6"/>
+  <text x="77" y="994" text-anchor="start" font-size="20" font-weight="650" fill="#087365">Single-use</text>
+  <text x="77" y="1024" text-anchor="start" font-size="19" font-weight="400" fill="#435e78">Destroy after use and replenish with a new VM.</text>
+  <path d="M601 976L601 1030" stroke="#a4cfc2" stroke-width="1.6"/>
+  <text x="627" y="994" text-anchor="start" font-size="20" font-weight="650" fill="#087365">Snapshot  ·  experimental</text>
+  <text x="627" y="1024" text-anchor="start" font-size="19" font-weight="400" fill="#435e78">Restore and verify within a single trust domain only.</text>
 </svg>

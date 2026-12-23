@@ -23,6 +23,8 @@
 
 ## 一轮的业务时序
 
+![三角色独占 VM 在两轮之间的撤权、核算与回收](pool-handoff.zh-CN.svg)
+
 ```mermaid
 sequenceDiagram
     participant H as 应用与消息路由
