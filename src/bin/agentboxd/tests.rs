@@ -603,3 +603,42 @@ fn schema_rejects_overlapping_ownership() -> Result<()> {
         Ok(())
     })
 }
+
+#[test]
+fn operator_metrics_contain_only_fixed_series_and_preserve_old_incidents() -> Result<()> {
+    let (dir, db) = database()?;
+    std::fs::File::create(dir.path().join("writer.lock"))?;
+    db.write(|db| {
+        audit(
+            db,
+            "start",
+            json!({"capacity":3, "strategy":"snapshot", "warm_target":2,
+            "max_resets":1000, "min_free_mib":128, "tag":"omit-me"}),
+        )?;
+        audit(db, "quarantine", json!({"slot":"omit-me"}))?;
+        audit(db, "pool_cpu", json!({"cpu_us":null}))?;
+        for _ in 0..1001 {
+            audit(db, "pool_cpu", json!({"cpu_us":0}))?;
+        }
+        add_slot(db, true, true, "omit-me", 768)?;
+        add_slot(db, false, false, "omit-me", 768)?;
+        Ok(())
+    })?;
+    let mut snapshot = crate::inspect::pool_status(dir.path())?;
+    assert_eq!(snapshot["quarantines_last_1000_events"], 0);
+    assert_eq!(snapshot["last_quarantine_seq"], 2);
+    assert_eq!(snapshot["last_unknown_cpu_seq"], 3);
+    snapshot["oldest_transition_ms"] = json!(1234);
+    let output = crate::metrics::render(&snapshot)?;
+    assert!(!output.contains("omit-me"));
+    assert!(output.contains("agentbox_pool_slots{state=\"ready\"} 0\n"));
+    assert!(output.contains("agentbox_pool_slots{state=\"preparing\"} 1\n"));
+    assert!(output.contains("agentbox_pool_reserved_bytes{payer=\"pool\"} 805306368\n"));
+    assert!(output.contains("agentbox_pool_oldest_transition_seconds 1.234\n"));
+    assert!(output.contains("agentbox_host_last_unknown_cpu_sequence 3\n"));
+    assert!(output.contains("agentbox_host_writer_locked 0\n"));
+    assert!(output.ends_with('\n'));
+    snapshot["states"]["unknown"] = json!(1);
+    assert!(crate::metrics::render(&snapshot).is_err());
+    Ok(())
+}

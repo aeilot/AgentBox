@@ -7,6 +7,7 @@ mod inspect;
 mod limits;
 #[cfg(target_os = "linux")]
 mod linux;
+mod metrics;
 mod runtime;
 mod server;
 mod shim;
@@ -53,8 +54,16 @@ async fn main() -> anyhow::Result<()> {
         Action::PoolDrain { state_dir } => config::change_pool(&state_dir, PoolAction::Drain),
         Action::PoolPause { state_dir } => config::change_pool(&state_dir, PoolAction::Pause),
         Action::PoolResume { state_dir } => config::change_pool(&state_dir, PoolAction::Resume),
-        Action::PoolStatus { state_dir } => {
-            println!("{}", inspect::pool_status(&state_dir)?);
+        Action::PoolStatus {
+            state_dir,
+            prometheus,
+        } => {
+            let status = inspect::pool_status(&state_dir)?;
+            if prometheus {
+                print!("{}", metrics::render(&status)?);
+            } else {
+                println!("{status}");
+            }
             Ok(())
         }
         Action::Audit { state_dir, after } => store::print_audit(&state_dir, after),

@@ -57,8 +57,9 @@ jobs:
         run: |
           if test -c /dev/kvm; then
             echo 'Linux KVM and cgroup v2' >> "$GITHUB_STEP_SUMMARY"
+            set -o pipefail
             agentbox_test() {
-              sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
+              sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
                 --property=SupplementaryGroups=kvm \
                 --property=Delegate=yes --property=DelegateSubgroup=control \
                 --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
@@ -69,7 +70,9 @@ jobs:
             agentbox_test tests/soak.py --rounds 10
             for mode in replace snapshot; do
               agentbox_test tests/endurance.py --strategy "$mode" --seconds 45 \
-                --handoff-every 4 --max-resets 3 --progress-s 15
+                --handoff-every 4 --max-resets 3 --progress-s 15 | tee "$RUNNER_TEMP/$mode.jsonl"
+              python3 tools/check_endurance.py "$RUNNER_TEMP/$mode.jsonl" --plan ci45 \
+                --strategy "$mode" --daemon target/release/agentboxd --image-file .build/x86_64/digest
             done
           elif test "$GITHUB_EVENT_NAME" = push; then
             echo '::error::Main branch acceptance requires KVM. No hardware verification was performed.'
@@ -207,6 +210,8 @@ jobs:
             /usr/bin/python3 -u tests/endurance.py --daemon "$PWD/target/release/agentboxd" \
             --strategy "$STRATEGY" --seconds 14400 --min-rounds 1200 --handoff-every 250 \
             --max-resets 250 --progress-s 300 | tee "$RUNNER_TEMP/measurements.log"
+          python3 tools/check_endurance.py "$RUNNER_TEMP/measurements.log" --plan linux4h \
+            --strategy "$STRATEGY" --daemon target/release/agentboxd --image-file .build/x86_64/digest
           tail -1 "$RUNNER_TEMP/measurements.log" | jq -e 'select(.event == "verified")' > "$RUNNER_TEMP/report.json"
           {
             echo "### $STRATEGY"

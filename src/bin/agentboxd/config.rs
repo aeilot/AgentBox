@@ -62,6 +62,9 @@ pub enum Action {
     PoolStatus {
         #[arg(long)]
         state_dir: PathBuf,
+        /// Print bounded, tenant-free Prometheus text instead of the default JSON.
+        #[arg(long)]
+        prometheus: bool,
     },
     /// Inspect private accounting records as the service owner.
     Audit {

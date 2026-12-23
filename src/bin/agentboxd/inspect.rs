@@ -9,6 +9,18 @@ fn count(conn: &Connection, sql: &str) -> Result<u64> {
     Ok(conn.query_row(sql, [], |row| row.get::<_, u64>(0))?)
 }
 
+fn ledger_bytes(state: &Path) -> Result<u64> {
+    let mut total = 0;
+    for name in ["ledger.sqlite", "ledger.sqlite-wal", "ledger.sqlite-shm"] {
+        match fs::metadata(state.join(name)) {
+            Ok(file) => total += file.len(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && name != "ledger.sqlite" => (),
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(total)
+}
+
 /// Fast operator snapshot. Reading the ledger cannot prove a live daemon or
 /// guest is responsive. Report the lock, never advertise admission readiness.
 pub fn pool_status(state: &Path) -> Result<Value> {
@@ -52,6 +64,19 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         (SELECT kind FROM audit ORDER BY seq DESC LIMIT 1000) WHERE kind='quarantine'",
     )?;
     let seq = count(&conn, "SELECT coalesce(max(seq),0) FROM audit")?;
+    let last_quarantine = count(
+        &conn,
+        "SELECT coalesce(max(seq),0) FROM audit WHERE kind='quarantine'",
+    )?;
+    let last_gap = count(
+        &conn,
+        "SELECT coalesce(max(seq),0) FROM audit WHERE kind IN ('pool_cpu','revoked')
+          AND json_extract(details,'$.cpu_us') IS NULL",
+    )?;
+    let pending = count(
+        &conn,
+        "SELECT count(*) FROM requests WHERE admitting=1 AND reply IS NULL",
+    )?;
     Ok(json!({
         "checked_ms":now,"writer_locked":writer_locked,
         "paused":crate::config::pool_paused(state),"draining":crate::config::pool_draining(state),
@@ -62,7 +87,9 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         "reserved_mib":reserved,"groups_mib":charged,"pool_mib":reserved-charged,
         "storage_available_mib":free,"min_free_mib":config["min_free_mib"],
         "storage_pressure":config["min_free_mib"].as_u64().map(|limit|free<limit),
-        "quarantines_last_1000_events":recent,"last_seq":seq
+        "quarantines_last_1000_events":recent,"last_seq":seq,
+        "last_quarantine_seq":last_quarantine,"last_unknown_cpu_seq":last_gap,
+        "pending_admissions":pending,"ledger_bytes":ledger_bytes(state)?
     }))
 }
 

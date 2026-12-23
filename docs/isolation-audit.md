@@ -36,7 +36,7 @@
 | 运维 · 叶节点删除与 CPU 终值落盘之间存在中断窗口 | 先持久化终值，后移除空 cgroup，核实目录清理后才结算释放。未取得数据时记为未知 | [回收](../src/bin/agentboxd/host.rs)、[重开账本测试](../src/bin/agentboxd/tests.rs) |
 | 运维 · 补货遇到私有排队、空间不足或服务停机 | 按各组首个可执行请求判断优先级，补货限并发和退避。低水位关闭新工作。退役期间再次检查仍在启动的 shim | [准入](../src/bin/agentboxd/admission.rs)、[水位与关机](../tests/policies.py) |
 | 运维 · 同一私有请求在退役期间重复淘汰暖机，部分启动容量被其他组领取后大批次不再补足 | 只对仍缺少的容量决定淘汰数。允许按最新库存补齐可冷启的请求，分开控制私有和全局启动失败退避，只考虑每组首个请求 | [准入](../src/bin/agentboxd/admission.rs)、[混合争用](../tests/contention.py) |
-| 运维 · 长时间导出会使读事务持有旧 WAL 视图 | 导出固定尾号，每 128 条释放读取事务，写 stdout 前关闭游标。库存检查只查当前实例、最新配置与最近 1,000 条事件 | [导出](../src/bin/agentboxd/store.rs)、[监控](../src/bin/agentboxd/inspect.rs) |
+| 运维 · 长时间导出会使读事务持有旧 WAL 视图 | 导出固定尾号，每 128 条释放读取事务，写 stdout 前关闭游标。库存检查只查当前实例、最新配置、最近 1,000 条事件与索引，记录最近隔离异常及计量缺口序号 | [导出](../src/bin/agentboxd/store.rs)、[监控](../src/bin/agentboxd/inspect.rs)、[指标](../src/bin/agentboxd/metrics.rs) |
 
 ### 回归中实际出现的失败
 

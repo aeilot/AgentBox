@@ -53,6 +53,17 @@ agentbox_endurance --strategy replace --seconds 72000 --period-ms 7300 \
 - [资源采样](../tests/telemetry.py) 在全部实例就绪时采集。检查内存上限、禁用交换、CPU 带宽、进程限制、seccomp、非 root、快照分离和 cgroup OOM 事件。相对首次就绪，Daemon 的文件描述符数增幅上限为 8，三台 shim 或三台 VMM 的合计增幅各为 12。Daemon 和全部 shim 的驻留内存增幅各不得超过 64 MiB。这些是该固定负载的回归预算。VMM 按叶节点限额约束并记录采样，数据库保留量单列。
 - 收尾时检查所有组的持久化标记和 CPU 计量，删除六个组，暂停全局池，确认实例、叶节点和预留全部归零。执行 `PRAGMA integrity_check`、外键检查及 `inspect`。必须看到进程成功退出和 `event="verified"` 终态。单条 `checkpoint` 不构成通过证据。
 
+## 独立复核输出
+
+将单次进程的标准输出单独保存为 JSON Lines，保留退出状态，标准错误另存。使用 `tee` 时需在 Bash 中开启 `set -o pipefail`。先确认运行环境和进程均成功退出，再复核导出的数据。例如下列命令针对 Linux x86_64 四小时验收。
+
+```sh
+python3 tools/check_endurance.py measurements.jsonl --plan linux4h --strategy snapshot \
+  --daemon target/release/agentboxd --image-file .build/x86_64/digest
+```
+
+[检查工具](../tools/check_endurance.py) 预设 `linux4h`、`ci45` 及 `arm20h-snapshot`、`arm20h-replace`。需要与实际策略和参数匹配。程序检查首尾记录、检查点顺序和间隔、强制隔离选项、轮换次数、交接数、时间和资源预算及清场条件。可选参数 `--daemon` 和 `--image-file` 对照实际可执行文件和 Guest 摘要文件。CI 同时核对两者。检查通过表示数据与计划一致，来源可信度取决于运行环境。仅凭汇总值无法还原每条 CPU 区间。负向测试使用[实测短样本](../tests/test_endurance_report.py)逐项更改单个字段，确认检查工具能拒绝不一致的数据。
+
 ## 如何解读输出
 
 - `latency_ms.batch` 和 `concurrent` 包含从客户端请求到整轮全部分配成功的耗时。`stop_through_receipt` 包含撤权至最终回执，`stop_through_refill` 还包含等候库存恢复。`cycle` 不含有意限速的等待。分位数按向上取整的顺序统计量计算。

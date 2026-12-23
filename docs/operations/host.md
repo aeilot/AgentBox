@@ -103,13 +103,28 @@ agentboxd pool-status --state-dir "$state"
 agentboxd inspect --state-dir "$state"
 ```
 
-`pool-status` 只看全局实例和最近 1,000 条宿主事件，报告配置、写锁、状态分布、过渡耗时、最高代次、占额、可用磁盘和近期隔离事件。`writer_locked` 只说明有持锁者，须结合 `client.info()`、工作负载探针和系统服务状态判断健康。`inspect` 对全库执行一致性检查，包括私有实例。
+`pool-status` 通过当前库存、最近 1,000 条宿主事件与异常索引，报告配置、写锁、状态分布、过渡耗时、最高代次、占额、可用磁盘和近期隔离事件。`writer_locked` 只说明有持锁者，须结合 `client.info()`、工作负载探针和系统服务状态判断健康。`inspect` 对全库执行一致性检查，包括私有实例。
 
 - `storage_pressure=true`、`unknown_intervals>0`、`quarantines_last_1000_events>0` 或过渡长期不结束时检查日志与审计。先查根因，再决定是否恢复。磁盘压力时优先扩容或清理无关文件，保留数据库、WAL、实例目录和凭据。现有实例在退役结算前仍然占额。
 - `agentboxd pool-drain --state-dir "$state"` 用于计划维护。它拒绝新申请、停止补货并清退空闲库存。现有全局租约可以继续执行直到主动归还或原截止时间。私有执行不受影响。在 `pool-status` 中检查 `draining=true` 并等到 `reserved_mib=0`。若要升级整个服务，另需阻止私有任务提交并确认 `inspect.slots=0`。
 - `agentboxd pool-pause --state-dir "$state"` 是紧急停止，会终止所有全局租约，拒绝新申请并阻止补货。标志持久化在私有目录。守卫约每 100 ms 检查一次，不提供硬实时响应承诺。离线时重新启动同版本服务完成账本核对和闲置实例清理。私有任务继续执行。
 - 在排空或暂停状态下，确认全局 `reserved_mib=0`、维护结束或故障已解决后，执行 `agentboxd pool-resume --state-dir "$state"`。命令在写事务内检查遗留实例，存在任何全局占额时拒绝。先持久化新的准入序号，再清除两个标志。若持久化失败，修复后可重试。恢复不会复活旧租约和之前排队的申请。再次检查 `paused=false`、`draining=false`、库存、权限和有效任务。
 - 排空与紧急暂停均能在 Daemon 离线时生效，处理剩余空闲库存仍需在线对账。两者同时为真时紧急暂停优先，执行排空不会撤销暂停。确认状态目录可写，无法创建标志时应由管理员使用宿主机的服务控制手段停止执行。
+
+### Prometheus 指标
+
+以服务身份执行 `agentboxd pool-status --state-dir /var/lib/agentbox --prometheus` 可取得一份[文本格式](https://prometheus.io/docs/instrumenting/exposition_formats/)的宿主样本。命令只读本地状态并写入标准输出，不启动监听服务。将成功退出后的完整输出交给现有监控采集器。若使用文件采集器，请在同一目录写入临时文件并原子替换，限制采集目录的写权限。不得向采集账户转交状态目录、凭据、原始审计或服务 UID。
+
+| 观测项 | 建议动作 |
+| --- | --- |
+| `agentbox_host_sample_timestamp_seconds` 长时间未更新或样本消失 | 检查采集进程和服务目录可用性。采样时间不能证明 Daemon 在线 |
+| `agentbox_host_writer_locked == 0` | 对照计划维护、服务状态与 SDK 探针，区分离线窗口和异常停机 |
+| `agentbox_host_last_quarantine_sequence` 或 `agentbox_host_last_unknown_cpu_sequence` 增长 | 以新序号为起点取证，`audit --after` 使用该序号减一。停止新的相关租约，复查隔离与结算。历史事件不会在第 1,001 条新事件到达时丢失 |
+| `agentbox_pool_oldest_transition_seconds` 持续超过 75 | 检查启动、撤权、重置或退役阻塞。超过此值仍可能有待核实的内核资源，不要提前退额 |
+| `agentbox_host_storage_pressure == 1` | 检查可用字节、水位和 `agentbox_host_ledger_bytes` 的斜率。确保紧急标志和最终回执仍有空间 |
+| `agentbox_pool_draining` 或 `agentbox_pool_paused` 为 1 | 排查当前运维动作，观察 `agentbox_pool_slots` 各状态及 `agentbox_pool_reserved_bytes` 是否按预期收敛 |
+
+状态和承担方标签使用固定枚举。全局槽位按 7 种状态分列，预留按 `groups` 与 `pool` 分列，均排除私有实例。`agentbox_host_pending_admissions` 包含所有已写入且未结束的准入，包括私有请求。账本大小是主文件、WAL 和共享内存的逻辑长度总和。驻留内存、文件系统实际占用及可用 inode 仍需宿主指标。所有样本使用 [Prometheus 基础单位](https://prometheus.io/docs/practices/naming/)。指标和状态不含主体名、租约标识、命令或令牌。
 
 ## 审计与恢复
 

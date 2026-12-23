@@ -1,0 +1,86 @@
+"""Reject incomplete JSONL records even if their final summary declares success.
+
+Both short samples are actual Linux KVM output from the same job, without the
+GitHub timestamp prefix. https://github.com/aeilot/AgentBox/actions/runs/51220992531/job/158210718339
+"""
+
+import json
+import sys
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "tools"))
+from check_endurance import PLANS, verify  # noqa: E402
+
+
+def sample(strategy):
+    with (HERE / "fixtures" / f"ci45-{strategy}.jsonl").open() as rows:
+        return [json.loads(line) for line in rows]
+
+
+class EnduranceReportTests(unittest.TestCase):
+    def setUp(self):
+        self.events = sample("snapshot")
+        self.plan = PLANS["ci45"]
+
+    def test_real_smoke_summaries(self):
+        for strategy in ("replace", "snapshot"):
+            with self.subTest(strategy=strategy):
+                records = sample(strategy)
+                self.assertEqual(verify(records, self.plan, strategy), records[-1])
+                with self.assertRaises(ValueError):
+                    verify(records, PLANS["linux4h"], strategy)
+
+    def test_incomplete_out_of_order_and_concatenated(self):
+        events = self.events
+        for records in (
+            events[:-1],
+            events[1:],
+            events[:1] + events[-1:],
+            events[:2] + events[3:],
+            events[:3] + events[2:],
+            events + events,
+            events[:-1] + sample("replace")[-1:],
+        ):
+            with self.assertRaises(ValueError):
+                verify(records, self.plan, "snapshot")
+
+    def test_ledger_coverage_timing_and_resources(self):
+        for index, path, value in (
+            (0, "environment.dev", True),
+            (1, "transfers", 1),
+            (2, "restarts", 10),
+            (3, "elapsed_s", 200),
+            (-1, "max_resets", 1),
+            (-1, "same_vm_cross_group_transfers", 39),
+            (-1, "daemon_restarts", 0),
+            (-1, "stale_denials", 0),
+            (-1, "unique_random_samples", 0),
+            (-1, "elapsed_s", 44.99),
+            (-1, "final.pool_mib", 768),
+            (-1, "final.settled_cpu_us.unknown_intervals", 1),
+            (-1, "final.destroyed", 1),
+            (-1, "final.pool_paused", False),
+            (-1, "latency_ms.batch.p50", float("nan")),
+            (-1, "ready_resources.peak.daemon_fds", 256),
+            (-1, "ready_resources.peak.ledger_kib", 1),
+        ):
+            with self.subTest(path=path):
+                events = deepcopy(self.events)
+                obj = events[index]
+                *keys, last = path.split(".")
+                for key in keys:
+                    obj = obj[key]
+                obj[last] = value
+                with self.assertRaises(ValueError):
+                    verify(events, self.plan, "snapshot")
+
+    def test_no_hypervisor_fallback(self):
+        for field, value in (("dev", True), ("landlock_scoped", False), ("accel", "tcg")):
+            events = deepcopy(self.events)
+            for i in (0, -1):
+                events[i]["environment"][field] = value
+            with self.assertRaises(ValueError):
+                verify(events, self.plan, "snapshot")

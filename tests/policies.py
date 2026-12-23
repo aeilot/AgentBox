@@ -19,6 +19,17 @@ def operator(host, action, *args, success=True):
     return proc.stderr
 
 
+def metrics(host):
+    text = subprocess.check_output(
+        [host.daemon, "pool-status", "--state-dir", host.db, "--prometheus"], text=True
+    )
+    assert text.endswith("\n")
+    samples = [row.split() for row in text.splitlines() if not row.startswith("#")]
+    result = {name: float(value) for name, value in samples}
+    assert len(result) == len(samples)
+    return result
+
+
 async def replacement(host):
     profile = dict(host.profile, reuse="fresh", warm="required")
     first, second = [await project(host, name) for name in ("first", "second")]
@@ -99,6 +110,11 @@ async def maintenance(host):
         operator(host, "pool-drain")
         status = host.pool_status()
         assert status["draining"] and not status["paused"] and not status["writer_locked"]
+        exported = metrics(host)
+        assert exported["agentbox_pool_draining"] == 1
+        assert exported["agentbox_host_writer_locked"] == 0
+        assert exported['agentbox_pool_slots{state="leased"}'] == 1
+        assert exported['agentbox_pool_reserved_bytes{payer="groups"}'] == 768 * 1048576
         assert b"reservations still present" in operator(host, "pool-resume", success=False)
         await stream.write(b"during\n")
         assert await read_exact(stream.stdout, 7) == b"during\n"
@@ -116,6 +132,10 @@ async def maintenance(host):
     assert (await first.wait_reclaimed(active.batch_id)).destroyed == 1
     assert not host.pool_status()["states"]
     assert host.inspect()["slots"] == 1 and not rows(host, "reset_ok")
+    cleared = metrics(host)
+    assert cleared.keys() == exported.keys()
+    assert cleared['agentbox_pool_reserved_bytes{payer="groups"}'] == 0
+    assert cleared["agentbox_host_writer_locked"] == 1
     operator(host, "pool-resume")
     assert not host.pool_status()["draining"]
     assert (await private.run(["id"])).code == 0

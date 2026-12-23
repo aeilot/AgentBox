@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS supervisor (
     cgroup TEXT NOT NULL,
     boot TEXT NOT NULL
 ) STRICT;
+-- Find the most recent incident even after it leaves the rolling event window.
+CREATE INDEX IF NOT EXISTS quarantine_seq ON audit(seq) WHERE kind='quarantine';
+CREATE INDEX IF NOT EXISTS missing_meter_seq ON audit(seq)
+    WHERE kind IN ('pool_cpu','revoked') AND json_extract(details,'$.cpu_us') IS NULL;
 CREATE INDEX IF NOT EXISTS pool_epochs ON audit(seq) WHERE kind='pool_resume_fence';
 CREATE INDEX IF NOT EXISTS policy_starts ON audit(seq) WHERE kind='start';
 CREATE INDEX IF NOT EXISTS live_agent ON agents(gid, phase, closed_ms);
