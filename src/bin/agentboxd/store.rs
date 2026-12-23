@@ -623,9 +623,13 @@ pub fn start_delete(db: &Connection, owner: &str, gid: &str, force: bool) -> Res
 }
 
 pub fn finish_deletes(db: &Connection) -> Result<()> {
+    // Revocation transfers the charge to the host before the guest has been
+    // reset. Wait for a terminal receipt, without following an old VM into a
+    // different group's new lease.
     let mut stmt = db.prepare(
         "SELECT id FROM groups WHERE state='deleting' AND NOT EXISTS
-        (SELECT 1 FROM slots WHERE charged_to=groups.id)",
+        (SELECT 1 FROM slots WHERE charged_to=groups.id) AND NOT EXISTS
+        (SELECT 1 FROM agents WHERE gid=groups.id AND phase NOT IN ('reset_verified','destroyed'))",
     )?;
     let ids = stmt
         .query_map([], |r| r.get::<_, String>(0))?

@@ -71,7 +71,7 @@ Rust 的 `key` 对应 Python 的 `request_id`。Rust 通过 `Profile::microvm(di
 | `group.wait_reclaimed(batch_id, timeout_s)` | 同名方法 | 当前批次的终态计数。`reset_verified + destroyed` 等于原批大小 |
 | `group.put(key, bytes)` / `group.get(key)` | `group.put(name, bytes, key)` / `group.get(name)` | Group 私有二进制对象，不自动挂载至 Guest |
 | `group.stats()` / `group.resize(…)` | `group.stats()` / `group.resize(cpu, memory_mib, version, key)` | 本组资源快照或新配置。缩容不能低于已分配量 |
-| `group.delete(force=False)` | `group.delete(force, key)` | 删除本组持久数据。默认拒绝有活动租约的组，强制模式仅释放仍属于本组的资源 |
+| `group.delete(force=False)` | `group.delete(force, key)` | 默认拒绝有活动租约的组，强制模式仅撤销本组租约。所有旧租约均已完成重置验证或确认销毁后才删除本组持久对象并报告成功 |
 
 `Group.open` 使用 ID。配置版本从 1 开始，Python 默认用当前句柄持有的版本，也可显式传入 `version=`。取消等待、关闭 SDK、Rust `Drop` 都不会自动释放 Group。离开 Python `bind` 上下文则显式停止其持有的整批角色。
 

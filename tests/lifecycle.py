@@ -211,11 +211,20 @@ async def test(host, args):
     assert await b.get("keep") == b"bob-secret"
     assert len(await b.agents()) == 3
     await asyncio.gather(*(agent.stop() for agent in second))
-    assert (await b.wait_reclaimed("bob-batch")).reset_verified == 3
+    # Do not call wait_reclaimed first. Deletion must wait for every remaining
+    # reset independently of the transfer of the charge back to the pool.
     await b.delete()
+    audit = host.audit()
+    deleted = next(
+        row["seq"] for row in audit if row["kind"] == "deleted" and row["details"]["group"] == b.id
+    )
+    receipts = {row["details"]["agent"]: row["seq"] for row in audit if row["kind"] == "reset_ok"}
+    assert all(receipts[agent.id] < deleted for agent in second)
+    await expect("NotFound", Group.open(b.id, client=host.client("bob")))
     assert len(rows(host, "reserve")) == 3 and len(rows(host, "reset_ok")) == 6
     assert not rows(host, "destroyed") and "alice-secret" not in json.dumps(host.audit())
     print("PASS  old handles, data markers, entropy, private audit, versioned quota and teardown")
+    print("PASS  group deletion follows all reset receipts even without wait_reclaimed")
 
 
 if __name__ == "__main__":

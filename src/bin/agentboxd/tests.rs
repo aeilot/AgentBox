@@ -182,6 +182,55 @@ fn stale_proofs_and_replayed_release_do_not_change_the_new_payer() -> Result<()>
 }
 
 #[test]
+fn deletion_waits_for_a_terminal_reset_or_confirmed_destruction() -> Result<()> {
+    for successful in [true, false] {
+        let (_tmp, store) = database()?;
+        let (gid, slot_id) = store.write(|db| {
+            let gid = new_group(db, "alice")?;
+            let s = prepared(db, 41)?;
+            put(db, &gid, "keep", b"private")?;
+            bind(db, &gid, "batch", &["one".into()], &[(s.clone(), Some(11))])?;
+            draining(db, &slot(db, &s.id)?)?;
+            revoked(db, &slot(db, &s.id)?, Some(15))?;
+            assert_eq!(usage(db, &gid)?, (0, 0));
+            start_delete(db, "alice", &gid, false)?;
+            finish_deletes(db)?;
+            assert!(is_deleting(db, &gid)?);
+            Ok((gid, s.id))
+        })?;
+        store.write(|db| {
+            if successful {
+                let mut proof = slot(db, &slot_id)?.proof.unwrap();
+                proof.generation += 1;
+                proof.guest_identity = id();
+                proof.verification = id();
+                ready(db, &slot_id, &proof)?;
+                let next = new_group(db, "bob")?;
+                bind(
+                    db,
+                    &next,
+                    "next",
+                    &["two".into()],
+                    &[(slot(db, &slot_id)?, Some(18))],
+                )?;
+                finish_deletes(db)?;
+                assert_eq!(usage(db, &next)?, (1, 768));
+            } else {
+                retire(db, &slot_id)?;
+                finish_deletes(db)?;
+                assert!(is_deleting(db, &gid)?);
+                destroyed(db, &slot_id, Some(18))?;
+                finish_deletes(db)?;
+            }
+            assert!(deleted(db, "alice", &gid)?);
+            assert!(artifact(db, &gid, "keep").is_err());
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
 fn quarantine_holds_capacity_until_confirmed_destruction() -> Result<()> {
     let (_tmp, store) = database()?;
     store.write(|db| {
