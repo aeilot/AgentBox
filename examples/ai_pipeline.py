@@ -28,7 +28,7 @@ import asyncio
 import logging
 import os
 
-from agentbox import Group
+from agentbox import Client, Group
 from agentbox.orchestration import bind
 
 # Enable logging to see message routing
@@ -48,17 +48,22 @@ async def main():
     side = os.environ["AGENTBOX_TRIAL_SIDE"]
     if side not in ("A", "B"):
         raise ValueError("AGENTBOX_TRIAL_SIDE must be A or B")
+    strategy = os.environ.get("AGENTBOX_POOL_STRATEGY", "replace")
+    client = Client.from_env()
+    if strategy not in ("replace", "snapshot") or (await client.info())["pool_strategy"] != strategy:
+        raise RuntimeError("Requested warm pool policy is unavailable")
     batch_id = f"{run_id}/batch"
     profile = dict(
         image=os.environ["AGENTBOX_IMAGE_DIGEST"],
         isolation="microvm",
         sharing="exclusive",
-        reuse="global",
+        reuse="fresh" if strategy == "replace" else "global",
         vcpus=1,
         guest_memory="512MiB",
         network="none",
     )
     group = await Group.create(
+        client=client,
         name=f"ai-pipeline-{run_id}",
         cpu=3,
         memory=os.environ["AGENTBOX_GROUP_MEMORY"],
@@ -70,11 +75,13 @@ async def main():
             await group.prewarm(count=3, request_id=f"{run_id}/warm", **profile)
         result = await run_round(group, profile, batch_id)
         report = await group.wait_reclaimed(batch_id, timeout_s=120)
-        if report.reset_verified != len(NAMES) or report.destroyed != 0:
-            raise RuntimeError("Expected a verified reset for each lease in this batch")
+        expected = (0, len(NAMES)) if strategy == "replace" else (len(NAMES), 0)
+        if (report.reset_verified, report.destroyed) != expected:
+            raise RuntimeError("Batch receipts do not match the requested pool policy")
         if result["status"] != "success":
             raise RuntimeError("AI Pipeline failed")
-        print(f"[host] Pipeline succeeded, {report.reset_verified} resets verified")
+        print(f"[host] Pipeline succeeded, {report.reset_verified} resets verified, "
+              f"{report.destroyed} VMs destroyed")
     finally:
         await group.delete(force=True, request_id=f"{run_id}/delete")
 

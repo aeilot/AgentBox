@@ -2,8 +2,8 @@
 
 ## 前提
 
-- Linux x86_64 或 AArch64，原生 KVM，统一 cgroup v2，`cpu`、`memory` 和 `pids` 控制器，`memory.swap.max`、`memory.oom.group`、`cgroup.kill` 可用。宿主必须启用 Landlock ABI 3+。推荐使用专用机器和当前受支持的内核。
-- QEMU 系统模拟器、`qemu-img`、内置 seccomp。验证过的 Linux 组合见[实测记录](../verification.md)。选择支持 `snapshot-save`、`snapshot-load` 和相应 QMP 作业接口的版本才能使用实验池。
+- Linux x86_64 或 AArch64，原生 KVM，统一 cgroup v2，`cpu`、`memory` 和 `pids` 控制器，`memory.swap.max`、`memory.oom.group`、`cgroup.kill` 可用。私有执行要求 Landlock ABI 3+，全局池要求 ABI 6+，以 `doctor` 实际探测为准。推荐使用专用机器和当前受支持的内核。
+- QEMU 系统模拟器和内置 seccomp，快照策略另需 `qemu-img`。验证过的 Linux 组合见[实测记录](../verification.md)。选择支持 `snapshot-save`、`snapshot-load` 和相应 QMP 作业接口的版本才能使用实验池。
 - Rust 1.90+、C 编译器、Python 3.11+、curl。系统服务模板依赖 systemd 254+ 的 [DelegateSubgroup](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html#DelegateSubgroup=)。也可直接提供已有委托的空子树。
 - 默认最多 3 台，每台 768 MiB 的宿主限额包含 512 MiB Guest RAM 和相关开销。默认池预算为 2304 MiB。额外预留操作系统、控制面、共享内存页和磁盘空间。该配置不为物理内存提供独占保留。请在目标机器上测量上界。
 
@@ -75,19 +75,54 @@ target/release/agentboxd audit --state-dir .run/state --after 0
 
 用服务身份执行 `agentboxd provision --state-dir /var/lib/agentbox --principal team-a --out /var/lib/agentbox/team-a.key`，随后由管理员把该文件安全交给目标用户，权限 0600。原始凭据只输出到新文件，验证表仅保存摘要、主体和池权限。相同主体的凭据能访问该主体全部项目。不同授权范围应采用不同主体。
 
-`agentboxd revoke --state-dir /var/lib/agentbox --token-file /secure/path/team-a.key` 读取原始凭据以移除对应授权记录。若原始令牌已丢失，应检查受保护的 `credentials` 目录与发证记录，停服核对失效范围。撤销前已建立的通道不会因删除凭据自动断开。需要立即撤权时用同主体有效凭据执行 `agent.stop()` 或 `group.delete(force=True)`。无法确认归属时停止整个服务，保持状态目录完整。
+`agentboxd revoke --state-dir /var/lib/agentbox --token-file /secure/path/team-a.key` 读取原始凭据以移除对应授权记录。若原始令牌已丢失，应检查受保护的 `credentials` 目录与发证记录，停服核对失效范围。在 Linux 强制模式下，独立守卫检查发租凭据的文件描述符、所有者、权限、链接数和原路径身份。撤销该凭据会终止它发放的租约，守护进程离线时也生效。只撤销打开某条命令流的第二张凭据不能撤销第一张凭据发放的租约。开发模式没有独立守卫。无法确认凭据归属时，暂停全局池或停止整个服务，保持状态目录完整。
 
-### 仅在独立实验机上开启跨组复用
+### 配置全局库存
 
-1. 为宿主设置 `AGENTBOX_POOL_FLAG=--allow-snapshot-reuse`，或直接在 `serve` 添加同名参数。
-2. 分别为两个不同测试主体使用 `provision --global`。应用显式传入 `reuse="global"`。
-3. 只有 A 提交预热请求。两组均使用 `warm="required"`，防止静默冷启动。按[迁移对照](../ai-pipeline.md)检查回执和宿主审计。
+以下设置写入 `/etc/agentbox/host.env`，与镜像摘要分行保存。环境文件应由管理员独占写入。每次只选择一种池策略，改变环境后排空并重启服务。禁用时移除该行。
+
+```sh
+AGENTBOX_POOL_FLAG="--warm-target 3 --min-free-mib 1024"
+```
+
+这会启用单次租用池。为允许的主体通过 `provision --global` 各自签发令牌，应用使用 `reuse="fresh"`。只有在受控信任域需要验证同一台 VM 跨组使用时，才使用下列替代配置及 `reuse="global"`。
+
+```sh
+AGENTBOX_POOL_FLAG="--warm-target 3 --allow-snapshot-reuse --max-snapshot-resets 1000 --min-free-mib 2048"
+```
+
+固定目标要为应用批次留足库存。默认服务上限为三台，若已全部出租，补货须等待容量。默认 `--idle-s 300` 限制就绪实例空闲时间。快照模式预留原始文件和并发工作副本所需的磁盘与页缓存，实测后调整宿主余量。`--min-free-mib` 默认 128，上述数值仅为配置示例。水位低时停止新工作和补货，已提交回执仍可查询，停止和删除仍可请求。水位检查无法保证将来的写入一定成功。
+
+### 监控、暂停与恢复
+
+以服务身份执行。以下示例将操作员命令绑定到同一状态目录。
+
+```sh
+state=/var/lib/agentbox
+agentboxd pool-status --state-dir "$state"
+agentboxd inspect --state-dir "$state"
+```
+
+`pool-status` 只看全局实例和最近 1,000 条宿主事件，报告配置、写锁、状态分布、过渡耗时、最高代次、占额、可用磁盘和近期隔离事件。`writer_locked` 只说明有持锁者，须结合 `client.info()`、工作负载探针和系统服务状态判断健康。`inspect` 对全库执行一致性检查，包括私有实例。
+
+- `storage_pressure=true`、`unknown_intervals>0`、`quarantines_last_1000_events>0` 或过渡长期不结束时检查日志与审计。先查根因，再决定是否恢复。磁盘压力时优先扩容或清理无关文件，保留数据库、WAL、实例目录和凭据。现有实例在退役结算前仍然占额。
+- `agentboxd pool-pause --state-dir "$state"` 是紧急停止，会终止所有全局租约，拒绝新申请并阻止补货。标志持久化在私有目录。守卫约每 100 ms 检查一次，不提供硬实时响应承诺。离线时重新启动同版本服务完成账本核对和闲置实例清理。私有任务继续执行。
+- 确认 `paused=true`、全局 `reserved_mib=0`、故障已解决后，执行 `agentboxd pool-resume --state-dir "$state"`。命令在写事务内检查遗留实例，存在任一全局占额时拒绝。恢复不会复活旧租约。再次检查库存、权限和有效任务。
+- 计划维护时先停上游提交、等待任务自行归还，再暂停全局池。请勿把紧急暂停当作优雅排空。可在停服前确认 `inspect.slots=0`。
 
 ## 审计与恢复
 
 - `inspect` 以只读事务检查 SQLite、外键、活跃租约、配额与创建销毁平衡。`reserved_mib = groups_mib + pool_mib`。`settled_cpu_us` 只包含已结算区间，`unknown_intervals` 表示计量不完整。这个命令不探测存活性，实例真实状态由在线控制面核对。
-- `audit --after N` 输出私有 JSON Lines，`seq` 严格递增。按序列号向外归档，保留原始访问控制。日志中包含主体、请求 ID、物理实例和租约关联。不得转交租户。当前没有自动轮转，监控状态盘、WAL、快照与 inode 空间。
+- `audit --after N` 输出私有 JSON Lines，`seq` 严格递增。运行时先固定尾序号，再分批读取，每批至多 128 行，输出阻塞时不持有整段 WAL 读事务。按序列号向外归档，保留原始访问控制。日志中包含主体、请求 ID、物理实例和租约关联。不得转交租户。当前没有自动轮转，监控状态盘、WAL、快照与 inode 空间。
 - `SIGTERM` 或 `SIGINT` 停止接收请求并尝试销毁所有 VM。`SIGUSR1` 仅让独立运行的 Daemon 退出并留下受截止时间约束的 shim，便于在同版本之间交接。使用 systemd 模板时采用服务停止或由监督进程接管崩溃恢复。
 - 在同一路径启动相同版本，服务先取得独占锁，再核对账本、策略、实例证明、租约截止和 cgroup。中断的准入未提交就不会执行用户命令。已消费的命令键禁止自动重放。无法证明就绪的实例转入销毁流程。
 - `retiring` 长时间未归零时检查宿主日志、槽位目录、cgroup 的 `cgroup.events` 和 `memory.events`。不得手改 SQLite 或按一个旧 PID 强行释放。无法证明销毁时保留预留。容量不足时先停止准入并排查。
 - 升级前主动排空。版本、镜像、VMM 文件、限额或策略变化会影响接管资格。停止服务，确认 `inspect` 为零实例，备份完整私有状态并验证可恢复性，再使用新版本。禁止多 Daemon 共用状态、复制正在运行的状态目录或从旧账本接管新租约。
+
+
+### 从 0.1 升级及回退
+
+1. 禁止新提交，排空并停止原服务。用原版 `inspect` 核对没有活跃实例。离线备份完整私有状态和原程序、单元、镜像及配置。先在隔离副本上演练还原。
+2. 0.2 首次启动以同一事务将 SQLite `user_version` 从 1 升至 2。旧快照库存标为 `pooled`。新指纹、Guest 内部协议 v2 及封存格式要求重建旧 VM。公共 SDK 协议仍为 v1。不要对同一个账本交错使用新旧 Daemon。
+3. 先关闭池验证私有执行，检查资料读取和资源核算。再开 `replace`，只授权试点主体。出现异常立即停止新提交并按上面的暂停步骤处置。
+4. 需要回退时先排空、停服并单独保存新状态，再还原升级前的完整离线副本和旧程序。旧副本不含升级后的写入和已消费请求 ID。先对账业务副作用和撤销记录，轮换可能重新有效的凭据。禁止直接降级打开新版账本或自动重放未知命令。

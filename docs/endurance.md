@@ -1,0 +1,54 @@
+# 全局池长稳验收
+
+[测试程序](../tests/endurance.py)只接受原生 Linux KVM、已启用的 cgroup v2 委托和全局 Landlock 隔离域。未开启断言、开发模式、HVF、TCG、缺少必需控制器或非预期策略都会失败。测试程序只创建临时服务和专用凭据，模拟中断仅作用于它自己启动的 Daemon。
+
+## 复现
+
+请先根据[宿主部署](operations/host.md)准备系统。在仓库根目录执行。每条命令单独运行也可以。每次运行都从空账本开始，结果不能跨中断拼接。
+
+```sh
+cargo build --release --locked
+python3 tools/build_guest.py
+agentbox_endurance() {
+  sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
+    --property=SupplementaryGroups=kvm \
+    --property=Delegate=yes --property=DelegateSubgroup=control \
+    --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+    /usr/bin/python3 -u tests/endurance.py --daemon "$PWD/target/release/agentboxd" "$@"
+}
+
+agentbox_endurance --strategy snapshot --seconds 72000 --period-ms 4750 \
+  --max-resets 1000 --handoff-every 500 --min-rounds 11500 --progress-s 300
+
+agentbox_endurance --strategy replace --seconds 72000 --period-ms 7300 \
+  --handoff-every 0 --min-rounds 7500 --progress-s 300
+```
+
+`--seconds` 指单调时钟的最短测量时长，不含服务启动、首次预热和最后核查。`--period-ms` 限制相邻两轮的最短启动间隔，设为 0 可连续施压。`--min-rounds` 作为最低样本数，达不到即失败。`--handoff-every 0` 用于观察同一守护进程持续运行时的资源变化。
+
+[仓库 CI](../.github/workflows/ci.yml) 在主分支验证两种策略的短测与已安装的系统服务。手动运行同一工作流时，两个独立的 x86_64 Linux 作业各运行 4 小时，取消轮间限速，每 250 轮中断并重启控制面。两组结果按环境和策略分别记录。
+
+## 每轮负载
+
+每台测试主机有一个守护进程，6 个独立主体各拥有一个 Group，交替选择不重叠的两批主体。每次预热目标和容量都为 3。两轮整批领取、两轮跨 Group 并行申请，以此循环。每轮独占三台 1 vCPU、512 MiB 的 MicroVM。三台合计占用 2,304 MiB 配置预留。
+
+1. 要求 `warm="required"`，核对就绪库存和全部租约。快照路径必须逐机改变租户，单次租用路径必须从零代开始。上一轮 Agent 句柄再执行返回 `StaleLease`。
+2. 每台 Guest 检查 UID/GID、受限端口、网络、环境、空目录、可见启动身份和主机名。分配并写入 4、16、32 或 64 MiB 数据，写工作目录及临时标记，读取 257 字节或 128 KiB 的二进制输入。宿主核对摘要、独立采样、执行身份和预期退出码。每 19 轮包含一次预期非零退出。
+3. 从第 3 轮起每 50 轮在满额时发起一次额外申请，要求明确超时。启用控制面中断时，检查原始双向文件描述符在 Daemon 退出期间仍可用，重启后能继续使用，且原命令不可重放。
+4. 三份租约并发停止。分别记录到收到全部回执、到三台就绪所花的时间。对照代次上限核实每批重置与销毁数，核对就绪时的内核限制和进程清单。单次租用必须每轮销毁三台，补货的启动时间计入恢复库存的时延。
+
+## 判定规则
+
+[独立账本读取器](../tests/evidence.py) 使用只读 SQLite 连接按 `seq` 增量验证，不让一次全历史扫描拖慢每轮交接。下列任一条件失败都会中止运行，不会自动跳过、补记或重试。
+
+- 审计序号连续，任何时刻最多三份物理预留。准备、就绪、占用、撤权、重置和销毁的前后状态均须一致。正常压力测试禁止出现隔离失败、整批回滚或中断的待准入意向。
+- 每个物理实例的下一区间起点必须等于上一区间终点。所有区间差值与每个 Group 的累计值、宿主池值、已销毁及现存 cgroup 的末读数总和相等。未知区间、回退或重复结算均失败。
+- `reset_ok` 必须沿用同一 VMM 启动标识、PID 和基线摘要，代次恰好增加 1。租后验证的新身份、挑战和执行随机样本在本次运行内不得重复。仅在同一实例实际交付给下一主体时增加 `same_vm_cross_group_transfers`。最后一次未再次出租的重置不算一次交接。
+- [资源采样](../tests/telemetry.py) 在全部实例就绪时采集。检查内存上限、禁用交换、CPU 带宽、进程限制、seccomp、非 root、快照分离和 cgroup OOM 事件。相对首次就绪，Daemon 的文件描述符数增幅上限为 8，三台 shim 或三台 VMM 的合计增幅各为 12。Daemon 和全部 shim 的驻留内存增幅各不得超过 64 MiB。这些是该固定负载的回归预算。VMM 按叶节点限额约束并记录采样，数据库保留量单列。
+- 收尾时检查所有组的持久化标记和 CPU 计量，删除六个组，暂停全局池，确认实例、叶节点和预留全部归零。执行 `PRAGMA integrity_check`、外键检查及 `inspect`。必须看到进程成功退出和 `event="verified"` 终态。单条 `checkpoint` 不构成通过证据。
+
+## 如何解读输出
+
+- `latency_ms.batch` 和 `concurrent` 包含从客户端请求到整轮全部分配成功的耗时。`stop_through_receipt` 包含撤权至最终回执，`stop_through_refill` 还包含等候库存恢复。`cycle` 不含有意限速的等待。分位数按向上取整的顺序统计量计算。
+- `ready_resources` 分别给出首样、末样和各字段独立的最大样本。Linux RSS 可能重复计入共享页。`slots_memory_kib` 是三个 cgroup 的 `memory.current` 总和。`ledger_kib` 是 SQLite、WAL 和共享内存文件的逻辑大小之和。均不代表每次瞬时峰值。
+- 内部审计仅保存环境、摘要和汇总值。不要上传实际账本、凭据、快照、租户标识和完整命令输出。该试验验证持续交接和恢复机制。真实应用吞吐、目标机容量和多租户安全仍需单独定界。

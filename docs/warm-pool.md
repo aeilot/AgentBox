@@ -1,21 +1,34 @@
 # Host-level Global Warm Sandbox Pool
 
-## 交接规则
+## 0.2 的三种执行约定
 
-Host Daemon 管理一台宿主机上的所有预热实例。Group A 归还一台 VM 后，只有旧权限已撤销、隔离状态已恢复、宿主验收通过，Group B 才能取得新租约。
+Group 只持有预算、身份和持久数据。预热实例归宿主，等候期间没有租户授权。每次分配都需要新的 Agent ID、截止时间和独占能力。[架构图](architecture.svg) 标明了对应的额度转移。
 
-## 0.1 的实际执行路径
+| 路径 | 操作员配置 | 可接受的申请 | 物理实例归还 |
+| --- | --- | --- | --- |
+| 私有 | 始终可申请，默认不开池 | `reuse="none"` | 一生最多一个租户，销毁后释放 |
+| 全局单次租用 | `--warm-target N`，N 大于 0 | `fresh` 或 `global` | 从未绑定租户的已就绪 VM，使用后销毁，无基线，按目标补货 |
+| 原机重置 | `--allow-snapshot-reuse`，可加 `--warm-target N` | 仅 `global` | 在单一受控信任域内恢复原 VM，逐代验证。达到上限后销毁 |
 
-默认 `reuse="none"`。宿主、调用凭据和该次申请需同时允许全局复用。每个 Daemon 只提供一种已批准配置。策略摘要和 `reusable` 参与匹配，严格请求 `warm="required"` 只等待已有实例或显式预热。无匹配时返回 `PoolTimeout`，不会换成容器、共享执行或临时冷启动。
+全局路径需要 `provision --global`。`fresh` 用于拒绝快照路径，即使快照池恰好有未用过的新 VM，也不放宽。`warm="required"` 不在本次准入中启动新实例，只等候显式预热、原机归还或后台补货。`prefer` 允许准备不足的容量。两者都不会在超时后替换隔离机制。
 
-1. [shim](../src/bin/agentboxd/shim.rs) 启动无网卡、无 Guest 磁盘的 QEMU，等候 PID 1 握手。首次身份更新并暂停后，通过 [QMP](../src/bin/agentboxd/vm.rs) 将租前内存和设备状态保存到实例私有的 qcow2 文件。这个块节点仅用于 VM 状态，不连接到 Guest 磁盘控制器。
-2. `snapshot-save` 和 `snapshot-load` 都必须从 `query-jobs` 得到无错误的 `concluded`。移除块节点后检查 `query-named-block-nodes` 为空。租前暂停并记录文件 SHA-256，租期中不保持基线文件连接。恢复前先比对摘要，再重新挂接。成功加载可能更新 qcow2 元数据，因此每次恢复、分离、验证、再暂停后重新计量下一段封存期。
-3. [准入器](../src/bin/agentboxd/admission.rs) 在同一事务中转移三台的账面预留。各 shim 先绑定，再设置共同截止并恢复 vCPU。此时仅有可信 PID 1 等待命令。再次确认主体、状态、授权、截止时间并提交后，Daemon 才受理用户执行。中途任一台失败，三台全部进入销毁路径。
-4. 撤权时先停发命令，关闭旧流并暂停 VM。仍有未完成命令或无法确认排空就销毁。已确认撤权后才能把预留转回池。恢复前后检查宿主通道没有残留数据。原 QMP 与 virtio 后端连接由 shim 持有，不暴露给 SDK。
-5. [Guest PID 1](../guest/guest.py) 混入每轮新取的 64 字节宿主随机数，请求内核立即重新播种，刷新可见 boot ID、machine-id 和主机名。核对新挑战、随机样本变化、从未执行标志、工作区与临时目录为空。再次暂停，递增代次。任何一步失败都不可复用。
-6. [控制面](../src/bin/agentboxd/runtime.rs) 核对 shim 和 VMM 所属 cgroup、限额、内存、二次状态查询和前代证明，再[提交就绪记录](../src/bin/agentboxd/store.rs)。`proof.boot_id` 是 shim 为该次 VMM 启动生成的内部随机标识，`guest_identity` 是租户可见的新身份，另有宿主内核启动 ID。审计同时核验 VMM PID 与连续代次。
+### 容量和补货
 
-图中验证器是控制面复核职责，0.1 未提供独立可信硬件证明。`Verifying` 是准备或重置中的检查步骤。`Quarantined` 用审计事件和不可再发租的 `retiring` 表示，账本不清除最后确认的承担方，直到完成回收。该实现只能在[受控环境](../SECURITY.md)中验证。它不能独立证明设备内部缓冲、物理内存、所有随机状态或侧信道已经彻底隔离。后文包含支持更多后端和生产部署时的要求。
+- 宿主总容量取 `max_slots` 与 `floor(host_memory_mib / slot_memory_mib)` 中的较小值。超过容量的目标会在启动前拒绝。零目标加快照开关时只按需准备，便于验收“同一批原机、禁止自动补建”。
+- [调度器](../src/bin/agentboxd/admission.rs) 合并 preparing、ready、resetting 的可用预期。后台补货最多保留三个并发准备任务，有可执行的私有请求时先让出容量。预热失败退避 2、4、8、16、32、64 秒。就绪库存允许按需求淘汰，预热目标不形成硬预留。
+- [凭据与策略](../src/bin/agentboxd/config.rs) 同时限制主体、策略摘要和实例类型。`pooled` 表示全局调度资格，`reusable` 表示可原机恢复。私有一次性 VM 与全局单次租用 VM 之间不能互换。全局发租在准入前、等待中和最终提交前复核授权。
+- `--max-snapshot-resets` 默认 1000。一台 VM 完成 N 次恢复后，可最后交付第 N 代。归还该代即退役，最多 N+1 个租约。轮换只记销毁和新建，绝不伪增重置次数。
+
+## 一次租期的安全检查
+
+1. **启动和封存。** [shim](../src/bin/agentboxd/shim.rs) 核对镜像、VMM 和所需工具的文件摘要。QEMU 无网卡、无租户磁盘、无共享挂载。收到 Guest v2 就绪帧后，只有快照模式才会暂停 VM，在第一次验证、下发随机种子、生成身份和执行租户命令之前保存受信基线。
+2. **基线只写一次。** [QMP 适配器](../src/bin/agentboxd/vm.rs) 等待快照作业成功结束，分离块节点并要求命名块节点为空。shim 将原始字节封存至 VMM 可写子树以外的 `baseline.qcow2`，权限 0400。每次恢复都创建全新工作副本，核对原始 SHA-256，挂接、加载、分离、删除。加载引起的元数据变化不回写基线。副本和基线均不作为 Guest 的数据盘。
+3. **授权。** 一笔事务分配整批实例和额度。shim 核对代次、安装独立截止保护并恢复 vCPU，可信 PID 1 等候命令。只有在全部握手成功并提交该批回执后，Daemon 才会转交用户执行通道。任一实例失败则整批销毁。每条 Guest 命令及返回帧均绑定本轮验证挑战和独立执行 ID。
+4. **撤权。** 停止新命令，排空旧通道，暂停 VM，解除旧截止保护，结算组的 CPU 区间并回交预留。活跃命令尚未完成、流中仍有数据或无法确认静默时，禁止转租。`stop` 返回后继续查询本批回执。
+5. **换代。** 仅快照路径允许恢复。[Guest PID 1](../guest/guest.py) 每个初始状态只接受一次验证，混入 64 字节宿主随机数并请求内核立即重新播种。更新 boot ID、machine-id 和主机名，返回新挑战响应、随机样本及工作区和临时目录检查结果。shim 暂停 VM，再次检查宿主缓冲区。
+6. **发布。** [控制面](../src/bin/agentboxd/runtime.rs) 二次查询状态和 cgroup 成员，检查限额和代次。[事务](../src/bin/agentboxd/store.rs) 比对启动标识、进程号、原始基线摘要及上一代验证记录，确认身份和挑战变化，才允许重新进入 ready。`proof.boot_id` 是 shim 为这次 VMM 启动生成的标识，`guest_identity` 是每代对租户可见的身份，宿主内核另有启动 ID。
+
+快照路径不能独立证明所有设备缓冲区、物理内存、随机状态或硬件侧信道已经清除。下文的验证器指控制面复核职责。`Verifying` 在准备或重置步骤内完成，`Quarantined` 以审计事件和禁止再发租的 `retiring` 状态表示。适用边界见[隔离审计](isolation-audit.md)。
 
 ## 复用资格
 
@@ -74,16 +87,17 @@ stateDiagram-v2
     Verifying --> Ready: 验收通过且策略仍有效
     Ready --> Binding: 整批预留并扣组额度
     Binding --> Leased: 全部绑定后提交
-    Binding --> Draining: 任一绑定失败则整批撤回
-    Leased --> Draining: 主动停止、到期或撤销
+    Binding --> Retiring: 任一绑定失败则整批撤回
+    Leased --> Draining: 正常停止
+    Leased --> Retiring: 超时、紧急暂停或撤权异常
     Draining --> Resetting: 确认撤权，归回宿主池额度
-    Resetting --> Verifying: 恢复基线，生成新代次
+    Resetting --> Verifying: 恢复原始基线，生成新代次
+    Resetting --> Retiring: 单次租用、轮换或存储压力
     Preparing --> Quarantined: 准备失败
     Draining --> Quarantined: 无法确认撤权
     Resetting --> Quarantined: 重置中断或失败
     Verifying --> Quarantined: 缺少证据
     Ready --> Retiring: 空闲超时、资源压力或基线撤销
-    Draining --> Retiring: 撤权完成但策略禁止复用
     Verifying --> Retiring: 策略过期
     Quarantined --> Retiring: 只允许受控销毁
     Retiring --> [*]: 核实释放
@@ -141,4 +155,4 @@ stateDiagram-v2
 | 每个交接节点重启 Daemon，重放旧撤权与验收通知 | 账本不重扣、不漏记，旧记录无法让实例复活。未证实安全时无新租约 |
 | 镜像相同但授权、设备或安全策略不同 | 不兼容实例始终不能命中，候选筛选和提交阶段都检查 |
 
-0.1 只记录 `reserve`、`prepared`、`reset_ok` 和 `destroyed` 等实际事件。它没有从快照补建的路径。可对照[资源账本和 Linux 限制](runtime.md)、[两组调用方验收](ai-pipeline.md)与[实测覆盖范围](verification.md)。
+0.2 通过 `replenish`、`reserve`、`prepared`、`reset_ok`、`retiring` 和 `destroyed` 等事件记录实际行为。当前补建均从固定 Guest 镜像冷启动。`rebuild_snapshot` 和 `rebuild_cold` 只用于上文的扩展设计。可对照[资源账本和 Linux 限制](runtime.md)、[两组调用方验收](ai-pipeline.md)与[长稳验证方法](endurance.md)。

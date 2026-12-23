@@ -1,5 +1,7 @@
 # 0.1 验证记录
 
+> 这是首版的历史记录。复现该版本请使用 [85160cc](https://github.com/aeilot/AgentBox/tree/85160cc5d278e76f0131ee1afa7a1b3958848636)。当前的镜像、池策略和验证步骤见 [0.2 隔离审计](isolation-audit.md) 和[长稳测试](endurance.md)。
+
 ## 结论与证据边界
 
 首个验收对象是 [BoxLite 官方 AI Pipeline](ai-pipeline.md)。原版用三个 Box。迁移后每个角色仍独占一台配置 1 vCPU、512 MiB 的 MicroVM。两名测试主体分属不同 Group，先后使用同一组三台 VM。宿主记录六次重置，期间创建三台，没有销毁或补建。仅 A 请求预热。两组领取都要求热实例，不允许临时冷启动。

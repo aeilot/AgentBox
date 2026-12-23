@@ -1,10 +1,12 @@
-"""Run the pinned BoxLite AI Pipeline twice, then verify six independent handovers."""
+"""Run two independent BoxLite AI Pipeline callers under both host policies."""
 
+import asyncio
 import subprocess
 import sys
 from collections import Counter
 from uuid import uuid4
 
+from faults import eventually
 from harness import Host, options
 
 
@@ -39,7 +41,7 @@ def verify(log):
         slot, agent = data.get("slot"), data.get("agent")
         if kind in ("prepared", "reset_ok"):
             proof = data["proof"]
-            identity = (proof["boot_id"], proof["vm_pid"])
+            identity = (proof["boot_id"], proof["vm_pid"], proof["baseline_sha256"])
             if kind == "prepared":
                 assert slot not in initial
                 initial[slot] = identity
@@ -64,31 +66,58 @@ def verify(log):
         if kind == "revoked":
             assert active[slot] == agent and agent not in closed
             closed.add(agent)
-    assert len({pid for _, pid in initial.values()}) == 3
-    assert len({boot for boot, _ in initial.values()}) == 3
+    assert len({pid for _, pid, _ in initial.values()}) == 3
+    assert len({boot for boot, _, _ in initial.values()}) == 3
     assert len(batches) == 2 and all(slots == initial.keys() for slots in batches.values())
     assert not active and set(generation.values()) == {2}
     print("PASS  2 principals, 3 original VMs, 6 verified resets, 0 replacements")
 
 
-def main():
-    args = options()
-    with Host(args) as host:
+def verify_replacement(log):
+    counts = Counter(item["kind"] for item in log)
+    assert counts["reset_ok"] == counts["quarantine"] == 0
+    assert counts["reserve"] == counts["prepared"] == 9  # six used, three replenished
+    assert counts["bind"] == counts["revoked"] == counts["exec"] == counts["destroyed"] == 6
+    assert counts["leased"] == counts["deleted"] == 2
+    assert len({r["details"]["owner"] for r in log if r["kind"] == "create"}) == 2
+    prepared = {r["details"]["slot"]: r["details"]["proof"] for r in log if r["kind"] == "prepared"}
+    assert len({p["boot_id"] for p in prepared.values()}) == 9
+    assert all(p["generation"] == 0 and p["baseline_sha256"] is None for p in prepared.values())
+    used = {r["details"]["slot"] for r in log if r["kind"] == "bind"}
+    assert len(used) == 6 and used <= prepared.keys()
+    assert used == {r["details"]["slot"] for r in log if r["kind"] == "destroyed"}
+    print("PASS  2 principals, 6 distinct single-use VMs, 3 prebooted replacements, 0 restores")
+
+
+def exercise(args, strategy):
+    snapshot = strategy == "snapshot"
+    with Host(args, pool=snapshot, target=0 if snapshot else 3) as host:
         for side in ("A", "B"):
             host.provision(side)
-            env = dict(host.env(side), AGENTBOX_TRIAL_SIDE=side, AGENTBOX_RUN_ID=uuid4().hex)
+            env = dict(
+                host.env(side),
+                AGENTBOX_TRIAL_SIDE=side,
+                AGENTBOX_RUN_ID=uuid4().hex,
+                AGENTBOX_POOL_STRATEGY=strategy,
+            )
             subprocess.run([sys.executable, args.pipeline], env=env, timeout=210, check=True)
-        verify(host.audit())
+        if snapshot:
+            verify(host.audit())
+        else:
+            asyncio.run(eventually(lambda: host.pool_status()["states"] == {"ready": 3}))
+            verify_replacement(host.audit())
         inventory = host.inspect()
         assert inventory["ledger"] == "ok"
         assert inventory["groups_mib"] == 0
         assert inventory["reserved_mib"] == inventory["pool_mib"] == 2304
         assert inventory["states"]["ready"]["count"] == inventory["slots"] == 3
-        assert inventory["reset_verified"] == 6
+        assert inventory["reset_verified"] == (6 if snapshot else 0)
         if not args.dev:
             cpu = inventory["settled_cpu_us"]
             assert cpu["pool"] and cpu["groups"] and cpu["unknown_intervals"] == 0
 
 
 if __name__ == "__main__":
-    main()
+    args = options()
+    for strategy in ("replace", "snapshot"):
+        exercise(args, strategy)

@@ -1,4 +1,4 @@
-# Group SDK 0.1
+# Group SDK 0.2
 
 Python 3.11+ 和 Rust 异步客户端使用同一份 [v1 协议](../src/protocol.rs)。Group 是持久的资源管理对象。Agent 是租约句柄。SDK 不暴露 VMM、实例编号、全局库存或其他 Group 的租约。
 
@@ -14,7 +14,7 @@ Python 使用 `Client.from_env()` 或 `Client(socket, token)`。`Group.create` �
 
 ## 独占 MicroVM 批次
 
-下面的异步函数适用于已开启快照实验的专用主机。A 提交预热意向，B 可直接申请。两次调用独立认证，`run_id` 在每一轮开始时生成，重试时保留原值。
+下面的异步函数适用于已配置单次租用池的专用主机。A 提交预热意向，B 可直接申请。两次调用独立认证，`run_id` 在每一轮开始时生成，重试时保留原值。
 
 ```python
 import asyncio
@@ -23,7 +23,7 @@ from agentbox import Group
 
 async def run_batch(client, digest, run_id, prewarm=False):
     profile = dict(image=digest, isolation="microvm", sharing="exclusive",
-                   reuse="global", vcpus=1, guest_memory="512MiB", network="none")
+                   reuse="fresh", vcpus=1, guest_memory="512MiB", network="none")
     group = await Group.create(client=client, name=f"trial-{run_id}", cpu=3,
                                memory="2304MiB", request_id=f"{run_id}/create")
     batch = f"{run_id}/batch"
@@ -50,13 +50,19 @@ async def run_batch(client, digest, run_id, prewarm=False):
 | 复用和预热组合 | 行为 |
 | --- | --- |
 | `reuse="none"`，`warm="prefer"` | 默认。只接受从未投入使用的实例，归还后销毁 |
+| `reuse="fresh"`，`warm="prefer"` | 使用从未出租的全局实例，允许在容量内创建。只接受 `replace` |
+| `reuse="fresh"`，`warm="required"` | 只等单次租用的已验证库存。快照策略返回 `IsolationUnavailable` |
 | `reuse="global"`，`warm="prefer"` | 允许合格的全局实例，也可创建新实例。要求宿主和凭据有权限 |
 | `reuse="global"`，`warm="required"` | 只等候合格就绪实例。不会因超时触发冷启动 |
 | `reuse="none"`，`warm="required"` 或提交预热 | 返回 `InvalidInput` |
 
+`client.info()` 的 `pool_strategy` 为 `off`、`replace` 或 `snapshot`。未授权或暂停时只返回 `off`。`landlock_scoped` 表示配置要求 Linux 信号和抽象套接字隔离域。服务能力只能用于预检，申请时仍须填写隔离要求。要复现原机交接，在已启用快照的专用主机上将示例的 `fresh` 改为 `global`。
+
+Linux 强制模式中，撤销发租凭据会终止它发放的现有租约，包括同主体其他凭据在该租约上打开的流。撤销仅用于后续命令的另一张凭据不会撤销原租约。已授权执行可能因暂停、撤证、超时或故障中断。请以终态回执和应用幂等性处理结果未知。
+
 ## API 契约
 
-Rust 的 `key` 对应 Python 的 `request_id`。Rust 通过 `Profile::microvm(digest)` 创建默认配置，设置 `profile.reuse = Reuse::Global` 才会选用实验池。`Warm::Required` 与 `Warm::Prefer` 决定是否允许现场准备新实例。
+Rust 的 `key` 对应 Python 的 `request_id`。Rust 通过 `Profile::microvm(digest)` 创建默认配置，设置 `profile.reuse = Reuse::Fresh` 要求单次租用，`Reuse::Global` 接受宿主策略。`Warm::Required` 与 `Warm::Prefer` 决定是否允许现场准备新实例。
 
 | Python 调用 | Rust 调用 | 成功结果 |
 | --- | --- | --- |
@@ -98,6 +104,7 @@ Python 捕获 `AgentBoxError` 并检查 `.code`，Rust 使用 `Result<T, Error>`
 | `IsolationUnavailable` / `PermissionDenied` | 检查镜像、隔离和权限，禁止自动降低要求 |
 | `Conflict` / `NotFound` / `StaleLease` | 核对参数、版本、组和活动租约，旧 Agent ID 不会指向新租户 |
 | `Busy` / `CapacityExceeded` / `PoolTimeout` | 检查已有命令、组预算或就绪库存。已确认未发租的超时可用新键再次申请 |
+| `StoragePressure` | 新工作被拒绝，停止、删除和读取仍可请求。先处理磁盘水位，再核对原请求状态 |
 | `OutcomeUnknown` | 先用原键对账，并查 `group.agents()`。命令流不可回放 |
 | `CleanupPending` | 仍在核实释放。按原批次继续等候，尚未确认的额度仍被保留 |
 | `OutputLimit` / `InvalidInput` | 缩小输出或修正参数。异常断流不能当作成功 |

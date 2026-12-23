@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,6 +33,7 @@ jobs:
         run: systemd-analyze verify deploy/agentbox.service
 
   microvm:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -49,6 +51,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
+          uname -r
           qemu-system-x86_64 --version
       - name: Exercise real microVMs
         run: |
@@ -64,6 +67,10 @@ jobs:
             agentbox_test tests/run.py
             agentbox_test tests/service.py
             agentbox_test tests/soak.py --rounds 10
+            for mode in replace snapshot; do
+              agentbox_test tests/endurance.py --strategy "$mode" --seconds 45 \
+                --handoff-every 4 --max-resets 3 --progress-s 15
+            done
           elif test "$GITHUB_EVENT_NAME" = push; then
             echo '::error::Main branch acceptance requires KVM. No hardware verification was performed.'
             exit 1
@@ -108,7 +115,7 @@ jobs:
             --property=SupplementaryGroups=agentbox-clients --working-directory="$PWD" \
             /usr/bin/python3 -u tests/installed.py "$trial" &
           client=$!
-          for attempt in {1..600}; do
+          for _ in {1..600}; do
             if test -e "$trial/active" || ! jobs -pr | grep -qx "$client"; then break; fi
             sleep 0.2
           done
@@ -117,3 +124,75 @@ jobs:
           wait "$client"
           agentbox_operator inspect --state-dir "$state" \
             | jq -e '.ledger == "ok" and .slots == 0 and .created == 1 and .destroyed == 1'
+
+          # Restart with fresh global inventory. Keep the first credential private.
+          printf '%s\n' 'AGENTBOX_POOL_FLAG=--warm-target=1' >> "$RUNNER_TEMP/host.env"
+          sudo install -Dm600 "$RUNNER_TEMP/host.env" /etc/agentbox/host.env
+          sudo systemctl restart agentbox-ci.service
+          agentbox_operator provision --state-dir "$state" \
+            --principal pool-ci --global --out "$state/global.key"
+          sudo install -o "$(id -un)" -m600 "$state/global.key" "$trial/global"
+          sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
+            --property=SupplementaryGroups=agentbox-clients --working-directory="$PWD" \
+            /usr/bin/python3 -u tests/installed_pool.py "$trial" &
+          client=$!
+          for _ in {1..600}; do
+            if test -e "$trial/pooled" || ! jobs -pr | grep -qx "$client"; then break; fi
+            sleep 0.2
+          done
+          test -e "$trial/pooled"
+          agentbox_operator pool-pause --state-dir "$state"
+          wait "$client"
+          for _ in {1..60}; do
+            if agentbox_operator pool-status --state-dir "$state" | jq -e '.paused and .reserved_mib == 0'; then break; fi
+            sleep 0.5
+          done
+          agentbox_operator inspect --state-dir "$state" \
+            | jq -e '.ledger == "ok" and .pool_paused and .slots == 0 and .created == .destroyed and .reset_verified == 0'
+          agentbox_operator pool-resume --state-dir "$state"
+          for _ in {1..60}; do
+            if agentbox_operator pool-status --state-dir "$state" | jq -e '.states.ready == 1'; then break; fi
+            sleep 0.5
+          done
+          agentbox_operator pool-status --state-dir "$state" \
+            | jq -e '.writer_locked and .strategy == "replace" and .states.ready == 1 and .paused == false'
+
+  endurance:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 275
+    strategy:
+      fail-fast: false
+      matrix:
+        pool: [replace, snapshot]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build locked release for Linux KVM
+        run: |
+          test -c /dev/kvm
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
+          cargo build --release --locked
+          python3 tools/build_guest.py
+      - name: Four hours of continuous real-VM handovers
+        env:
+          STRATEGY: ${{ matrix.pool }}
+        run: |
+          set -o pipefail
+          sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
+            --property=SupplementaryGroups=kvm \
+            --property=Delegate=yes --property=DelegateSubgroup=control \
+            --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+            /usr/bin/python3 -u tests/endurance.py --daemon "$PWD/target/release/agentboxd" \
+            --strategy "$STRATEGY" --seconds 14400 --min-rounds 1200 --handoff-every 250 \
+            --max-resets 250 --progress-s 300 | tee "$RUNNER_TEMP/measurements.log"
+          tail -1 "$RUNNER_TEMP/measurements.log" | jq -e 'select(.event == "verified")' > "$RUNNER_TEMP/report.json"
+          {
+            echo "### $STRATEGY"
+            echo '```json'
+            cat "$RUNNER_TEMP/report.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

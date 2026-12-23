@@ -2,7 +2,7 @@
 
 ## 验收目标
 
-两个独立的 Group 各运行一次 BoxLite AI Pipeline。每次使用三台独占 MicroVM，宿主运维单独核验这三台 VM 能否通过全局预热池安全地跨组复用。
+两个独立的 Group 各运行一次 BoxLite AI Pipeline。每次使用三台独占 MicroVM，宿主分别核验全局池单次租用和原机重置两种策略。
 
 ## 固定对照
 
@@ -52,7 +52,7 @@ sequenceDiagram
     H-->>R: 广播结果
     H-->>T: 广播结果
     H->>G: 停止三个角色并归还
-    G->>P: 撤权后交由宿主重置与验证
+    G->>P: 撤权后由宿主销毁补建或重置验证
     H->>G: 查询本批回收结果
     P-->>G: 本批验证与销毁计数
     G-->>H: 仅返回本批结果
@@ -68,16 +68,17 @@ sequenceDiagram
 
 | 环境变量 | 调用方 A | 调用方 B |
 | --- | --- | --- |
+| `AGENTBOX_POOL_STRATEGY` | `replace`（默认）或 `snapshot` | 与 A 相同，需匹配服务能力 |
 | `AGENTBOX_TRIAL_SIDE` | `A`，提交一次预热提示 | `B`，直接申请租约 |
 | `AGENTBOX_RUN_ID` | 本次调用的唯一 ID，传输重试时保持不变 | 使用新的唯一 ID |
 | `AGENTBOX_IMAGE_DIGEST` | 已获批准的公共镜像摘要 | 同一摘要 |
 | `AGENTBOX_GROUP_MEMORY` | 含宿主开销的组内存上限 | 独立配置足额预算 |
 
-1. 每个调用方创建自己的 Group，显式设置 `reuse="global"`。仅 A 调用 `prewarm(count=3)`，成功只表示需求已受理，既不承诺就绪，也不预留容量。
+1. 每个调用方创建自己的 Group，单次租用选择 `reuse="fresh"`，快照试验显式使用 `reuse="global"`。仅 A 调用 `prewarm(count=3)`，成功只表示需求已受理，既不承诺就绪，也不预留容量。
 2. 各自通过 `spawn_many` 申请三个独占角色，以 `batch_id` 作为本次请求 ID。`warm="required"` 最多等待 60 秒，禁止降级为冷启动，整批租期为 120 秒。
 3. `bind` 在调用方进程中建立本批路由，按请求顺序提供三个角色。沿用五个业务函数及装饰器，只替换客体消息模块的导入。
 4. 等待 reviewer、tester 注册处理器后的就绪帧，再启动 coder。读取 coder 的退出状态和已记录的完成事件。正例必须同时满足退出码为零和 `status=success`。
-5. 离开 `bind` 时停止并撤销三个角色的租约，包括异常退出。正常返回后调用 `group.wait_reclaimed(batch_id, timeout_s=120)`，要求本批 `reset_verified=3` 且 `destroyed=0`。超时报告 `CleanupPending`，保留原请求标识供核查。
+5. 离开 `bind` 时停止并撤销三个角色的租约，包括异常退出。正常返回后调用 `group.wait_reclaimed(batch_id, timeout_s=120)`，快照策略要求本批 `reset_verified=3` 且 `destroyed=0`，单次租用策略要求 `reset_verified=0` 且 `destroyed=3`。超时报告 `CleanupPending`，保留原请求标识供核查。
 6. `finally` 通过 `group.delete(force=True)` 清理本次验收创建的 Group。删除只能作用于本组仍持有的资源，已安全归还的池容量与其他组的有效租约均不受影响。
 
 ### 应用库必须保证的语义
@@ -102,7 +103,11 @@ sequenceDiagram
 | 旧租约访问、旧消息延迟到达、A 的删除请求在 B 执行时重试 | B 无法看到 A 留下的标记、凭据、路由和消息。旧租约不能操作 B 的任务，删除重试不影响 B |
 | 注入回收异常、预算竞争和删除竞态 | 满足[池的故障矩阵](warm-pool.md)。删除成功后没有归属该组的遗留进程、授权、挂载、专属磁盘或预留 |
 
-### 仅限宿主运维的验收
+### 单次租用验收
+
+在 `--warm-target 3` 的主机上，两个调用进程使用 `reuse="fresh"` 和 `warm="required"`。核对已租出的六台 VMM 启动标识互不相同、代次为零、从未附加基线、全部被销毁。等补货后应有三台从未交给租户的新 VM，累计九次准备、六次销毁、零次重置。`tests/pipeline.py` 同时执行这条路径与下面的快照试验。
+
+### 仅限宿主运维的原机复用验收
 
 在专用 Linux 宿主机上，为该配置设置三台的容量上限。允许初次预热，随后禁止补建，排除其他申请。两次运行使用相同的已批准模板与安全策略，且宿主明确允许这两个主体使用全局池。
 
