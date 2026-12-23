@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 
+from faults import eventually
 from harness import Group, Host, options
 from lifecycle import expect, project, rows
 
@@ -48,6 +49,9 @@ asyncio.run(main())
     await expect("Busy", agent.run(["true"]))
     await expect("Busy", agent.park())
     writer = await agent.attach(execution, take_input=True, cursor=reader.cursor)
+    # Exercise recovery of a live command with stable inventory. An unrelated
+    # refill interrupted in 'preparing' must be quarantined (interruptions.py).
+    await eventually(lambda: host.pool_status()["states"] == {"ready": 1})
     host.crash()
     host.start()
     new_group = await Group.open(group.id, client=host.client("operator"))
@@ -163,7 +167,8 @@ async def exercise(args):
         await live.stop()
         await group.wait_reclaimed(live.batch_id)
         await expect("StaleLease", job.read())
-        assert not rows(host, "quarantine")
+        incidents = rows(host, "quarantine")
+        assert not incidents, incidents
         await group.delete()
         assert "service-child" not in json.dumps(host.audit())
         host.verify_history(host.inspect())
