@@ -236,6 +236,8 @@ if __name__ == "__main__":
         sys.exit(3)
     except FileNotFoundError:
         sys.exit(4)
+    except PermissionError:
+        sys.exit(6)
     except OSError as exc:
         sys.exit(5 if exc.errno in (errno.ENOSPC, errno.EDQUOT) else 2)
     except (ValueError, IndexError):

@@ -156,7 +156,7 @@ impl Runtime {
                     && !db.read(store::pool_gate)?.blocked;
                 Response::Ok(json!({
                     "version": wire::VERSION,
-                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1},
+                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1},
                     "workspace_limits": {"tree_bytes":agentbox::tree::MAX_TREE, "chunk_bytes":wire::MAX_ARTIFACT},
                     "runtime_version": env!("CARGO_PKG_VERSION"),
                     "artifact_limits": {

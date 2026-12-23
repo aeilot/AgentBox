@@ -203,6 +203,8 @@ jobs:
             }
             agentbox_test tests/run.py
             agentbox_test tests/service.py
+            .venv/bin/python -m pip install --only-binary=:all: pydantic-ai-slim==2.84.0
+            agentbox_test tests/framework.py --application-python "$PWD/.venv/bin/python"
             agentbox_test tests/soak.py --rounds 10
             for mode in replace snapshot; do
               agentbox_test tests/endurance.py --strategy "$mode" --seconds 45 \

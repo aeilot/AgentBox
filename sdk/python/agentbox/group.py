@@ -255,7 +255,13 @@ class Agent:
                 pass
             raise
         if result.code:
-            code = {2: "InvalidInput", 3: "Conflict", 4: "NotFound", 5: "StorageCapacityExceeded"}
+            code = {
+                2: "InvalidInput",
+                3: "Conflict",
+                4: "NotFound",
+                5: "StorageCapacityExceeded",
+                6: "FilePermissionDenied",
+            }
             raise AgentBoxError(code.get(result.code, "OutcomeUnknown"), "file transfer failed")
         return result.stdout
 

@@ -64,7 +64,10 @@ class Release(unittest.TestCase):
             out.write(ROOT / "LICENSE", info + "licenses/LICENSE")
             out.writestr(
                 info + "METADATA",
-                f"Name: agentbox-runtime\nVersion: {VERSION}\nLicense-Expression: MIT\n",
+                f"Name: agentbox-runtime\nVersion: {VERSION}\nLicense-Expression: MIT\n"
+                "Provides-Extra: pydantic-ai\n"
+                'Requires-Dist: pydantic-ai-slim<3,>=2.84; extra == "pydantic-ai"\n'
+                'Requires-Dist: anyio<5,>=4.0; extra == "pydantic-ai"\n',
             )
             out.writestr(
                 info + "entry_points.txt", "[console_scripts]\nagentbox = agentbox.cli:main\n"

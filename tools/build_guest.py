@@ -144,7 +144,8 @@ def base_guest(arch, cache, offline=False):
     for applet in (
         "ash sh cat chmod cp date dd echo env false grep head id kill ln ls "
         "mkdir mv od printf ps pwd rm sed sha256sum sleep sort stat tail tar "
-        "test touch tr true uname wc whoami yes mount chown"
+        "test touch tr true uname wc whoami yes mount chown base64 find cut readlink "
+        "tail dirname basename realpath mktemp rmdir diff cmp awk xargs du df setsid"
     ).split():
         fs.symlink("bin/" + applet, "busybox")
     fs.add(
@@ -171,6 +172,7 @@ def main():
     fs, kernel = base_guest(args.arch, args.cache / args.arch, args.offline)
     fs.add("init", (GUEST / "init").read_bytes(), stat.S_IFREG | 0o755)
     fs.add("agentbox/guest.py", (GUEST / "guest.py").read_bytes())
+    fs.add("agentbox/files.py", (GUEST / "files.py").read_bytes())
     fs.add("agentbox/tree.py", (ROOT / "sdk/python/agentbox/tree.py").read_bytes())
     fs.add("agentbox/agentbox_guest.py", (GUEST / "agentbox_guest.py").read_bytes())
     initrd = fs.pack()

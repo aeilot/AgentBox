@@ -84,9 +84,13 @@ def wheel(data, version):
             require(archive.read(name) == path.read_bytes(), f"different wheel file {name}")
         meta = BytesParser().parsebytes(archive.read(info + "METADATA"))
         require(meta["Name"] == "agentbox-runtime" and meta["Version"] == version, "wheel identity")
-        require(
-            meta["License-Expression"] == "MIT" and "Requires-Dist" not in meta, "wheel metadata"
-        )
+        require(meta["License-Expression"] == "MIT", "wheel license")
+        require(meta.get_all("Provides-Extra") == ["pydantic-ai"], "wheel extras")
+        expected = [
+            'anyio<5,>=4.0; extra == "pydantic-ai"',
+            'pydantic-ai-slim<3,>=2.84; extra == "pydantic-ai"',
+        ]
+        require(sorted(meta.get_all("Requires-Dist", [])) == expected, "wheel dependencies")
         entry = archive.read(info + "entry_points.txt").strip()
         require(entry == b"[console_scripts]\nagentbox = agentbox.cli:main", "wheel entry point")
 

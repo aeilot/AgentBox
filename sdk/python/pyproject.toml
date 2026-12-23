@@ -12,6 +12,9 @@ requires-python = ">=3.11"
 description = "Async Group SDK for the AgentBox local execution runtime"
 dependencies = []
 
+[project.optional-dependencies]
+pydantic-ai = ["pydantic-ai-slim>=2.84,<3", "anyio>=4.0,<5"]
+
 [project.urls]
 Repository = "https://github.com/aeilot/AgentBox"
 Documentation = "https://github.com/aeilot/AgentBox/blob/main/docs/guide.md"

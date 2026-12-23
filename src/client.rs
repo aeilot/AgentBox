@@ -411,6 +411,7 @@ impl Agent {
             3 => "Conflict",
             4 => "NotFound",
             5 => "StorageCapacityExceeded",
+            6 => "FilePermissionDenied",
             _ => "OutcomeUnknown",
         };
         Err(Error::new(code, "file transfer failed"))
