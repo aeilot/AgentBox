@@ -115,6 +115,15 @@ agentboxd inspect --state-dir "$state"
 
 [statvfs](https://man7.org/linux/man-pages/man3/statvfs.3.html) 未报告 inode 总量的卷不参与 inode 最小值计算。两个卷都未报告时，`storage_available_inodes` 为 `null`，`agentbox_host_storage_available_inodes` 为 `NaN`，仍检查数据块水位。`agentbox_host_storage_watermark_inodes` 取最近一次启动配置，旧版只检查数据块时为 0。
 
+### 重置失败时的操作
+
+`pool-status` 报告 `draining=true` 且 `reset_blocked=true` 时，控制面已在隔离该实例的事务中停止新的全局申请。此时即使没有运维标志文件也不能发租，不能通过重启解除。控制命令的标准输出仅显示两个运维文件状态，请使用 `pool-status` 查询实际排空原因。
+
+1. 保留状态目录及账本访问限制。根据 `reset_fault_seq` 获取 `pool_reset_fault`，按其中的 `quarantine_seq` 查找失败阶段、代次和 OOM 计数。`audit --after N` 不包含 N 本身。前一次恢复之后可能有多个实例失败，逐一核对。
+2. 已在运行的任务有权继续运行。如果故障涉及镜像、工具或租户边界，立即执行 `pool-pause`，再核对租约与 CPU。正常停池和故障停池都不会自动重放未确认的执行。
+3. 排查宿主、存储压力、VMM、镜像和控制通道，在专用测试实例上复验。确认 `pool-status.reserved_mib=0` 并用 `inspect` 核实账本。无法解释的重复异常应维持停池，或排空服务切回默认私有执行。
+4. 确认可以恢复后，执行 `pool-resume`。成功时 `pool_resume_fence` 记录对应的 `reset_fault_seq`。核对新的状态、实际库存和新实例身份。恢复之后先做一次小流量交接，原有请求不能用来领取新租约。
+
 ### Prometheus 指标
 
 以服务身份执行 `agentboxd pool-status --state-dir /var/lib/agentbox --prometheus` 可取得一份[文本格式](https://prometheus.io/docs/instrumenting/exposition_formats/)的宿主样本。命令只读本地状态并写入标准输出，不启动监听服务。将成功退出后的完整输出交给现有监控采集器。若使用文件采集器，请在同一目录写入临时文件并原子替换，限制采集目录的写权限。不得向采集账户转交状态目录、凭据、原始审计或服务 UID。
@@ -124,6 +133,7 @@ agentboxd inspect --state-dir "$state"
 | `agentbox_host_sample_timestamp_seconds` 长时间未更新或样本消失 | 检查采集进程和服务目录可用性。采样时间不能证明 Daemon 在线 |
 | `agentbox_host_writer_locked == 0` | 对照计划维护、服务状态与 SDK 探针，区分离线窗口和异常停机 |
 | `agentbox_host_last_quarantine_sequence` 或 `agentbox_host_last_unknown_cpu_sequence` 增长 | 以新序号为起点取证，`audit --after` 使用该序号减一。停止新的相关租约，复查隔离与结算。历史事件不会在第 1,001 条新事件到达时丢失 |
+| `agentbox_pool_reset_blocked == 1` | 全局池因重置异常自动排空。核对 `reset_fault_seq` 和失败阶段，评估是否需要紧急暂停，禁止自动恢复 |
 | `agentbox_pool_oldest_transition_seconds` 持续超过 75 | 检查启动、撤权、重置或退役阻塞。超过此值仍可能有待核实的内核资源，不要提前退额 |
 | `agentbox_host_storage_pressure == 1` | 检查可用字节、可用 inode、两项水位和 `agentbox_host_ledger_bytes` 的斜率。确保紧急标志和最终回执仍有空间 |
 | `agentbox_pool_draining` 或 `agentbox_pool_paused` 为 1 | 排查当前运维动作，观察 `agentbox_pool_slots` 各状态及 `agentbox_pool_reserved_bytes` 是否按预期收敛 |

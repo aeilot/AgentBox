@@ -4,7 +4,7 @@ import asyncio
 import subprocess
 import time
 
-from faults import eventually
+from faults import damage_test_baseline, eventually
 from harness import AgentBoxError, Group, Host, options
 from lifecycle import expect, isolation, project, read_exact, rows
 
@@ -93,6 +93,62 @@ async def rotation(host):
     assert len(rows(host, "prepared")) == 1 and host.inspect()["slots"] == 0
     await group.delete()
     print("PASS  fresh-only credentials and profiles reject snapshots, generation limit retires VM")
+
+
+async def reset_fault(host):
+    """An unverified reset must block every new global admission, even after a restart."""
+    first, second, third = [await project(host, name) for name in ("peer", "returning", "waiting")]
+    await eventually(lambda: host.pool_status()["states"] == {"ready": 2})
+    spec = dict(host.profile, warm="required", lease_s=180)
+    active = await first.spawn("existing", **spec)
+    stream = await active.exec(["cat"])
+    bad = await second.spawn("returning", **spec)
+    initial = {r["slot"] for r in rows(host, "bind")}
+    assert len(initial) == 2
+    damage_test_baseline(host, rows(host, "bind")[-1]["slot"])
+    request = dict(spec, timeout_s=25, request_id="already-waiting")
+    waiting = asyncio.create_task(third.spawn("third", **request))
+    await eventually(lambda: host.pool_status()["pending_admissions"] == 1)
+    await bad.stop()
+    assert (await second.wait_reclaimed(bad.batch_id)).destroyed == 1
+    await expect("PermissionDenied", waiting)
+    host.crash()
+    status = host.pool_status()
+    assert status["reset_blocked"] and status["draining"] and not status["paused"]
+    assert metrics(host)["agentbox_pool_reset_blocked"] == 1
+    assert status["reset_fault_seq"] > status["last_quarantine_seq"]
+    (fault,) = rows(host, "pool_reset_fault")
+    assert fault["quarantine_seq"] == status["last_quarantine_seq"]
+    assert b"reservations still present" in operator(host, "pool-resume", success=False)
+    await asyncio.to_thread(host.start)
+    assert host.inspect()["pool_draining"]
+    assert not (await host.client("waiting").info())["global"]
+    await expect("PermissionDenied", third.prewarm(count=1, **host.profile))
+    await expect("PermissionDenied", third.spawn("other", **spec))
+    private = await third.spawn("private", image=host.digest)
+    assert (await private.run(["id"])).code == 0
+    await private.stop()
+    assert (await third.wait_reclaimed(private.batch_id)).destroyed == 1
+    await stream.write(b"still live\n")
+    await stream.close_stdin()
+    assert (await stream.collect()).stdout == b"still live\n"
+    await active.stop()
+    assert (await first.wait_reclaimed(active.batch_id)).destroyed == 1
+    assert host.inspect()["reserved_mib"] == 0
+    assert {r["slot"] for r in rows(host, "reserve") if r["pooled"]} == initial
+    operator(host, "pool-resume")
+    assert metrics(host)["agentbox_pool_reset_blocked"] == 0
+    assert rows(host, "pool_resume_fence")[-1]["reset_fault_seq"] == status["reset_fault_seq"]
+    await eventually(lambda: host.pool_status()["states"] == {"ready": 2})
+    await expect("PermissionDenied", third.spawn("third", **request))
+    fresh = await third.spawn("new", **spec)
+    assert rows(host, "bind")[-1]["slot"] not in initial
+    await fresh.stop()
+    assert (await third.wait_reclaimed(fresh.batch_id)).reset_verified == 1
+    operator(host, "pool-drain")
+    await eventually(lambda: host.inspect()["slots"] == 0)
+    await asyncio.gather(*(g.delete() for g in (first, second, third)))
+    print("PASS  reset failure blocks refill and queued work across restart, live peer preserved")
 
 
 async def maintenance(host):
@@ -247,6 +303,8 @@ def main():
         asyncio.run(stop_refill(host))
     with Host(args, slots=1, max_resets=1) as host:
         asyncio.run(rotation(host))
+    with Host(args, slots=2, target=2) as host:
+        asyncio.run(reset_fault(host))
     with Host(args, slots=2, target=2) as host:
         asyncio.run(maintenance(host))
     with Host(args, slots=1, target=1) as host:

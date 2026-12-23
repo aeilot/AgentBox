@@ -21,6 +21,16 @@ fn ledger_bytes(state: &Path) -> Result<u64> {
     Ok(total)
 }
 
+pub fn reset_blocked(state: &Path) -> Result<bool> {
+    let path = state.join("ledger.sqlite");
+    if !path.try_exists()? {
+        return Ok(false);
+    }
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+    Ok(crate::store::pool_gate(&db)?.blocked)
+}
+
 /// Fast operator snapshot. Reading the ledger cannot prove a live daemon or
 /// guest is responsive. Report the lock, never advertise admission readiness.
 pub fn pool_status(state: &Path) -> Result<Value> {
@@ -79,9 +89,12 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         &conn,
         "SELECT count(*) FROM requests WHERE admitting=1 AND reply IS NULL",
     )?;
+    let gate = crate::store::pool_gate(&conn)?;
     Ok(json!({
         "checked_ms":now,"writer_locked":writer_locked,
-        "paused":crate::config::pool_paused(state),"draining":crate::config::pool_draining(state),
+        "paused":crate::config::pool_paused(state),
+        "draining":crate::config::pool_draining(state) || gate.blocked,
+        "reset_blocked":gate.blocked,"reset_fault_seq":gate.blocked.then_some(gate.seq),
         "strategy":config["strategy"],
         "target":config["warm_target"],"capacity":config["capacity"],
         "states":states,"oldest_transition_ms":oldest,
@@ -179,7 +192,7 @@ pub fn inspect(state: &Path) -> Result<Value> {
     Ok(
         json!({"checked_ms":now_ms(),"ledger":"ok","slots":slots,"states":by_state,
         "pooled_slots":pooled,"snapshot_slots":snapshots,"pool_paused":crate::config::pool_paused(state),
-        "pool_draining":crate::config::pool_draining(state),
+        "pool_draining":crate::config::pool_draining(state) || crate::store::pool_gate(&conn)?.blocked,
         "storage_available_mib":free.mib,"storage_available_inodes":free.inodes,
         "reserved_mib":total,"groups_mib":charged,"pool_mib":total-charged,
         "created":created,"destroyed":retired,"reset_verified":resets,

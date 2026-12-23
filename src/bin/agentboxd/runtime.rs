@@ -128,6 +128,14 @@ impl Runtime {
                     json!({"slot":old.id,"generation":old.generation,"reason":why,
                         "shim":step,"oom_kills":oom_kills}),
                 )?;
+                // Include uncommitted resets found during crash recovery.
+                if now.state == "resetting" && now.reusable {
+                    store::audit(
+                        db,
+                        "pool_reset_fault",
+                        json!({"quarantine_seq":db.last_insert_rowid()}),
+                    )?;
+                }
                 store::retire(db, &old.id)?;
             }
             Ok(())
@@ -219,12 +227,13 @@ impl Runtime {
             && self.cfg.pool_admitting()
             && slot.generation < self.cfg.pool.max_resets
             && !self.cfg.storage_pressure()?;
-        let resetting = self.db.write(|db| {
+        let (resetting, reset) = self.db.write(|db| {
             store::revoked(db, slot, cpu)?;
+            let reset = reset && !store::pool_gate(db)?.blocked;
             if !reset {
                 store::retire(db, &slot.id)?;
             }
-            store::slot(db, &slot.id)
+            Ok((store::slot(db, &slot.id)?, reset))
         })?;
         self.changed.notify_waiters();
         if !reset {
@@ -312,7 +321,7 @@ impl Runtime {
         let slots = self.db.write(|db| {
             let mut inventory = store::slots(db)?;
             let paused = !self.cfg.pool_enabled();
-            let draining = config::pool_draining(&self.cfg.state);
+            let draining = config::pool_draining(&self.cfg.state) || store::pool_gate(db)?.blocked;
             for slot in &mut inventory {
                 // Operator fences and normal idle expiry are retirements. Mark
                 // them before the first await so they cannot be bound again.

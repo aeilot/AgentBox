@@ -55,6 +55,7 @@ pub fn render(status: &Value) -> Result<String> {
     for (name, key) in [
         ("pool_paused", "paused"),
         ("pool_draining", "draining"),
+        ("pool_reset_blocked", "reset_blocked"),
         ("host_writer_locked", "writer_locked"),
         ("host_storage_pressure", "storage_pressure"),
     ] {

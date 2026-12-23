@@ -114,6 +114,7 @@ async def exercise(host):
         identities.add(identity)
         await interrupt(host, agent, slot)
         await recover(host, stream, slot, stage, still_charged=stage == "draining")
+        assert host.pool_status()["reset_blocked"] == (stage == "resetting")
         await agent.stop(request_id="close")
         receipt = await tenant.wait_reclaimed(agent.batch_id)
         assert (receipt.destroyed, receipt.reset_verified) == (1, 0)

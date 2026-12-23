@@ -81,6 +81,17 @@ async def pending_admissions(host):
     print("PASS  revoked credentials and interrupted batch cannot commit later")
 
 
+def damage_test_baseline(host, slot):
+    # A storage fault in the disposable test directory, outside the active VMM.
+    path = host.db / "slots" / slot / "baseline.qcow2"
+    assert path.stat().st_mode & 0o777 == 0o400
+    assert not (path.parent / "vmm/state.qcow2").exists()
+    path.chmod(0o600)
+    with path.open("ab") as f:
+        f.write(b"corrupt-test-baseline")
+    return path
+
+
 async def race_and_corrupt(host):
     groups = [await project(host, name) for name in ("red", "blue")]
     await groups[0].prewarm(count=3, **host.profile)
@@ -96,15 +107,13 @@ async def race_and_corrupt(host):
     assert not await loser.agents()
     assert len(rows(host, "bind")) == 3
     assert len(await agents[0].group.agents()) == 3
-    # No guest writes the file. Simulate a storage fault outside one active VMM.
     binding = rows(host, "bind")[-1]
-    path = host.db / "slots" / binding["slot"] / "baseline.qcow2"
-    assert path.stat().st_mode & 0o777 == 0o400
-    assert not (path.parent / "vmm/state.qcow2").exists()
-    path.chmod(0o600)
-    with path.open("ab") as f:
-        f.write(b"corrupt-test-baseline")
-    await asyncio.gather(*(a.stop() for a in agents))
+    path = damage_test_baseline(host, binding["slot"])
+    # Two verified slots must leave inventory when the third reset fails.
+    failed = next(a for a in agents if a.id == binding["agent"])
+    await asyncio.gather(*(a.stop() for a in agents if a != failed))
+    await eventually(lambda: len(rows(host, "reset_ok")) == 2)
+    await failed.stop()
     report = await agents[0].group.wait_reclaimed("race", timeout_s=30)
     assert (report.reset_verified, report.destroyed) == (2, 1), report
     assert not path.exists()
@@ -113,11 +122,17 @@ async def race_and_corrupt(host):
     assert failure["shim"] == {"failed": "digest", "errno": None}, failure
     assert failure["oom_kills"] == (0 if "--cgroup-root" in host.args else None)
     await expect(
-        "PoolTimeout",
+        "PermissionDenied",
         loser.spawn_many(("c", "r", "t"), timeout_s=1, warm="required", **host.profile),
     )
     assert len(rows(host, "reserve")) == 3 and not await loser.agents()
     assert all(r["slot"] != binding["slot"] for r in rows(host, "reset_ok"))
+    await eventually(lambda: host.inspect()["slots"] == 0)
+    assert host.pool_status()["reset_blocked"]
+    await asyncio.to_thread(
+        subprocess.run, [host.daemon, "pool-resume", "--state-dir", host.db], check=True, timeout=8
+    )
+    assert not host.pool_status()["draining"]
     # The consumed error key remains terminal after capacity changes.
     await expect("PoolTimeout", loser.spawn_many(("c", "r", "t"), **opts))
     await asyncio.gather(*(g.delete() for g in groups))
@@ -202,6 +217,7 @@ async def shim_death(host):
 
 async def expires_without_daemon(host):
     group = await project(host, "expiration")
+    await group.prewarm(count=1, **host.profile)
     agent = await group.spawn("lease", warm="required", lease_s=2, **host.profile)
     stream = await agent.exec(["sleep", "60"], timeout_s=60)
     frozen = None
@@ -238,6 +254,7 @@ async def expires_without_daemon(host):
 
 async def vmm_exit(host):
     group = await project(host, "vmm")
+    await group.prewarm(count=1, **host.profile)
     agent = await group.spawn("agent", warm="required", **host.profile)
     binding = rows(host, "bind")[-1]
     assert binding["agent"] == agent.id

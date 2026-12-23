@@ -33,6 +33,7 @@
 | 高 · 同主体的低权限凭据能否继承全局执行权 | 发租和执行各自核对全局权限。快照发证需要单独同意，旧授权在升级时保留单次租用范围。`fresh` 拒绝快照策略，未授权或暂停时拒绝新请求 | [请求校验](../src/bin/agentboxd/validate.rs)、[分派](../src/bin/agentboxd/api.rs)、[策略](../tests/policies.py) |
 | 高 · VMM 与 shim 共享服务 UID，核验成员和写入范围不足 | 全局模式要求 Landlock ABI 6，shim 和 VMM 各自受限。QEMU 的目录写入限于独立子树。检查 cgroup 恰有对应的两个进程、无子层级且限制未变。每次开机复核镜像及工具摘要 | [Linux 约束](../src/bin/agentboxd/linux.rs)、[叶节点](../src/bin/agentboxd/limits.rs)、[内核观测](../tests/lifecycle.py) |
 | 高 · 排队请求可能错过短暂的维护窗口 | 计划排空与紧急暂停使用持久化标志。恢复前检查全局库存为零，持久化新的准入序号。冻结测试服务完成开关后，再恢复调度并核实旧请求被拒绝 | [运维命令](../src/bin/agentboxd/config.rs)、[等待中的请求](../tests/faults.py)、[排空实测](../tests/policies.py) |
+| 高 · 单台重置异常时同一池仍可发租，无法确定问题是否影响同一环境的其他 VM | 隔离未确认的重置时，在同一事务内写入全局排空记录。停止选择候选、最终提交和补货，重启后仍生效。人工恢复须先清场 | [运行时](../src/bin/agentboxd/runtime.rs)、[在租任务与等待者](../tests/policies.py)、[中断恢复](../tests/interruptions.py) |
 | 运维 · 叶节点删除与 CPU 终值落盘之间存在中断窗口 | 先持久化终值，后移除空 cgroup，核实目录清理后才结算释放。未取得数据时记为未知 | [回收](../src/bin/agentboxd/host.rs)、[重开账本测试](../src/bin/agentboxd/tests.rs) |
 | 运维 · 补货遇到私有排队、空间不足或服务停机 | 按各组首个可执行请求判断优先级，补货限并发和退避。低水位关闭新工作。退役期间再次检查仍在启动的 shim | [准入](../src/bin/agentboxd/admission.rs)、[水位与关机](../tests/policies.py)、[实际空间压力](../tests/storage.py)、[离线恢复](../tests/recovery.py) |
 | 运维 · 同一私有请求在退役期间重复淘汰暖机，部分启动容量被其他组领取后大批次不再补足 | 只对仍缺少的容量决定淘汰数。允许按最新库存补齐可冷启的请求，分开控制私有和全局启动失败退避，只考虑每组首个请求 | [准入](../src/bin/agentboxd/admission.rs)、[混合争用](../tests/contention.py) |
@@ -55,6 +56,8 @@
 - `quarantine` 记录保留固定词表中的失败阶段、可用的系统错误号和 cgroup 的 `oom_kill` 计数。进程突然消失或没有回执时保留空值，禁止重放未确认的操作。回归测试要求受损基线被定位为 `digest`，只能销毁。任何异常隔离销毁仍使混合验收失败。
 
 [9581c0c 的快照复测](https://github.com/aeilot/AgentBox/actions/runs/51232554969/job/158249253483)在第 30 轮遇到一次首次重置超时。两台归还实例中一台恢复通过，另一台超过 15 秒后隔离销毁，`oom_kill` 为 0。该作业判失败。后续诊断将超时前最后一个等待步骤及其停留时间记入 `shim.stalled`，不改变总时限，也不记录任何输入输出。
+
+[94019d7 的快照诊断](https://github.com/aeilot/AgentBox/actions/runs/51235043164/job/158257447826)完成 100 轮争用、1,000 份租约和 700 次重置，CPU 未知区间为零。该版本没有复现上一次超时，尚不能据此判定根因。后续版本把重置失败和重启后发现的未提交重置都纳入[自动排空](warm-pool.md)。
 
 [87fff9d 的磁盘验收](https://github.com/aeilot/AgentBox/actions/runs/51233340472/job/158251863566)在 64 MiB、256 个 inode 的临时卷上分别验证两条准入水位。控制面离线且两种资源均已耗尽时，已发租的流在排空后仍可读写，紧急暂停后 93 ms 中断。恢复后旧句柄被拒，计量完整，新租约使用新实例。仅为该次观测。
 

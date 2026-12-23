@@ -562,6 +562,10 @@ fn resume(state: &Path) -> Result<()> {
     )?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch("PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF; BEGIN IMMEDIATE;")?;
+    let gate = crate::store::pool_gate(&db)?;
+    if !gate.blocked && !pool_paused(state) && !pool_draining(state) {
+        return Ok(());
+    }
     let busy: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM slots WHERE pooled=1)",
         [],
@@ -577,7 +581,13 @@ fn resume(state: &Path) -> Result<()> {
     // Rotate the admission epoch durably BEFORE lifting any fence. Even a
     // pending request that missed both marker changes must not bind later.
     // On failure the marker remains authoritative. Another resume is safe.
-    crate::store::audit(&db, "pool_resume_fence", serde_json::json!({}))?;
+    crate::store::audit(
+        &db,
+        "pool_resume_fence",
+        serde_json::json!({
+            "reset_fault_seq":gate.blocked.then_some(gate.seq)
+        }),
+    )?;
     db.execute_batch("COMMIT")?;
     for marker in [DRAINING, PAUSED] {
         let path = state.join(marker);
@@ -604,7 +614,13 @@ pub fn update_pool(state: &Path, action: PoolAction) -> Result<(bool, bool)> {
         PoolAction::Drain if !pool_paused(&state) && !pool_draining(&state) => {
             close_pool(&state, DRAINING)?
         }
-        PoolAction::Resume if pool_paused(&state) || pool_draining(&state) => resume(&state)?,
+        PoolAction::Resume
+            if pool_paused(&state)
+                || pool_draining(&state)
+                || state.join("ledger.sqlite").try_exists()? =>
+        {
+            resume(&state)?
+        }
         _ => (),
     }
     fs::File::open(&state)?.sync_all()?;

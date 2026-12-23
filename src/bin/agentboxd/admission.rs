@@ -183,7 +183,10 @@ impl Runtime {
     }
 
     fn stock(&self, db: &rusqlite::Connection, count: usize, automatic: bool) -> Result<Vec<Slot>> {
-        if !self.cfg.pool_admitting() {
+        if !self.cfg.pool_admitting() || store::pool_gate(db)?.blocked {
+            if automatic {
+                return Ok(vec![]);
+            }
             return Err(Error::denied().into());
         }
         if self.queue.waiting_private() || !self.boot_delay(true).available() {
@@ -412,6 +415,9 @@ impl Runtime {
         }
         self.db.write(|db| {
             self.authorize_batch(b)?;
+            if b.pooled {
+                store::pool_epoch(db)?;
+            }
             ensure!(expires > now_ms(), "expired before commit");
             store::activate(db, b.key, b.group, bindings, expires)
         })

@@ -144,13 +144,38 @@ pub fn find_lease(db: &Connection, group: &str, agent: &str) -> Result<Slot> {
     .optional()?
     .ok_or_else(|| Error::stale().into())
 }
+/// A reset failure closes admission in the very transaction that quarantines
+/// the VM. Only a subsequent operator resume can supersede the fault.
+#[derive(Default)]
+pub struct PoolGate {
+    pub seq: u64,
+    pub blocked: bool,
+}
+
+pub fn pool_gate(db: &Connection) -> Result<PoolGate> {
+    Ok(db
+        .query_row(
+            "SELECT seq,kind='pool_reset_fault' FROM audit
+         WHERE kind IN ('pool_resume_fence','pool_reset_fault') ORDER BY seq DESC LIMIT 1",
+            [],
+            |row| {
+                Ok(PoolGate {
+                    seq: row.get(0)?,
+                    blocked: row.get(1)?,
+                })
+            },
+        )
+        .optional()?
+        .unwrap_or_default())
+}
+
 /// A resume completed while a request was asleep invalidates that request.
 pub fn pool_epoch(db: &Connection) -> Result<u64> {
-    Ok(db.query_row(
-        "SELECT coalesce(max(seq), 0) FROM audit WHERE kind='pool_resume_fence'",
-        [],
-        |row| row.get(0),
-    )?)
+    let gate = pool_gate(db)?;
+    if gate.blocked {
+        return Err(Error::denied().into());
+    }
+    Ok(gate.seq)
 }
 
 pub fn audit(db: &Connection, kind: &str, details: Value) -> Result<()> {

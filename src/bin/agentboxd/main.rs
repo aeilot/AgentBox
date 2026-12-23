@@ -76,7 +76,8 @@ async fn main() -> anyhow::Result<()> {
             println!(
                 "{}",
                 serde_json::json!({"image":cfg.image.digest,"policy":cfg.policy,"accel":cfg.image.accel,
-                "dev":!cfg.image.hardened,"cgroups":cfg.cgroup.is_some(),"global":cfg.pool_admitting(),
+                "dev":!cfg.image.hardened,"cgroups":cfg.cgroup.is_some(),
+                "global":cfg.pool_admitting() && !inspect::reset_blocked(&cfg.state)?,
                 "pool_strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,
                 "landlock_scoped":cfg.image.scoped,
                 "max_snapshot_resets":cfg.pool.max_resets,

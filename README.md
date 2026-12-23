@@ -73,7 +73,7 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
 | `--warm-target 3` | `reuse="fresh"` | 只发放从未租出的 VM。旧实例销毁，后台按目标补货 |
 | `--warm-target 3 --allow-snapshot-reuse` | `reuse="global"` | 恢复租前封存的原始基线，验证新身份和代次，达到上限后轮换 |
 
-`warm="required"` 只等待合格库存。`global` 接受宿主选定的策略，`fresh` 拒绝可能复用旧实例的池。维护时用 `pool-drain` 停止新申请并等待现有租约结束。紧急时用 `pool-pause` 撤销全局租约。两者都保留私有执行。操作步骤见[宿主指南](docs/operations/host.md)。
+`warm="required"` 只等待合格库存。`global` 接受宿主选定的策略，`fresh` 拒绝可能复用旧实例的池。重置失败或重启发现未提交的重置时，自动排空全局池。确认已清场并完成排查后，由管理员恢复。维护时用 `pool-drain` 停止新申请并等待现有租约结束。紧急时用 `pool-pause` 撤销全局租约。两者都保留私有执行。操作步骤见[宿主指南](docs/operations/host.md)。
 
 | 阶段 | 承担额度 | 允许的操作 |
 | --- | --- | --- |

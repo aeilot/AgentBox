@@ -524,6 +524,49 @@ fn maintenance_cannot_weaken_a_pause_or_reopen_a_live_pool() -> Result<()> {
 }
 
 #[test]
+fn reset_fault_survives_a_restart_until_confirmed_empty_and_resumed() -> Result<()> {
+    use config::{PoolAction::Resume, change_pool};
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, db) = database()?;
+    let root = dir.path();
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+    let slot = db.write(|db| add_slot(db, true, true, "policy", 768))?;
+    // No partial fault can be published by a rolled-back quarantine.
+    let rollback: Result<()> = db.write(|db| {
+        audit(db, "pool_reset_fault", json!({"quarantine_seq":1}))?;
+        anyhow::bail!("rollback");
+    });
+    assert!(rollback.is_err());
+    assert_eq!(db.read(pool_epoch)?, 0);
+    db.write(|db| {
+        audit(db, "pool_reset_fault", json!({"quarantine_seq":1}))?;
+        for _ in 0..1001 {
+            audit(db, "pool_cpu", json!({"cpu_us":0}))?;
+        }
+        Ok(())
+    })?;
+    assert_eq!(status(db.read(pool_epoch).unwrap_err()), "PermissionDenied");
+    assert!(crate::inspect::reset_blocked(root)?);
+    drop(db);
+    let db = Store::open(&root.join("ledger.sqlite"))?;
+    let blocked = db.read(pool_gate)?;
+    assert!(blocked.blocked);
+    assert!(change_pool(root, Resume).is_err());
+    assert_eq!(db.read(pool_gate)?.seq, blocked.seq);
+    db.write(|db| {
+        retire(db, &slot.id)?;
+        destroyed(db, &slot.id)
+    })?;
+    change_pool(root, Resume)?;
+    assert!(!crate::inspect::reset_blocked(root)?);
+    let next = db.read(pool_epoch)?;
+    assert!(next > blocked.seq);
+    change_pool(root, Resume)?;
+    assert_eq!(db.read(pool_epoch)?, next);
+    Ok(())
+}
+
+#[test]
 fn changing_host_strategy_does_not_upgrade_existing_grants() -> Result<()> {
     let mut identity: config::Identity =
         serde_json::from_str(r#"{"principal":"team","global":true}"#)?;

@@ -144,7 +144,9 @@ impl Runtime {
         }
         let result = match r.command {
             Info => {
-                let global = who.allows(self.cfg.pool) && self.cfg.pool_admitting();
+                let global = who.allows(self.cfg.pool)
+                    && self.cfg.pool_admitting()
+                    && !db.read(store::pool_gate)?.blocked;
                 Response::Ok(json!({
                     "version": wire::VERSION,
                     "image": self.cfg.image.digest,
