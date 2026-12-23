@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       policy:
-        description: Pool policy to exercise
+        description: Pool policy or a dedicated four-hour rotation test
         type: choice
-        options: [both, snapshot, replace]
+        options: [both, snapshot, replace, snapshot-rotation]
         default: both
       mixed_only:
         description: Run the 100 mixed waves without the four-hour endurance stage
@@ -209,7 +209,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pool: ${{ fromJSON(inputs.policy == 'snapshot' && '["snapshot"]' || inputs.policy == 'replace' && '["replace"]' || '["replace","snapshot"]') }}
+        pool: ${{ fromJSON(startsWith(inputs.policy, 'snapshot') && '["snapshot"]' || inputs.policy == 'replace' && '["replace"]' || '["replace","snapshot"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,6 +223,7 @@ jobs:
           cargo build --release --locked
           python3 tools/build_guest.py
       - name: Mix 100 waves of private and warm batches
+        if: ${{ inputs.mixed_only || inputs.policy != 'snapshot-rotation' }}
         env:
           STRATEGY: ${{ matrix.pool }}
         run: |
@@ -233,7 +234,7 @@ jobs:
             /usr/bin/python3 -u tests/contention.py --daemon "$PWD/target/release/agentboxd" \
             --strategy "$STRATEGY" --waves 100
       - name: Exercise first restores for 30 minutes
-        if: ${{ matrix.pool == 'snapshot' && !inputs.mixed_only }}
+        if: ${{ matrix.pool == 'snapshot' && !inputs.mixed_only && inputs.policy != 'snapshot-rotation' }}
         run: |
           set -o pipefail
           sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
@@ -250,20 +251,26 @@ jobs:
         if: ${{ !inputs.mixed_only }}
         env:
           STRATEGY: ${{ matrix.pool }}
+          PLAN: ${{ inputs.policy == 'snapshot-rotation' && 'linux4h-rotation' || 'linux4h' }}
         run: |
           set -o pipefail
+          limit=250
+          if test "$PLAN" = linux4h-rotation; then
+            test "$STRATEGY" = snapshot
+            limit=1
+          fi
           sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
             --property=SupplementaryGroups=kvm \
             --property=Delegate=yes --property=DelegateSubgroup=control \
             --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
             /usr/bin/python3 -u tests/endurance.py --daemon "$PWD/target/release/agentboxd" \
             --strategy "$STRATEGY" --seconds 14400 --min-rounds 1200 --handoff-every 250 \
-            --max-resets 250 --progress-s 300 | tee "$RUNNER_TEMP/measurements.log"
-          python3 tools/check_endurance.py "$RUNNER_TEMP/measurements.log" --plan linux4h \
+            --max-resets "$limit" --progress-s 300 | tee "$RUNNER_TEMP/measurements.log"
+          python3 tools/check_endurance.py "$RUNNER_TEMP/measurements.log" --plan "$PLAN" \
             --strategy "$STRATEGY" --daemon target/release/agentboxd --image-file .build/x86_64/digest
           tail -1 "$RUNNER_TEMP/measurements.log" | jq -e 'select(.event == "verified")' > "$RUNNER_TEMP/report.json"
           {
-            echo "### $STRATEGY"
+            echo "### $STRATEGY ($PLAN)"
             echo '```json'
             cat "$RUNNER_TEMP/report.json"
             echo '```'

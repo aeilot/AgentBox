@@ -27,6 +27,7 @@ class Plan:
 PLANS = {
     "ci45": Plan("x86_64", 45, 4, 0, 15, 4, 3),
     "linux30m-snapshot": Plan("x86_64", 1800, 300, 0, 60, 50, 1, "snapshot"),
+    "linux4h-rotation": Plan("x86_64", 14400, 1200, 0, 300, 250, 1, "snapshot"),
     "linux4h": Plan("x86_64", 14400, 1200, 0, 300, 250, 250),
     "arm30m-snapshot": Plan("aarch64", 1800, 180, 3900, 60, 50, 1, "snapshot"),
     "arm4h-snapshot": Plan("aarch64", 14400, 3000, 3000, 300, 250, 250, "snapshot"),

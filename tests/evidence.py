@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import sys
 from collections import Counter
 from dataclasses import dataclass
 
@@ -39,8 +40,25 @@ class History:
     def __enter__(self):
         return self
 
-    def __exit__(self, *_):
-        self.db.close()
+    def __exit__(self, exc_type, *_):
+        try:
+            if exc_type is not None:
+                # Preserve the failure stage even if another Group was
+                # denied first. Never print slot IDs, proofs or raw frames.
+                recent = self.db.execute(
+                    """SELECT seq, json_extract(details,'$.generation') AS generation,
+                       json_extract(details,'$.oom_kills') AS oom_kills,
+                       json_extract(details,'$.shim.failed') AS failed,
+                       json_extract(details,'$.shim.stalled.stage') AS stalled,
+                       json_extract(details,'$.shim.stalled.elapsed_ms') AS elapsed_ms
+                       FROM audit WHERE kind='quarantine' ORDER BY seq DESC LIMIT 3"""
+                )
+                for row in recent:
+                    print("quarantine", json.dumps(dict(row)), file=sys.stderr)
+        except sqlite3.Error:
+            print("quarantine history unavailable", file=sys.stderr)
+        finally:
+            self.db.close()
 
     def read(self):
         rows = self.db.execute(

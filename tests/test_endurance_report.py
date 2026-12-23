@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
-from check_endurance import PLANS, verify  # noqa: E402
+from check_endurance import PLANS, verify, verify_counts  # noqa: E402
 
 
 def sample(strategy):
@@ -89,6 +89,27 @@ class EnduranceReportTests(unittest.TestCase):
         events[-1]["period_ms"] = 15000
         with self.assertRaisesRegex(ValueError, "invalid pacing"):
             verify(events, replace(self.plan, period_ms=15000), "snapshot")
+
+    def test_independent_first_restores(self):
+        checkpoint = dict(
+            strategy="snapshot",
+            rounds=1200,
+            restarts=4,
+            transfers=1800,
+            resets=1800,
+            destroyed=1800,
+        )
+        plan = PLANS["linux4h-rotation"]
+        verify_counts(checkpoint, plan, "snapshot")
+        # After an odd number of rounds, the final three restores have
+        # not yet been followed by a cross-group handover.
+        checkpoint.update(rounds=1201, resets=1803)
+        verify_counts(checkpoint, plan, "snapshot")
+        with self.assertRaises(ValueError):
+            verify_counts(checkpoint, PLANS["linux4h"], "snapshot")
+        checkpoint.update(transfers=1803)
+        with self.assertRaises(ValueError):
+            verify_counts(checkpoint, plan, "snapshot")
 
     def test_no_hypervisor_fallback(self):
         for field, value in (
