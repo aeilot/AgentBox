@@ -34,13 +34,15 @@
 | 高 · VMM 与 shim 共享服务 UID，核验成员和写入范围不足 | 全局模式要求 Landlock ABI 6，shim 和 VMM 各自受限。QEMU 的目录写入限于独立子树。检查 cgroup 恰有对应的两个进程、无子层级且限制未变。每次开机复核镜像及工具摘要 | [Linux 约束](../src/bin/agentboxd/linux.rs)、[叶节点](../src/bin/agentboxd/limits.rs)、[内核观测](../tests/lifecycle.py) |
 | 运维 · 叶节点删除与 CPU 终值落盘之间存在中断窗口 | 先持久化终值，后移除空 cgroup，核实目录清理后才结算释放。未取得数据时记为未知 | [回收](../src/bin/agentboxd/host.rs)、[重开账本测试](../src/bin/agentboxd/tests.rs) |
 | 运维 · 补货遇到私有排队、空间不足或服务停机 | 按各组首个可执行请求判断优先级，补货限并发和退避。低水位关闭新工作。退役期间再次检查仍在启动的 shim | [准入](../src/bin/agentboxd/admission.rs)、[水位与关机](../tests/policies.py) |
+| 运维 · 同一私有请求在退役期间重复淘汰暖机，部分启动容量被其他组领取后大批次不再补足 | 只对仍缺少的容量决定淘汰数。允许按最新库存补齐可冷启的请求，分开控制私有和全局启动失败退避，只考虑每组首个请求 | [准入](../src/bin/agentboxd/admission.rs)、[混合争用](../tests/contention.py) |
 | 运维 · 长时间导出会使读事务持有旧 WAL 视图 | 导出固定尾号，每 128 条释放读取事务，写 stdout 前关闭游标。库存检查只查当前实例、最新配置与最近 1,000 条事件 | [导出](../src/bin/agentboxd/store.rs)、[监控](../src/bin/agentboxd/inspect.rs) |
 
 ### 回归中实际出现的失败
 
 - 将验证改成每代仅一次后，原有封存点保留了第一次验证的身份。恢复后的重复验证被正确拒绝，策略测试没有拿到重置回执。封存移到首次挑战之前，重新构建两种架构的 Guest，原机交接通过。
 - macOS HVF 测试曾在补货时关闭服务，两个启动中的 shim 晚于销毁请求建立套接字。旧测试实例在空闲截止后退出，已核对进程表。修复后新增启动中关机测试，并在 HVF 和 Linux KVM 复查。开发模式仅验证功能。
-- Apple Virtualization.framework 外层测试机曾以 `VZErrorDomain Code 1` 退出。该次没有完整结果，排除在通过数据之外。相同输入重跑通过。尚不能从外层错误判断具体归因。
+- 三台已就绪时只申请一个私有实例，原逻辑实际淘汰了两台。修复后核对了另外两台的原始实例 ID。六组争用三台容量时，两个不同的批次曾在有空位时仍等到 `PoolTimeout`。macOS HVF 和 Linux KVM 均复现了超时。修复后以并发批次验证实际分配的类型、租约及账单。
+- Apple Virtualization.framework 外层测试机在一次故障回归和两次混合负载中以 `VZErrorDomain Code 1` 退出。三次均未取得完整结果，排除在通过数据之外。故障回归以相同输入重跑通过。混合负载的两次中断均发生在快照阶段完成后、单次租用阶段期间。需在独立宿主验证，尚不能从外层错误判断具体归因。
 
 ## 依赖与镜像
 

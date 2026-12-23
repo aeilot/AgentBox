@@ -10,7 +10,7 @@ use agentbox::protocol::{Error, Response, Warm, id};
 use anyhow::{Result, ensure};
 use serde_json::json;
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -43,7 +43,7 @@ impl Queue {
         // A private request queued behind a warm request for the same
         // Group cannot run first. Blocking refill here would stall both.
         let q = self.0.lock().unwrap();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         q.iter().any(|t| seen.insert(&t.group) && !t.pooled)
     }
     fn enter(&self, group: &str, pooled: bool, count: usize) -> Result<Waiting<'_>> {
@@ -73,7 +73,7 @@ fn refill_respects_the_first_eligible_request_per_group() {
     assert!(!later.turn(1));
     assert!(!queue.waiting_private());
     let other = queue.enter("b", false, 1).unwrap();
-    assert!(queue.waiting_private());
+    assert!(queue.waiting_private() && other.turn(1));
     drop(other);
     assert!(!queue.waiting_private());
     drop(warm);
@@ -82,7 +82,10 @@ fn refill_respects_the_first_eligible_request_per_group() {
 impl Waiting<'_> {
     fn turn(&self, available: usize) -> bool {
         let q = self.queue.0.lock().unwrap();
-        for t in q.iter() {
+        let mut seen = HashSet::new();
+        // A later request from some other Group is blocked by its own
+        // head. It cannot claim ready inventory or block the current head.
+        for t in q.iter().filter(|t| seen.insert(&t.group)) {
             if t.id == self.ticket.id {
                 return true;
             }
@@ -137,12 +140,53 @@ impl Backoff {
     }
 }
 
+/// Pending teardown can reduce the number of *additional* evictions. It
+/// cannot increase free capacity. Stop waiting on a stalled teardown after
+/// one normal Linux cleanup budget, but keep charging it until confirmed.
+fn evictions(slots: &[Slot], shortage: usize, now: i64) -> usize {
+    let pending = slots
+        .iter()
+        .filter(|s| {
+            (s.state == "retiring" || (s.state == "draining" && !s.reusable))
+                && now.saturating_sub(s.changed_ms) < 5000
+        })
+        .count();
+    shortage.saturating_sub(pending)
+}
+
+#[test]
+fn pending_cleanup_only_offsets_new_evictions() -> Result<()> {
+    let db = rusqlite::Connection::open_in_memory()?;
+    db.execute_batch(include_str!("schema.sql"))?;
+    let first = store::add_slot(&db, true, false, "policy", 768)?;
+    let second = store::add_slot(&db, true, false, "policy", 768)?;
+    store::retire(&db, &first.id)?;
+    let since = store::slot(&db, &first.id)?.changed_ms;
+    let current = store::slots(&db)?;
+    assert_eq!(evictions(&current, 1, since + 50), 0);
+    assert_eq!(evictions(&current, 2, since + 50), 1);
+    assert_eq!(evictions(&current, 1, since + 5000), 1);
+    store::retire(&db, &second.id)?;
+    assert_eq!(evictions(&store::slots(&db)?, 1, since + 100), 0);
+    assert_eq!(store::slots(&db)?.len(), 2);
+    Ok(())
+}
+
 impl Runtime {
+    pub(super) fn boot_delay(&self, pooled: bool) -> std::sync::MutexGuard<'_, Backoff> {
+        let delay = if pooled {
+            &self.backoff
+        } else {
+            &self.private_backoff
+        };
+        delay.lock().unwrap()
+    }
+
     fn stock(&self, db: &rusqlite::Connection, count: usize, automatic: bool) -> Result<Vec<Slot>> {
         if !self.cfg.pool_enabled() {
             return Err(Error::denied().into());
         }
-        if self.queue.waiting_private() || !self.backoff.lock().unwrap().available() {
+        if self.queue.waiting_private() || !self.boot_delay(true).available() {
             return Ok(vec![]);
         }
         let slots = store::slots(db)?;
@@ -154,10 +198,21 @@ impl Runtime {
                     && matches!(s.state.as_str(), "preparing" | "ready" | "resetting")
             })
             .count();
-        let mut need = count
-            .saturating_sub(stocked)
-            .min(self.cfg.slots.saturating_sub(slots.len()));
+        let missing = count.saturating_sub(stocked);
+        let free = self.cfg.slots.saturating_sub(slots.len());
+        let mut need = missing.min(free);
         if automatic {
+            // A timed-out private request can leave an unleased VM behind.
+            // Once private waiters have gone, reclaim only the shortfall.
+            if missing > free {
+                for old in slots
+                    .iter()
+                    .filter(|s| !s.pooled && s.state == "ready")
+                    .take(evictions(&slots, missing - free, now_ms()))
+                {
+                    store::retire(db, &old.id)?;
+                }
+            }
             let starting = slots.iter().filter(|s| s.state == "preparing").count();
             need = need.min(3_usize.saturating_sub(starting));
         }
@@ -231,7 +286,7 @@ impl Runtime {
         Ok(())
     }
 
-    fn choose(&self, b: &Batch<'_>, ticket: &Waiting<'_>, may_launch: bool) -> Result<Decision> {
+    fn choose(&self, b: &Batch<'_>, ticket: &Waiting<'_>) -> Result<Decision> {
         if self.cfg.storage_pressure()? {
             return Err(Error::new("StoragePressure", "host storage below watermark").into());
         }
@@ -279,9 +334,11 @@ impl Runtime {
                     db, b.group, &b.key.id, b.names, &options,
                 )?));
             }
+            // A launch stocks the host. It does not reserve a VM for this
+            // ticket. Recompute the deficit if another batch binds first.
             if b.warm == Warm::Required
-                || !may_launch
-                || (b.pooled && !self.backoff.lock().unwrap().available())
+                || (b.pooled && self.queue.waiting_private())
+                || !self.boot_delay(b.pooled).available()
             {
                 return Ok(Decision::Wait);
             }
@@ -296,7 +353,7 @@ impl Runtime {
                 for old in slots
                     .iter()
                     .filter(|slot| slot.state == "ready" && !matching(slot))
-                    .take(missing - free)
+                    .take(evictions(&slots, missing - free, now_ms()))
                 {
                     store::retire(db, &old.id)?;
                 }
@@ -362,7 +419,6 @@ impl Runtime {
         }
         let ticket = self.queue.enter(b.group, b.pooled, b.names.len())?;
         let deadline = Instant::now() + Duration::from_secs(b.timeout_s.into());
-        let mut may_launch = true;
         loop {
             if Instant::now() >= deadline {
                 return Err(Error::new(
@@ -373,13 +429,12 @@ impl Runtime {
             }
             self.authorize_batch(b)?;
             let changed = self.changed.notified();
-            match self.choose(b, &ticket, may_launch)? {
+            match self.choose(b, &ticket)? {
                 Decision::Wait => (),
                 Decision::Launch(slots) => {
                     for slot in slots {
                         self.prepare(slot);
                     }
-                    may_launch = false;
                 }
                 Decision::Bind(bindings) => {
                     ticket.served();

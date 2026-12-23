@@ -19,13 +19,13 @@ async def check(host, groups, expected):
         assert stats["config"]["allocated_cpu"] == stats["leases"]["leased"] == count
 
 
-def verify_cpu(host, totals):
+def verify_cpu(host, totals, events, *, reservations):
     """Every pool end is the next tenant start and vice versa, per physical leaf."""
     ends = defaultdict(int)
     charges = Counter()
     active = {}
     pool = 0
-    for row in host.audit():
+    for row in events:
         event, d = row["kind"], row["details"]
         slot = d.get("slot")
         if event == "pool_cpu":
@@ -41,7 +41,7 @@ def verify_cpu(host, totals):
             assert d["cpu_end"] > ends[slot] and d["cpu_end"] - ends[slot] == d["cpu_us"]
             charges[d["group"]] += d["cpu_us"]
             ends[slot] = d["cpu_end"]
-    assert len(ends) == 3 and not active and dict(charges) == totals
+    assert len(ends) == reservations and not active and dict(charges) == totals
     assert sum(ends.values()) == sum(totals.values()) + pool
     assert host.inspect()["settled_cpu_us"] == {
         "groups": sum(totals.values()),
@@ -92,7 +92,7 @@ async def exercise(host):
     if (await host.client("beta").info())["enforced"]:
         for group in (b, c):
             totals[group.id] = (await group.stats())["usage"]["cpu_us"]
-        verify_cpu(host, totals)
+        verify_cpu(host, totals, host.audit(), reservations=3)
     await b.delete()
     await c.delete()
 

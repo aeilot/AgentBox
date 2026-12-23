@@ -21,6 +21,7 @@ pub struct Runtime {
     pub changed: Notify,
     pub queue: super::admission::Queue,
     pub backoff: std::sync::Mutex<super::admission::Backoff>,
+    pub private_backoff: std::sync::Mutex<super::admission::Backoff>,
 }
 
 impl Runtime {
@@ -70,6 +71,7 @@ impl Runtime {
             changed: Notify::new(),
             queue: Default::default(),
             backoff: Default::default(),
+            private_backoff: Default::default(),
         }))
     }
 
@@ -121,8 +123,9 @@ impl Runtime {
             if start.is_err() && matches!(preparing(), Ok(false)) {
                 return;
             }
-            if slot.pooled {
-                let mut delay = runtime.backoff.lock().unwrap();
+            {
+                // A failure on the snapshot path must not throttle private boots.
+                let mut delay = runtime.boot_delay(slot.pooled);
                 if start.is_err() {
                     delay.failed();
                 } else {
