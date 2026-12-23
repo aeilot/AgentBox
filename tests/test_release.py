@@ -1,0 +1,104 @@
+"""Small fixture archives exercise the release gate without a cross compiler or KVM."""
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import package_release as package  # noqa: E402
+import verify_release as release  # noqa: E402
+
+VERSION = "1.0.0"
+COMMIT = "a" * 40
+
+
+class Release(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.sums = self.folder / "SHA256SUMS"
+        self.client = self.folder / f"agentbox_runtime-{VERSION}-py3-none-any.whl"
+        self.make_wheel()
+        for arch in release.MACHINES:
+            self.make_host(arch)
+
+    def make_host(self, arch, commit=COMMIT, machine=None):
+        files = {path: (ROOT / path).read_bytes() for path in package.PAYLOAD}
+        machine = machine or release.MACHINES[arch]
+        binary = b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little")
+        files["agentboxd"] = binary
+        target = f"{arch}-unknown-linux-musl"
+        files["release.json"] = package.encode(
+            {
+                "version": VERSION,
+                "arch": arch,
+                "commit": commit,
+                "target": target,
+                "image_digest": json.loads(files["guest/digests.json"])[arch],
+                "daemon_sha256": package.sha256(binary),
+            }
+        )
+        files["licenses/rust/COPYRIGHT-library.html"] = b"fixture"
+        files["licenses/crates/test/LICENSE"] = b"fixture"
+        files["licenses/cargo.json"] = package.encode(
+            {
+                "target": target,
+                "packages": [{"name": "test", "notices": ["licenses/crates/test/LICENSE"]}],
+            }
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            package.archive(files, self.folder, f"agentbox-{VERSION}-linux-{arch}", 0)
+
+    def make_wheel(self, change=b""):
+        info = f"agentbox_runtime-{VERSION}.dist-info/"
+        with zipfile.ZipFile(self.client, "w") as out:
+            for path in (ROOT / "sdk/python/agentbox").glob("*.py"):
+                out.writestr(f"agentbox/{path.name}", path.read_bytes() + change)
+            out.write(ROOT / "LICENSE", info + "licenses/LICENSE")
+            out.writestr(
+                info + "METADATA",
+                f"Name: agentbox-runtime\nVersion: {VERSION}\nLicense-Expression: MIT\n",
+            )
+            out.writestr(
+                info + "entry_points.txt", "[console_scripts]\nagentbox = agentbox.cli:main\n"
+            )
+            for name in ("RECORD", "WHEEL", "top_level.txt"):
+                out.writestr(info + name, "")
+
+    def test_round_trip_and_changed_download(self):
+        built = release.verify(self.folder, VERSION, COMMIT, write=True)
+        self.assertEqual(built, release.verify(self.folder, VERSION, COMMIT, write=False))
+        self.assertEqual(len(self.sums.read_text().splitlines()), 3)
+        with self.assertRaises(ValueError):
+            release.verify(self.folder, VERSION, COMMIT, write=True)
+        self.client.write_bytes(b"truncated")
+        with self.assertRaisesRegex(ValueError, "checksums"):
+            release.verify(self.folder, VERSION, COMMIT, write=False)
+
+    def test_refuse_mixed_commits_and_wrong_architecture(self):
+        self.make_host("aarch64", commit="b" * 40)
+        with self.assertRaisesRegex(ValueError, "commit"):
+            release.verify(self.folder, VERSION, COMMIT, write=True)
+        self.make_host("aarch64", machine=release.MACHINES["x86_64"])
+        with self.assertRaisesRegex(ValueError, "ELF"):
+            release.verify(self.folder, VERSION, COMMIT, write=True)
+        self.assertFalse(self.sums.exists())
+
+    def test_refuse_another_wheel_with_the_same_version(self):
+        self.make_wheel(change=b"\n")
+        with self.assertRaisesRegex(ValueError, "wheel file"):
+            release.verify(self.folder, VERSION, COMMIT, write=True)
+        self.assertFalse(self.sums.exists())
+
+    def test_reject_unexpected_release_assets(self):
+        (self.folder / "host.log").write_text("diagnostics")
+        with self.assertRaisesRegex(ValueError, "file set"):
+            release.verify(self.folder, VERSION, COMMIT, write=True)
+        self.assertFalse(self.sums.exists())

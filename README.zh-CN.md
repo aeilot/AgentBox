@@ -1,0 +1,115 @@
+# AgentBox
+
+[English](README.md) · [安装发布包](deploy/INSTALL.md) · [1.0 版本说明](CHANGELOG.md)
+
+**面向 AI Agent 的单机执行运行时。** Group 持有配额和持久数据，Agent 提交命令，Sandbox 提供隔离。Rust 守护进程统一调度，Python 和 Rust 客户端通过本地 Unix socket 访问服务。
+
+1.0 支持 Linux 上的独占 QEMU/KVM MicroVM。每台 VM 有独立内核、1 vCPU、512 MiB 内存、临时文件系统和一个执行 shim。没有网卡、宿主目录挂载或直通设备。客户端断开后，Group 和已提交数据仍可打开。
+
+> **生产边界**　默认关闭全局池。需要低启动延迟时，先在受控主机上试用单次租用的 `replace` 模式。`snapshot` 可在同一信任域内验证原 VM 跨组复用。两者尚未通过独立安全评审，请勿向互不信任的生产租户开放。详见[隔离审计](docs/isolation-audit.md)和[安全边界](SECURITY.zh-CN.md)。
+
+## 安装与命令行
+
+按[安装说明](deploy/INSTALL.md)建立本地服务和凭据。1.0 提供 Linux x86_64 与 AArch64 宿主包、Python wheel 及文件摘要。安装包不含 Guest 镜像。使用包内工具在本地从已锁定的软件包构建。长时验收仍未完成，已通过和未完成的检查见[验证记录](docs/qualification.md)。
+
+```sh
+agentbox info
+agentbox run -- python3 -c 'print(6 * 7)'
+```
+
+`agentbox run` 默认创建临时 Group，等待 VM 回收后删除该组。若希望保存结果，先执行 `agentbox create demo` 并传入 `--group` 对应的 ID。项目名使用 1–96 个 ASCII 字母、数字、下划线、短横线或点。`group.artifacts()` 和 `group.remove(key)` 可列出和删除对象，单组上限为 512 个对象、8 MiB，宿主正文总预算默认为 1 GiB。
+
+## 运行一个 Agent
+
+```python
+import asyncio
+from agentbox import Client, Group
+
+
+async def main():
+    client = Client.from_env()
+    host = await client.info()
+    group = await Group.create(client=client, name="demo", cpu=1, memory="768MiB")
+    try:
+        writer = await group.spawn("writer", image=host["image"])
+        result = await writer.run(["python3", "-c", "print(sum(range(10)))"])
+        if result.code:
+            raise RuntimeError(result.stderr.decode())
+        await group.put("answer", result.stdout)
+        await writer.stop()
+        print(await group.wait_reclaimed(writer.batch_id))
+        print((await group.get("answer")).decode().strip())  # 45
+    finally:
+        await group.delete(force=True)
+
+
+asyncio.run(main())
+```
+
+完整例子见 [Python](examples/hello.py) 和 [Rust](examples/hello.rs)。`delete` 用于清理示例项目。保留项目时记录 `group.id`，后续通过 `Group.open(id)` 恢复访问。
+
+## 构建与验收
+
+需要 Rust 1.90+、Python 3.11+、C 编译器、curl、QEMU 系统模拟器。快照模式还需要 `qemu-img`。构建工具按 [APK 锁文件](guest/packages.lock.json) 校验软件包，生成内核、initramfs 和组合摘要。首次构建需要访问 Alpine 镜像。
+
+```sh
+cargo build --locked
+cargo build --locked --no-default-features --example hello
+python3 tools/build_guest.py
+cargo test --locked --all-targets
+python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
+**Linux 验收**使用本机 KVM、Landlock ABI 6+、seccomp 和 cgroup v2。以下命令适用于具有 `kvm` 组和 systemd 254+ 的专用开发机，测试进程以当前非 root 用户身份运行。每套测试创建临时凭据、账本和独立执行环境。
+
+```sh
+sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
+  --property=SupplementaryGroups=kvm \
+  --property=Delegate=yes --property=DelegateSubgroup=control \
+  --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+  /usr/bin/python3 tests/run.py
+```
+
+**Apple Silicon 开发机**可显式运行 `python3 tests/run.py --dev --accel hvf`。也可用 `python3 tests/pipeline.py --dev --accel tcg` 做可信示例的功能测试。开发模式没有 Linux 上的全部强制限制，服务端不会自动降级。
+
+[部署指南](docs/operations/host.md) 包括守护进程启动、凭据发放、SDK 接入、重启和故障处置。检查已有 cgroup 委托时，可直接运行 `python3 tests/run.py --cgroup-root /path/to/slots`。
+
+## Host-level Global Warm Sandbox Pool
+
+![两组先后领取三台独占 MicroVM。宿主在撤权后选择单次销毁补建或原机快照重置，核实交接再授权。](docs/architecture.zh-CN.svg)
+
+宿主管理员为一台机器选定池策略。客户端可进一步收紧要求。全局库存需要 `--global` 凭据。使用快照时，服务启动和凭据签发都要加上 `--allow-snapshot-reuse`。私有执行保持独立。
+
+| 宿主配置 | SDK 请求 | 租期结束 |
+| --- | --- | --- |
+| 默认关池 | `reuse="none"` | 一次性私有 VM，销毁后释放容量 |
+| `--warm-target 3` | `reuse="fresh"` | 只发放从未租出的 VM。旧实例销毁，后台按目标补货 |
+| `--warm-target 3 --allow-snapshot-reuse` | `reuse="global"` | 恢复租前封存的原始基线，验证新身份和代次，达到上限后轮换 |
+
+`warm="required"` 只等待合格库存。`global` 接受宿主选定的策略，`fresh` 拒绝可能复用旧实例的池。重置失败或重启发现未提交的重置时，自动排空全局池。确认已清场并完成排查后，由管理员恢复。维护时用 `pool-drain` 停止新申请并等待现有租约结束。紧急时用 `pool-pause` 撤销全局租约。两者都保留私有执行。操作步骤见[宿主指南](docs/operations/host.md)。
+
+| 阶段 | 承担额度 | 允许的操作 |
+| --- | --- | --- |
+| 预热、就绪 | 宿主池 | 尚无租户可执行命令 |
+| 为 A 绑定、运行、撤权中 | Group A | 整批提交后开放执行，撤权中拒绝新任务 |
+| 已确认撤权、重置或销毁 | 宿主池 | 无租户执行权，失败实例隔离销毁 |
+| 为 B 绑定、运行 | Group B | 只认可 B 的新租约 |
+
+默认每台预留 768 MiB，三台合计 2304 MiB。每个实例终身使用一个固定 cgroup。换租只转移账本上的归属，宿主始终只预留一次。控制面通过文件描述符传递将执行流交给 shim，守护进程重启期间已授权的流仍可继续。
+
+**第一项替代验收**覆盖 [BoxLite 上游示例](https://github.com/boxlite-ai/boxlite/blob/911b12897b92ffbc34fd0d07bc355cc743e23652/examples/python/07_advanced/ai_pipeline/host.py)。coder、reviewer、tester 各自独占一台 VM。两组各跑一轮，快照模式要求三台原 VM 累计完成六次重置，无补建。单次租用模式则核对六台不同的 VM 和三台待用库存。详见[迁移补丁与验收](docs/ai-pipeline.md)。该结果只覆盖指定工作负载。通用 OCI 镜像、共享执行、容器、gVisor、持久卷和 GPU 仍在后续计划内。
+
+## 设计与运行
+
+| 文档 | 内容 |
+| --- | --- |
+| [隔离审计](docs/isolation-audit.md) | 已修复问题、测试证据和剩余风险 |
+| [长稳测试](docs/endurance.md) | 真实 KVM、跨组交接、资源采样及判定规则 |
+| [实施计划](docs/implementation.md) | 已交付范围、下一步和生产准入条件 |
+| [运行时语义](docs/runtime.md) | 对象归属、物理层级、额度守恒、调度与恢复 |
+| [全局预热池](docs/warm-pool.md) | 匹配策略、快照完整性、身份轮换、失败隔离 |
+| [SDK](docs/sdk.md) | 双向命令流、组内存储、重试与错误 |
+| [迁移对照](docs/ai-pipeline.md) | 原示例、可应用补丁、消息路由及验收证据 |
+| [宿主运维](docs/operations/host.md) | 服务部署、只读审计和故障排查 |
+
+BoxLite 示例的来源和许可见 [第三方说明](third_party/README.md)。

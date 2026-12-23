@@ -6,6 +6,8 @@ import gzip
 import hashlib
 import io
 import json
+import os
+import shlex
 import subprocess
 import tarfile
 import tomllib
@@ -40,6 +42,23 @@ def output(*args):
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def build_environment():
+    # Panic locations can contain absolute dependency and toolchain paths
+    # even in a stripped binary. Use logical roots in distributed artifacts.
+    env = os.environ.copy()
+    flags = env.get("CARGO_ENCODED_RUSTFLAGS")
+    args = flags.split("\x1f") if flags else shlex.split(env.get("RUSTFLAGS", ""))
+    for source, dest in (
+        (Path.home(), "/build/home"),
+        (Path(env.get("CARGO_HOME", Path.home() / ".cargo")), "/build/cargo"),
+        (Path(output("rustc", "--print", "sysroot")), "/build/rust"),
+        (ROOT, "/build/agentbox"),
+    ):
+        args.append(f"--remap-path-prefix={source.resolve()}={dest}")
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(args)
+    return env
 
 
 def encode(value):
@@ -100,10 +119,14 @@ def dependencies(target, files):
     return Path(metadata["target_directory"]) / target / "release" / "agentboxd"
 
 
-def archive(files, dest, name, epoch):
-    files["SHA256SUMS"] = "".join(
+def manifest(files):
+    return "".join(
         f"{sha256(content)}  {path}\n" for path, content in sorted(files.items())
     ).encode()
+
+
+def archive(files, dest, name, epoch):
+    files["SHA256SUMS"] = manifest(files)
     dest.mkdir(parents=True, exist_ok=True)
     result = dest / f"{name}.tar.gz"
     with (
@@ -135,11 +158,15 @@ def main():
     subprocess.run(
         ["cargo", "build", "--locked", "--release", "--target", target, "--bin", "agentboxd"],
         cwd=ROOT,
+        env=build_environment(),
         check=True,
     )
     files = {path: (ROOT / path).read_bytes() for path in PAYLOAD}
     binary = dependencies(target, files)
     files["agentboxd"] = binary.read_bytes()
+    for private_path in (Path.home(), ROOT):
+        if os.fsencode(private_path.resolve()) + b"/" in files["agentboxd"]:
+            parser.error("absolute path from the build host remains in the executable")
     info = output("file", "-b", str(binary))
     cpu = {"aarch64": "aarch64", "x86_64": "x86-64"}[args.arch]
     if "ELF 64-bit" not in info or "static" not in info or cpu not in info:

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1128" viewBox="0 0 1280 1128" role="img" aria-labelledby="title desc" lang="zh-CN">
-  <title id="title">AgentBox · Host-level Global Warm Sandbox Pool</title>
-  <desc id="desc">两组持有各自的预算、身份和持久数据。宿主 Daemon 按租约分配全局池里的三台独占 MicroVM。每台 VM 始终在自己的 cgroup 内。A 完成撤权后，宿主池接管额度，选择销毁补建或恢复可信基线。B 获得新的独占租约。任何不确定实例均隔离，禁止转租。重置未获确认时全局池自动排空，清场后由管理员恢复。</desc>
+  <title id="title">AgentBox · Host-level global warm sandbox pool</title>
+  <desc id="desc">Each Group owns its budget and durable objects. The host assigns three exclusive MicroVMs to Group A, then revokes its leases. It either replaces each VM or restores it from a sealed baseline before admitting Group B. If a reset cannot be verified, the pool stops issuing leases.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#3b536f"/></marker>
     <marker id="stream" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#087866"/></marker>
@@ -21,95 +21,95 @@
     </style>
   </defs>
   <rect width="1280" height="1128" rx="19" fill="#f5f8fc"/>
-  <text x="44" y="58" font-size="33" font-weight="700">Host-level Global Warm Sandbox Pool</text>
+  <text x="44" y="58" font-size="33" font-weight="700">The global warm sandbox pool</text>
   <text x="1236" y="54" class="label" text-anchor="end">AGENTBOX  /  AI PIPELINE</text>
-  <text x="44" y="94" class="body">两组先后使用同一宿主的全局库存。每轮独占三台 MicroVM，下一轮必须重新授权。</text>
+  <text x="44" y="94" class="body">Each round leases three exclusive MicroVMs. The next Group receives new identities and execution rights.</text>
 
   <g>
     <rect x="44" y="128" width="334" height="148" rx="12" class="card"/>
     <path d="M60 130H362" stroke="#305cb0" stroke-width="4" stroke-linecap="round"/>
     <text x="67" y="168" class="heading" style="fill:#234f9b">Group A</text>
-    <text x="353" y="166" class="label" text-anchor="end">第一轮</text>
-    <text x="67" y="202" class="body">独立身份、预算与持久数据 A</text>
-    <text x="67" y="245" class="sub">Group SDK  ·  应用消息路由</text>
+    <text x="353" y="166" class="label" text-anchor="end">ROUND 1</text>
+    <text x="67" y="202" class="body">Identity, quota and stored objects</text>
+    <text x="67" y="245" class="sub">Group SDK  ·  application messages</text>
     <rect x="475" y="128" width="330" height="148" rx="12" fill="#162f4d"/>
-    <text x="640" y="168" class="heading" text-anchor="middle" style="fill:#fff">Host Daemon</text>
-    <text x="640" y="203" class="limit" text-anchor="middle">全局准入  ·  租约  ·  重置验证</text>
+    <text x="640" y="168" class="heading" text-anchor="middle" style="fill:#fff">Host daemon</text>
+    <text x="640" y="203" class="limit" text-anchor="middle">Admission  ·  leases  ·  verification</text>
     <path d="M502 219H778" stroke="#48617e"/>
-    <text x="640" y="251" class="limit" text-anchor="middle">SQLite 账本与故障恢复</text>
+    <text x="640" y="251" class="limit" text-anchor="middle">SQLite ledger and recovery</text>
     <rect x="902" y="128" width="334" height="148" rx="12" class="card"/>
     <path d="M918 130H1220" stroke="#7654ac" stroke-width="4" stroke-linecap="round"/>
     <text x="925" y="168" class="heading" style="fill:#65479e">Group B</text>
-    <text x="1211" y="166" class="label" text-anchor="end">第二轮</text>
-    <text x="925" y="202" class="body">独立身份、预算与持久数据 B</text>
-    <text x="925" y="245" class="sub">Group SDK  ·  应用消息路由</text>
+    <text x="1211" y="166" class="label" text-anchor="end">ROUND 2</text>
+    <text x="925" y="202" class="body">Identity, quota and stored objects</text>
+    <text x="925" y="245" class="sub">Group SDK  ·  application messages</text>
     <path d="M378 205H472" class="control"/>
     <path d="M902 205H808" class="control"/>
-    <text x="426" y="191" text-anchor="middle" class="sub">申请</text>
-    <text x="853" y="191" text-anchor="middle" class="sub">申请</text>
+    <text x="426" y="191" text-anchor="middle" class="sub">Request</text>
+    <text x="853" y="191" text-anchor="middle" class="sub">Request</text>
     <path d="M211 279V347" class="stream"/>
     <path d="M1069 279V347" class="stream"/>
-    <text x="229" y="320" class="green">仅 A 租期内</text>
-    <text x="1051" y="320" text-anchor="end" class="green">仅 B 租期内</text>
+    <text x="229" y="320" class="green">During A’s lease</text>
+    <text x="1051" y="320" text-anchor="end" class="green">During B’s lease</text>
     <path d="M640 276V347" class="control"/>
-    <text x="656" y="320" class="sub">整批发租</text>
+    <text x="656" y="320" class="sub">Commit the batch</text>
   </g>
 
   <rect x="44" y="350" width="1192" height="312" rx="16" fill="#e5f3ef" stroke="#83b9ac" stroke-width="1.6"/>
-  <text x="70" y="394" class="heading">宿主全局池</text>
-  <text x="229" y="394" class="green">MicroVM  ·  独占租约</text>
-  <text x="1210" y="393" text-anchor="end" class="green">执行面独立于 Daemon，按租约开放数据通道</text>
+  <text x="70" y="394" class="heading">Host pool</text>
+  <text x="229" y="394" class="green">Exclusive MicroVM leases</text>
+  <text x="1210" y="393" text-anchor="end" class="green">Shims keep active streams alive during a daemon restart</text>
   <g transform="translate(70 420)">
     <rect width="364" height="168" rx="11" class="card"/>
     <text x="19" y="33" font-size="19" font-weight="600">Sandbox 01</text>
-    <text x="346" y="33" class="sub" text-anchor="end">固定 cgroup 01</text>
-    <text x="19" y="64" class="sub">shim  +  QEMU  ·  预留 768 MiB</text>
+    <text x="346" y="33" class="sub" text-anchor="end">cgroup 01</text>
+    <text x="19" y="64" class="sub">shim + QEMU  ·  768 MiB reserved</text>
     <rect x="13" y="82" width="338" height="73" rx="8" fill="#1a3a55"/>
     <text x="32" y="128" class="role">coder</text>
-    <text x="332" y="126" class="limit" text-anchor="end">独立内核 · 512 MiB</text>
+    <text x="332" y="126" class="limit" text-anchor="end">Kernel · 512 MiB</text>
   </g>
   <g transform="translate(458 420)">
     <rect width="364" height="168" rx="11" class="card"/>
     <text x="19" y="33" font-size="19" font-weight="600">Sandbox 02</text>
-    <text x="346" y="33" class="sub" text-anchor="end">固定 cgroup 02</text>
-    <text x="19" y="64" class="sub">shim  +  QEMU  ·  预留 768 MiB</text>
+    <text x="346" y="33" class="sub" text-anchor="end">cgroup 02</text>
+    <text x="19" y="64" class="sub">shim + QEMU  ·  768 MiB reserved</text>
     <rect x="13" y="82" width="338" height="73" rx="8" fill="#1a3a55"/>
     <text x="32" y="128" class="role">reviewer</text>
-    <text x="332" y="126" class="limit" text-anchor="end">独立内核 · 512 MiB</text>
+    <text x="332" y="126" class="limit" text-anchor="end">Kernel · 512 MiB</text>
   </g>
   <g transform="translate(846 420)">
     <rect width="364" height="168" rx="11" class="card"/>
     <text x="19" y="33" font-size="19" font-weight="600">Sandbox 03</text>
-    <text x="346" y="33" class="sub" text-anchor="end">固定 cgroup 03</text>
-    <text x="19" y="64" class="sub">shim  +  QEMU  ·  预留 768 MiB</text>
+    <text x="346" y="33" class="sub" text-anchor="end">cgroup 03</text>
+    <text x="19" y="64" class="sub">shim + QEMU  ·  768 MiB reserved</text>
     <rect x="13" y="82" width="338" height="73" rx="8" fill="#1a3a55"/>
     <text x="32" y="128" class="role">tester</text>
-    <text x="332" y="126" class="limit" text-anchor="end">独立内核 · 512 MiB</text>
+    <text x="332" y="126" class="limit" text-anchor="end">Kernel · 512 MiB</text>
   </g>
   <text x="70" y="633" font-size="20" font-weight="600">Linux  /  cgroup v2</text>
-  <text x="1210" y="633" class="body" text-anchor="end">每台按固定叶节点限额，宿主按实例预留一次，Group 按租约占用额度</text>
+  <text x="1210" y="633" class="body" text-anchor="end">Each VM keeps its cgroup. Each lease assigns the usage to one Group.</text>
 
-  <text x="44" y="722" class="heading">跨组交接与额度归属</text>
-  <text x="1236" y="721" text-anchor="end" class="sub">宿主每次只启用一种全局池策略</text>
+  <text x="44" y="722" class="heading">Between leases</text>
+  <text x="1236" y="721" text-anchor="end" class="sub">One pool policy per host</text>
   <g text-anchor="middle">
     <rect x="44" y="752" width="190" height="204" rx="10" fill="#dfeafc"/>
-    <text x="139" y="823" class="step">A 独占运行</text>
-    <text x="139" y="860" class="paid" style="fill:#234f9b">Group A 占额</text>
-    <text x="139" y="899" class="sub">旧租约有效</text>
+    <text x="139" y="823" class="step">A runs</text>
+    <text x="139" y="860" class="paid" style="fill:#234f9b">Charge Group A</text>
+    <text x="139" y="899" class="sub">A has access</text>
     <rect x="273" y="752" width="190" height="204" rx="10" fill="#dfeafc"/>
-    <text x="368" y="823" class="step">撤权并排空 I/O</text>
-    <text x="368" y="860" class="paid" style="fill:#234f9b">确认前仍由 A 占额</text>
-    <text x="368" y="899" class="sub">记录 CPU 读数</text>
+    <text x="368" y="823" class="step">Revoke access</text>
+    <text x="368" y="860" class="paid" style="fill:#234f9b">Drain I/O and settle</text>
+    <text x="368" y="899" class="sub">A’s CPU usage</text>
     <rect x="533" y="752" width="436" height="92" rx="10" fill="#d4eee6"/>
-    <text x="751" y="789" class="step">单次租用  ·  replace</text>
-    <text x="751" y="823" class="paid" style="fill:#076959">宿主池销毁旧 VM，补入全新实例</text>
+    <text x="751" y="789" class="step">Replace  ·  single use</text>
+    <text x="751" y="823" class="paid" style="fill:#076959">Destroy the VM and prepare a fresh one.</text>
     <rect x="533" y="864" width="436" height="92" rx="10" fill="#d4eee6"/>
-    <text x="751" y="901" class="step">可信域内重置  ·  snapshot</text>
-    <text x="751" y="935" class="paid" style="fill:#076959">宿主池恢复基线，探测通道，验证身份并换代</text>
+    <text x="751" y="901" class="step">Snapshot  ·  one trust domain</text>
+    <text x="751" y="935" class="paid" style="fill:#076959">Restore, probe the channel and verify a new identity.</text>
     <rect x="1039" y="752" width="197" height="204" rx="10" fill="#ece5fc"/>
-    <text x="1137" y="823" class="step">B 领取新租约</text>
-    <text x="1137" y="860" class="paid" style="fill:#65479e">Group B 占额</text>
-    <text x="1137" y="899" class="sub">整批提交后执行</text>
+    <text x="1137" y="823" class="step">B runs</text>
+    <text x="1137" y="860" class="paid" style="fill:#65479e">Charge Group B</text>
+    <text x="1137" y="899" class="sub">After batch commit</text>
     <path d="M234 854H269" class="control"/>
     <path d="M463 854H498V798H529" class="control"/>
     <path d="M463 854H498V910H529" class="control"/>
@@ -118,7 +118,7 @@
     <path d="M368 956V979H751V956 M560 979V992" fill="none" stroke="#ad5139" stroke-width="2.2"/>
     <circle cx="560" cy="992" r="4" fill="#ad5139"/>
     <rect x="148" y="1003" width="984" height="87" rx="10" fill="#fff2e9" stroke="#ebc8b1"/>
-    <text x="640" y="1036" font-size="19" font-weight="600" style="fill:#913b26">撤权或验证失败时隔离销毁。重置未确认时，全局池停止发租并排空。</text>
-    <text x="640" y="1069" class="sub">撤权前保留原组占额，销毁前保留宿主预留。故障排空后由管理员确认恢复。</text>
+    <text x="640" y="1036" font-size="19" font-weight="600" style="fill:#913b26">If a reset cannot be verified, stop issuing global leases and drain the pool.</text>
+    <text x="640" y="1069" class="sub">A retains its quota charge until revocation. The host retains capacity until teardown. An operator must confirm recovery.</text>
   </g>
 </svg>

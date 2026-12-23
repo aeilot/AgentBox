@@ -1,4 +1,4 @@
-# Group SDK 0.2
+# Group SDK 1.0
 
 Python 3.11+ 和 Rust 异步客户端使用同一份 [v1 协议](../src/protocol.rs)。Group 是持久的资源管理对象。Agent 是租约句柄。SDK 不暴露 VMM、实例编号、全局库存或其他 Group 的租约。
 
@@ -76,6 +76,8 @@ Rust 的 `key` 对应 Python 的 `request_id`。Rust 通过 `Profile::microvm(di
 | `agent.stop()` | `agent.stop(key)` | 撤权已确认，重置或销毁可能仍在进行 |
 | `group.wait_reclaimed(batch_id, timeout_s)` | 同名方法 | 当前批次的终态计数。`reset_verified + destroyed` 等于原批大小 |
 | `group.put(key, bytes)` / `group.get(key)` | `group.put(name, bytes, key)` / `group.get(name)` | Group 私有二进制对象，不自动挂载至 Guest |
+| `async with group.lease(name, …)` | `spawn` 后显式停止并等待回执 | Python 上下文退出时请求停止单个 Agent 并等待最终回执。Group 继续存在 |
+| `group.artifacts()` / `group.remove(key)` | `group.artifacts()` / `group.remove(name, request_id)` | 返回按键排序的对象元数据，或原请求提交时是否存在该对象。重试旧删除请求不会影响同名新对象 |
 | `group.stats()` / `group.resize(…)` | `group.stats()` / `group.resize(cpu, memory_mib, version, key)` | 本组资源快照或新配置。缩容不能低于已分配量 |
 | `group.delete(force=False)` | `group.delete(force, key)` | 默认拒绝有活动租约的组，强制模式仅撤销本组租约。所有旧租约均已完成重置验证或确认销毁后才删除本组持久对象并报告成功 |
 
@@ -85,12 +87,12 @@ Rust 的 `key` 对应 Python 的 `request_id`。Rust 通过 `Profile::microvm(di
 
 Python 的 `agent.run(argv, stdin=b"")` 收集 `Completed(code, stdout, stderr)`。交互式命令可通过 `execution.write(bytes)`、`close_stdin()`、`async for data in execution.stdout` 或 `.stderr`、`wait()` 和 `cancel()` 控制。Rust 支持 `split()` 将读写端交给不同任务，`collect()` 收集未消费的输出。Rust `cancel()` 发送取消请求后仍需 `wait()`。Python `cancel()` 等待终态。停止 Agent 与取消一次命令是两个操作。
 
-| 限制 | 0.1 默认值或范围 |
+| 限制 | 1.0 默认值或范围 |
 | --- | --- |
 | 名称 | 1–96 个 ASCII 字母、数字、点、下划线或短横线 |
 | 单批、租约、命令 | 1–16 个不同角色，租期和命令超时各为 1–3600 秒。批次等待 1–300 秒，且不能超过宿主配置的实例数 |
 | 数据传输 | 一行一个 JSON 帧，最大 256 KiB，二进制字段用 Base64。stdin 每块 16 KiB，128 KiB 未消费窗口，stdout 和 stderr 合计 64 MiB |
-| 命令和对象 | argv 最多 256 项，序列化上限 64 KiB。单对象 128 KiB，每组最多 512 个、合计 8 MiB。每个主体最多 256 个未删除 Group |
+| 命令和对象 | argv 最多 256 项，序列化上限 64 KiB。单对象 128 KiB，每组最多 512 个、合计 8 MiB，宿主所有组的对象正文默认合计 1 GiB。每个主体最多 256 个未删除 Group |
 | 认证和重试 | 每次 RPC 独立连接并认证。写操作需要 1–128 个可打印非空格 ASCII 字符的键，SDK 可自动生成 |
 
 ## 重试和错误
@@ -104,6 +106,7 @@ Python 捕获 `AgentBoxError` 并检查 `.code`，Rust 使用 `Result<T, Error>`
 | `IsolationUnavailable` / `PermissionDenied` | 检查镜像、隔离和权限，禁止自动降低要求 |
 | `Conflict` / `NotFound` / `StaleLease` | 核对参数、版本、组和活动租约，旧 Agent ID 不会指向新租户 |
 | `Busy` / `CapacityExceeded` / `PoolTimeout` | 检查已有命令、组预算或就绪库存。已确认未发租的超时可用新键再次申请 |
+| `StorageCapacityExceeded` | 宿主对象总预算不足。先减少对象占用，当预算低于已有用量时仍可等长或缩小覆盖 |
 | `StoragePressure` | 新工作被拒绝，停止、删除和读取仍可请求。先处理磁盘水位，再核对原请求状态 |
 | `OutcomeUnknown` | 先用原键对账，并查 `group.agents()`。命令流不可回放 |
 | `CleanupPending` | 仍在核实释放。按原批次继续等候，尚未确认的额度仍被保留 |

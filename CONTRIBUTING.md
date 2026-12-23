@@ -1,0 +1,73 @@
+# Contributing to AgentBox
+
+Start with the [product guide](docs/guide.md), the [trust boundary](SECURITY.md) and the [release record](docs/qualification.md). Keep changes focused on one observable behavior. Include a regression test for a bug, and document changes to the public contract.
+
+## Build a checkout
+
+Use Rust 1.90 or newer, a C compiler, Python 3.11 or newer, and curl. Linux with working KVM is the reference host. On a clean checkout these commands exercise the clients, daemon, migration patch and offline tests.
+
+```sh
+cargo build --locked
+cargo build --locked --no-default-features --example hello
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets
+cargo test --locked --no-default-features --lib
+python3 -m unittest discover -s tests -p 'test_*.py'
+python3 tools/verify_migration.py
+```
+
+The migration check fetches the pinned BoxLite source. To supply it locally, pass `--upstream PATH`. The Python package builds with `python3 -m pip wheel --no-deps ./sdk/python`. Direct its output to an ignored directory when preparing releases.
+
+## Exercise real VMs
+
+Use a disposable Linux host with QEMU, `qemu-img`, KVM, systemd 254+, cgroup v2 and Landlock ABI 6+. Run as a non-root developer with access to the `kvm` group. The following command delegates a temporary cgroup subtree and runs the functional suite. Each service has a fresh state directory. The tests interrupt only their own daemons and workers.
+
+```sh
+python3 tools/build_guest.py
+sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
+  --property=SupplementaryGroups=kvm \
+  --property=Delegate=yes --property=DelegateSubgroup=control \
+  --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+  /usr/bin/python3 tests/run.py
+```
+
+Select a specific suite by replacing `tests/run.py` with `tests/clients.py`, `tests/cli.py`, `tests/pipeline.py` or `tests/recovery.py`. To rehearse the upgrade, substitute `tests/upgrade.py --previous-daemon /absolute/path/to/old/agentboxd` with the 0.2 binary built from [2ccd422](https://github.com/aeilot/AgentBox/tree/2ccd422a8f14ddc38e811fd726d3473847a3ffdc). That revision uses the same guest protocol. Use isolated test storage and never supply a live ledger.
+
+On Apple Silicon, `python3 tests/clients.py --dev --accel hvf` can run trusted functional examples after building the native guest and installing QEMU. Development mode cannot demonstrate Linux enforcement. The [CI workflow](.github/workflows/ci.yml) checks the packaged service on Linux and keeps longer endurance jobs manual.
+
+## Package the host
+
+The release builder requires a clean Git checkout, `file`, the target Rust standard library, Rust documentation licenses and a musl C toolchain for the target. The published build uses Rust 1.98.0. The example is for a native x86-64 Linux host with `musl-tools`.
+
+```sh
+rustup toolchain install 1.98.0 --profile minimal --component rust-docs --target x86_64-unknown-linux-musl
+export RUSTUP_TOOLCHAIN=1.98.0
+export CC_x86_64_unknown_linux_musl=musl-gcc
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc
+cargo fetch --locked --target x86_64-unknown-linux-musl
+python3 tools/package_release.py --arch x86_64
+```
+
+For AArch64, use the corresponding target, linker, C compiler and `--arch aarch64`. Verify the archive’s inner manifest, rebuild the guest, check the installer with an empty staging root and run the packaged executable on a real KVM host. Retain each architecture's build identity. A change to a locked guest package, kernel or protocol requires a new verified [digest](guest/digests.json).
+
+## Assemble a release
+
+Use a clean checkout of the tested commit. Place only the two tested Linux archives and the wheel in `.build/dist`. Compare the daemon hashes printed below with the files that passed the KVM checks. Keep the CI job links and the scope of testing in the release notes.
+
+```sh
+python3 tools/verify_release.py .build/dist --write-checksums
+python3 tools/verify_release.py .build/dist
+```
+
+The first command creates `SHA256SUMS` once all three builds agree with the checkout. The second verifies the set, including the manifest. Repeat the second command on a fresh download of the four release assets, then compare its `SHA256SUMS` byte for byte with the original. The tool checks consistency of trusted builds. Verify the origin of the inputs separately.
+
+## Before submitting
+
+- Preserve explicit isolation requests. A missing capability or uncertain reset must prevent a new lease.
+- For resource changes, verify the charged owner through failure and recovery. Check CPU totals, quota release and the effect of replaying the same request key.
+- For API changes, update both clients, test the CLI and run the README example. Keep the wire version distinct from the guest protocol and database schema.
+- Report the exact checks run and disclose skipped combinations. Keep guest images, tokens, VM state, ledgers and raw tenant output out of Git and public issues.
+- Keep adapted code and dependency notices intact. See [third-party terms](third_party/README.md).
+
+Please use [private reporting](SECURITY.md#report-a-concern) for sensitive concerns.

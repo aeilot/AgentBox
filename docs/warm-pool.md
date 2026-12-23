@@ -1,8 +1,8 @@
 # Host-level Global Warm Sandbox Pool
 
-## 0.2 的三种执行约定
+## 1.0 的三种执行约定
 
-Group 只持有预算、身份和持久数据。预热实例归宿主，等候期间没有租户授权。每次分配都需要新的 Agent ID、截止时间和独占能力。[架构图](architecture.svg) 标明了对应的额度转移。
+Group 只持有预算、身份和持久数据。预热实例归宿主，等候期间没有租户授权。每次分配都需要新的 Agent ID、截止时间和独占能力。[架构图](architecture.zh-CN.svg) 标明了对应的额度转移。
 
 | 路径 | 操作员配置 | 可接受的申请 | 物理实例归还 |
 | --- | --- | --- | --- |
@@ -202,4 +202,4 @@ stateDiagram-v2
 | 每个交接节点重启 Daemon，重放旧撤权与验收通知 | 账本不重扣、不漏记，旧记录无法让实例复活。未证实安全时无新租约 |
 | 镜像相同但授权、设备或安全策略不同 | 不兼容实例始终不能命中，候选筛选和提交阶段都检查 |
 
-0.2 通过 `replenish`、`reserve`、`prepared`、`reset_ok`、`retiring` 和 `destroyed` 等事件记录实际行为。当前补建均从固定 Guest 镜像冷启动。`rebuild_snapshot` 和 `rebuild_cold` 只用于上文的扩展设计。可对照[资源账本和 Linux 限制](runtime.md)、[两组调用方验收](ai-pipeline.md)与[长稳验证方法](endurance.md)。
+1.0 通过 `replenish`、`reserve`、`prepared`、`reset_ok`、`retiring` 和 `destroyed` 等事件记录实际行为。当前补建均从固定 Guest 镜像冷启动。`rebuild_snapshot` 和 `rebuild_cold` 只用于上文的扩展设计。可对照[资源账本和 Linux 限制](runtime.md)、[两组调用方验收](ai-pipeline.md)与[长稳验证方法](endurance.md)。

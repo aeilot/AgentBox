@@ -1,0 +1,45 @@
+name: Runtime or SDK bug
+description: Report a reproducible problem with a test workload.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a public issue. Report sensitive concerns privately using [SECURITY.md](https://github.com/aeilot/AgentBox/blob/main/SECURITY.md). Remove tokens, private paths, tenant data and command output. Never attach a ledger or snapshot.
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Include both daemon and client versions if they differ.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Host architecture, kernel and QEMU version
+  - type: dropdown
+    id: policy
+    attributes:
+      label: Execution policy
+      options:
+        - Private
+        - Single-use pool
+        - Experimental snapshot pool
+        - Development mode
+        - No VM involved
+        - Unknown
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps using disposable test data
+      description: Describe the smallest sequence that reproduces the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: observation
+    attributes:
+      label: Expected and observed behavior
+      description: Include the error code and lifecycle phase if available.
+    validations:
+      required: true

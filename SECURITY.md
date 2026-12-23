@@ -1,26 +1,30 @@
-# 安全边界
+# Security policy
 
-AgentBox 0.2 已完成一次[内部隔离审计](docs/isolation-audit.md)。请在专用测试机与可销毁的测试数据上验证。**不要把同一宿主开放给相互不信任的生产租户。** 代码尚未通过独立安全评审。新建一次性 VM 可避免租期之间共享 VMM 进程。快照模式的同机复用仅限一个受控信任域。
+[简体中文](https://github.com/aeilot/AgentBox/blob/main/SECURITY.zh-CN.md)
 
-## 信任关系
+The supported v1 deployment is a **dedicated Linux host for a controlled organization**. Keep real credentials, sensitive workloads and mutually untrusted tenants outside the test environment. The project has an [internal isolation review](https://github.com/aeilot/AgentBox/blob/main/docs/isolation-audit.md) and [release checks](https://github.com/aeilot/AgentBox/blob/main/docs/qualification.md). Independent review and long-duration qualification remain open.
 
-| 边界 | 保护措施 | 仍需信任的部分 |
-| --- | --- | --- |
-| 本地调用者 → Daemon | 受限 Unix socket、随机 bearer token、按主体授权的不可变 Group 及 Agent ID、命令白名单和帧上限 | 服务账户、安装目录、认证文件和 socket 所在目录由运维独占。登录服务账户本身等于管理员权限 |
-| 工作负载 → Guest | 每台独立内核，命令以 UID/GID 65534 运行，清空辅助组，设置 `no_new_privs` 和进程、FD、文件大小限制，工作目录与临时目录用 tmpfs | 受控启动镜像中的 PID 1。Guest 给出的退出码、输出和测试结果只能作为业务数据 |
-| Guest → Host | 固定设备配置，无网卡、共享目录、租户设备或持久磁盘。Linux 使用非 root、Landlock、QEMU seccomp 和额外过滤，独立 cgroup v2 限额 | 宿主内核、KVM、QEMU、动态库、设备实现、shim 和 Daemon。未提供每个 VMM 独立宿主 UID、PID 命名空间或完整系统调用允许列表 |
-| 租期 A → 租期 B | 私有与全局单次租用均销毁。快照路径使用独立截止、暂停、封存原始基线、逐次校验副本、恢复及新挑战、换代 | 依赖 VMM 完整恢复内存和设备的能力。测试标记消失和新随机样本无法证明所有可观测状态都已擦除 |
+## Choose the isolation policy
 
-硬件侧信道、内核或 VMM 漏洞、物理攻击、存储介质取证、宿主管理员失陷和对宿主服务的完整可用性保证不在当前覆盖范围内。单 UID 运行所有控制与执行进程意味着必须保护该账户。文件限制只覆盖 [Landlock 支持的访问类型](https://docs.kernel.org/userspace-api/landlock.html)。请核对 [QEMU 的安全模型](https://www.qemu.org/docs/master/system/security.html)，尤其是加速器、机器类型及设备的支持边界。
+| Policy | Trust assumption and behavior |
+| --- | --- |
+| Private, the default | A new exclusive VM is destroyed after the lease |
+| Single-use warming | A prebooted VM can serve any authorized Group once. Use `reuse="fresh"` to require this policy on the pool |
+| Snapshot reuse, experimental | One trust domain only. The same VMM may serve consecutive Groups. Trust depends on full restoration of memory, kernel and device state |
 
-## 默认与显式选择
+All modes require a trusted operator, service account, host kernel, KVM, QEMU, guest boot image and system dependencies. The guest has no NIC, writable host mount or passthrough device. A lease grants access to a command channel, never to a QMP socket or the ledger. Treat guest output as untrusted data.
 
-- 默认使用原生 Linux KVM、单次租用和固定镜像摘要。缺少控制器、Landlock ABI 3、有效凭据或合格后端时拒绝。全局配置另需 [Landlock ABI 6](https://docs.kernel.org/userspace-api/landlock.html) 的信号与抽象套接字隔离域。`--dev` 仅用于可信负载的调试。`hvf` 和 `tcg` 需要显式开发模式。
-- 全局单次租用需正数 `--warm-target`、发证参数 `--global` 和 SDK 参数 `reuse="fresh"` 或 `"global"`。快照策略须在 `serve` 和 `provision --global` 两处都加 `--allow-snapshot-reuse`，且 SDK 选择 `reuse="global"`。只有 `--global` 或旧版未记录快照许可的凭据不能访问快照池。两种池都禁止同时把一台 VM 出租给多个 Agent。
-- 不注入宿主环境变量、令牌、SSH agent、挂载或真实密钥。不得将本地 socket 暴露到网络。避免将秘密放入名称、请求 ID、日志或命令行。应用日志可能含 Guest 输出。
-- `group.put` 数据、审计和请求结果保存在私有 SQLite 文件中。静态数据未加密。逻辑删除无法保证副本、WAL、备份和物理介质中的数据已被擦除。应限制磁盘使用、访问和保留时间。
-- 撤销凭据会拒绝新请求。Linux 强制模式还会终止由该凭据发放的活跃租约。其他同主体凭据只能按自身权限发起后续命令。紧急情况下按[处置指南](docs/operations/host.md)执行 `pool-pause`，它覆盖全部全局租约，保留私有任务。
+- Keep the Unix socket local. The application UID must differ from the service UID. Limit membership in `agentbox-clients` and protect each bearer file with mode 0600. Possession of the service account gives administrative access.
+- Production-mode execution requires native KVM, non-root workers, cgroup v2, Landlock and seccomp. Only use `--dev` with trusted workloads on a development system. See the [QEMU security model](https://www.qemu.org/docs/master/system/security.html) and [Landlock limitations](https://docs.kernel.org/userspace-api/landlock.html) when qualifying a target host.
+- Use independently trusted release files. Verify checksums, system service permissions and guest digests. A checksum cannot establish the publisher's identity. Protect the installation tree and all paths used by the operator.
+- The optional pool requires an explicit operator configuration and grant. Snapshot reuse additionally requires `--allow-snapshot-reuse` on service start and grant issuance and `reuse="global"` in the SDK. Unverified resets drain the pool and require operator action.
+- A host credential revocation blocks new requests and, on enforced Linux hosts, terminates live leases issued with that credential. `pool-pause` fences all global leases. Private work remains separate. Reconcile incomplete results before resuming service.
+- SQLite records and offline backups are unencrypted. Protect storage, set a retention policy, and keep raw ledgers and snapshot files private. Deleting an object does not guarantee its erasure from media, WAL files or backups.
 
-## 发现安全问题
+The service shares one host UID across its workers. Isolation does not cover hardware side channels, compromised administrators, kernel or VMM compromise, physical access or guaranteed availability under arbitrary load. Passing marker, identity and recovery checks provides evidence for the tested configuration. It cannot establish erasure of every observable device or VMM state.
 
-请通过仓库维护者的私密渠道联系。若仓库启用了 GitHub 私密漏洞报告，可从 Security 页面提交。提供脱敏版本、镜像摘要、隔离模式、受影响的生命周期阶段与最小复现。不要公开真实租户数据、凭据、状态库、完整快照或未修复问题的敏感细节。
+## Report a concern
+
+Use the repository's private vulnerability reporting option if available, or contact the maintainer through a private channel. Include the version, architecture, pool policy, image digest and affected lifecycle phase. Remove secrets, tenant data and identifiers. Keep sensitive details, tokens, VM snapshots, ledgers and raw logs out of public issues.
+
+For routine reliability problems, use the [issue tracker](https://github.com/aeilot/AgentBox/issues) with a sanitized description. Follow the [operator guide](https://github.com/aeilot/AgentBox/blob/main/docs/guide.md) to drain or pause inventory before investigation.
