@@ -36,6 +36,8 @@ Select a specific suite by replacing `tests/run.py` with `tests/clients.py`, `te
 
 On Apple Silicon, `python3 tests/clients.py --dev --accel hvf` can run trusted functional examples after building the native guest and installing QEMU. Development mode cannot demonstrate Linux enforcement. The [CI workflow](.github/workflows/ci.yml) checks the packaged service on Linux and keeps longer endurance jobs manual.
 
+The Linux job also downloads the public 1.0.0 archive and Python wheel, checks their pinned hashes and rebuilds the previous guest offline. The upgrade test creates data on the old daemon, runs the released SDK against the new daemon and restores the original ledger in another directory. For a short lifecycle comparison see [latency measurements](docs/latency.md).
+
 ## Package the host
 
 The release builder requires a clean Git checkout, `file`, the target Rust standard library, Rust documentation licenses and a musl C toolchain for the target. The published build uses Rust 1.98.0. The example is for a native x86-64 Linux host with `musl-tools`.

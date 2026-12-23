@@ -161,6 +161,24 @@ jobs:
           python3 tools/build_guest.py --offline --output .build/rebuilt
           diff -r .build/x86_64 .build/rebuilt
           test "$(cat .build/x86_64/digest)" = "$(jq -r .image_digest .build/package/release.json)"
+      - name: Verify the released 1.0.0 upgrade fixtures
+        run: |
+          mkdir -p .build/previous/host
+          cd .build/previous
+          base=https://github.com/aeilot/AgentBox/releases/download/v1.0.0
+          host=agentbox-1.0.0-linux-x86_64.tar.gz
+          wheel=agentbox_runtime-1.0.0-py3-none-any.whl
+          for file in "$host" "$wheel"; do
+            curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --retry 3 \
+              --output "$file" "$base/$file"
+          done
+          echo "5f08f33c16abdc4e7dd8b00a4444768d6cd1196ba9e916c6a2e9fb0426c4702f  $host" | sha256sum -c -
+          echo "9a55502a922a090d39532f8455a7ddc5893ce3f4363fc62ac104d5374a9b5ae5  $wheel" | sha256sum -c -
+          tar -xzf "$host" -C host --strip-components=1
+          (cd host && sha256sum -c --quiet SHA256SUMS)
+          python3 -I host/tools/build_guest.py --offline --cache ../downloads --output guest
+          test "$(cat guest/digest)" = "$(jq -r .image_digest host/release.json)"
+          ../../.venv/bin/python -m pip install --no-index --no-deps --target sdk "$wheel"
       - name: Build external clients and install the packed Node SDK
         run: |
           go build -o target/release/examples/agentbox-go ./examples/go
@@ -292,6 +310,8 @@ jobs:
                 --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
                 /usr/bin/python3 -u "$@" --daemon "$PWD/target/release/agentboxd"
             }
+            agentbox_test tests/upgrade.py --previous-daemon "$PWD/.build/previous/host/agentboxd" \
+              --previous-image-dir "$PWD/.build/previous/guest" --previous-sdk "$PWD/.build/previous/sdk"
             agentbox_test tests/run.py
             agentbox_test tests/bindings.py --bin-dir "$PWD/target/release/examples" \
               --node "$(command -v node)" --node-example "$PWD/.build/node/demo.mjs"
