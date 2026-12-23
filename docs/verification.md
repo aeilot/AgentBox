@@ -46,6 +46,7 @@ agentbox_test() {
     /usr/bin/python3 -u "$@"
 }
 agentbox_test tests/run.py
+agentbox_test tests/service.py
 agentbox_test tests/soak.py --rounds 100
 ```
 
@@ -58,6 +59,7 @@ agentbox_test tests/soak.py --rounds 100
 | [lifecycle](../tests/lifecycle.py) | 主体隔离、组对象持久化、拒绝不支持的规格、核对有效 cgroup 与 seccomp、基线文件脱离、流式二进制输入输出、重启接管、过期句柄及清理 |
 | [messages](../tests/messages.py) | 两种 reviewer 拒绝、tester 断言失败、嵌套请求期间控制面崩溃。恢复后 tester 没有重复执行 |
 | [faults](../tests/faults.py) | 绑定期间撤销凭据、争抢最后三台、破坏分离后的基线、杀掉 VMM、强制删除、冻结第三个 shim。Linux 还检查 shim 死亡和控制面离线时冻结 shim 的独立到期处理 |
+| [service](../tests/service.py) | 需要与部署模板相同的委托布局。同一条命令先经历主动重载，再经历控制面 SIGKILL。核对监督进程自动拉起控制面、Group 对象持久存在、审计仅有一台 VM 和一次命令 |
 | [soak](../tests/soak.py) | 两组轮流领取三台，写入工作区、临时文件和内存，检查每轮 machine-id、账本守恒、连续代次与三个原 VMM。这里执行的是标记负载 |
 
 ## 本地实测
@@ -68,10 +70,13 @@ agentbox_test tests/soak.py --rounds 100
 | --- | --- |
 | Apple Silicon，macOS 27.2.1，Python 3.12.16，BoxLite 0.17.1 | 未修改的上游示例退出码为零。带观察器复跑依次出现 `passed=true`、`approved=true`、`pipeline_complete=success` |
 | Linux AArch64，Alpine 3.23，6.18.70-0-virt，QEMU 10.1.5，嵌套 KVM | 非 root 运行，已委托 cgroup v2，`dev=false`、`enforced=true`。完整五套实机测试通过，接着完成 100 轮三台 VM 轮换 |
+| GitHub 托管 Ubuntu 24.04，x86_64，QEMU 8.2.2，KVM | [首次公开验收](https://github.com/aeilot/AgentBox/actions/runs/51203953357)核对了 systemd 委托、实际内核限额、两轮 Pipeline 与故障注入，五套集成测试通过 |
 | Apple Silicon，QEMU 11.1.3，HVF | 发布构建运行五套集成测试通过。Linux 专项检查不适用 |
 | 同一开发机，x86_64 Guest，TCG | 两轮 Pipeline 通过。该结果仅为跨架构功能检查 |
 
-Linux 测试宿主是 Apple Virtualization.framework 启动的临时 Linux 虚拟机，4 vCPU、4 GiB RAM、无外网和主机目录挂载。Guest 运行在内层 QEMU/KVM。外层 Linux 直接准备委托，UID 1000 通过 `deploy/delegated.py run` 执行测试，未以完整 systemd 服务启动。一次运行在第一轮 Pipeline 期间因外层虚拟机报告 `VZErrorDomain Code=1` 中断，未计入通过结果。原镜像重试通过，仍未定位该次中断的原因。
+AArch64 Linux 测试宿主是 Apple Virtualization.framework 启动的临时 Linux 虚拟机，4 vCPU、4 GiB RAM、无外网和主机目录挂载。Guest 运行在内层 QEMU/KVM。外层 Linux 直接准备委托，UID 1000 通过 `deploy/delegated.py run` 执行测试，单独验证监督进程的主动重载及崩溃恢复，未以完整 systemd 服务启动。一次运行在第一轮 Pipeline 期间因外层虚拟机报告 `VZErrorDomain Code=1` 中断，未计入通过结果。原镜像重试通过，仍未定位该次中断的原因。
+
+[CI](../.github/workflows/ci.yml) 在带 KVM 的 GitHub 托管临时机上对主分支推送另外执行安装测试。它创建独立服务账户并启用仓库内的 systemd 模板。[测试客户端](../tests/installed.py) 通过客户端组权限和凭据接入。执行期间由工作流调用 `systemctl reload`，核对 Daemon PID 改变、命令流仍可双向传输、最终库存为零。该安装步骤只适用于一次性 CI 机器。
 
 100 轮最后一次回收后，`inspect` 返回的关键字段如下。`groups_mib` 为零表示没有 Group 继续承担这三台的内存额度，三台仍在池中。每次退出前，测试还检查了关停清理。
 

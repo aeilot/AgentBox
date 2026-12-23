@@ -69,6 +69,8 @@ target/release/agentboxd audit --state-dir .run/state --after 0
 
 `agentboxd` 异常退出时，监督进程在同一服务内重启它，保留独立 shim。在一分钟内最多重试三次，之后由 systemd 按单元策略处理。**整个单元停止、监督进程死亡或机器重启都可能终止工作负载。** 单独的控制面崩溃恢复不能替代应用检查点。
 
+同版本、配置不变时，可以用 `systemctl reload agentbox.service` 做计划内的控制面交接。监督进程仅替换 Daemon。已建立的命令流由 shim 保持，新请求在交接窗口可能短暂不可用。[重载命令](../../deploy/delegated.py)通过 pidfd 通知监督进程，在新 Daemon 完成启动对账、建立监听、核实进程身份后才成功返回。40 秒内无法确认会报错，先检查单元日志和账本，避免盲目重放命令。重载不会更新监督进程的环境变量，变更模板、镜像或二进制文件请走排空升级流程。
+
 ### 凭据
 
 用服务身份执行 `agentboxd provision --state-dir /var/lib/agentbox --principal team-a --out /var/lib/agentbox/team-a.key`，随后由管理员把该文件安全交给目标用户，权限 0600。原始凭据只输出到新文件，验证表仅保存摘要、主体和池权限。相同主体的凭据能访问该主体全部项目。不同授权范围应采用不同主体。

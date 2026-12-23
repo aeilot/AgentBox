@@ -54,13 +54,57 @@ jobs:
         run: |
           if test -c /dev/kvm; then
             echo 'Linux KVM and cgroup v2' >> "$GITHUB_STEP_SUMMARY"
-            sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
-              --property=SupplementaryGroups=kvm \
-              --property=Delegate=yes --property=DelegateSubgroup=control \
-              --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
-              /usr/bin/python3 tests/run.py
+            agentbox_test() {
+              sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
+                --property=SupplementaryGroups=kvm \
+                --property=Delegate=yes --property=DelegateSubgroup=control \
+                --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+                /usr/bin/python3 -u "$@"
+            }
+            agentbox_test tests/run.py
+            agentbox_test tests/service.py
+            agentbox_test tests/soak.py --rounds 10
           else
             echo '::warning::KVM unavailable. Testing the trusted pipeline with TCG only.'
             echo 'TCG development test only. Hardware isolation unverified.' >> "$GITHUB_STEP_SUMMARY"
             python3 tests/pipeline.py --dev --accel tcg
           fi
+      - name: Check the installed unit and reload with a live lease
+        if: github.event_name == 'push' && runner.environment == 'github-hosted'
+        run: |
+          # Only on a fresh, disposable GitHub-hosted VM. Keep service and client UIDs distinct.
+          test -c /dev/kvm || exit 0
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test ! -e /var/lib/agentbox
+          sudo groupadd --system agentbox-clients
+          sudo useradd --system --gid agentbox-clients --groups kvm \
+            --home-dir /var/lib/agentbox --shell /usr/sbin/nologin agentbox
+          sudo install -Dm755 target/debug/agentboxd /usr/local/bin/agentboxd
+          sudo install -Dm644 deploy/delegated.py /usr/local/lib/agentbox/delegated.py
+          sudo install -Dm644 .build/x86_64/{kernel,initrd.gz} -t /opt/agentbox/guest/
+          printf 'AGENTBOX_IMAGE_DIGEST=%s\n' "$(cat .build/x86_64/digest)" > "$RUNNER_TEMP/host.env"
+          sudo install -Dm600 "$RUNNER_TEMP/host.env" /etc/agentbox/host.env
+          sudo install -Dm644 deploy/agentbox.service /run/systemd/system/agentbox-ci.service
+          sudo systemctl daemon-reload
+          agentbox_finish() {
+            sudo systemctl stop agentbox-ci.service
+            sudo journalctl -u agentbox-ci.service --no-pager -n 60
+          }
+          trap agentbox_finish EXIT
+          sudo systemctl start agentbox-ci.service
+          state=/var/lib/agentbox
+          sudo -u agentbox /usr/local/bin/agentboxd provision --state-dir "$state" \
+            --principal ci --out "$state/ci.key"
+          trial=$(mktemp -d "$RUNNER_TEMP/agentbox.XXXXXXXX")
+          sudo install -o "$(id -un)" -m600 "$state/ci.key" "$trial/token"
+          sudo -u "$(id -un)" -g agentbox-clients /usr/bin/python3 -u tests/installed.py "$trial" &
+          client=$!
+          for attempt in {1..600}; do
+            if test -e "$trial/active" || ! kill -0 "$client" 2>/dev/null; then break; fi
+            sleep 0.2
+          done
+          test -e "$trial/active"
+          sudo systemctl reload agentbox-ci.service
+          wait "$client"
+          sudo -u agentbox /usr/local/bin/agentboxd inspect --state-dir "$state" \
+            | jq -e '.ledger == "ok" and .slots == 0 and .created == 1 and .destroyed == 1'
