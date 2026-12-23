@@ -1,0 +1,157 @@
+rule_files:
+  - agentbox.rules.yml
+evaluation_interval: 30s
+
+tests:
+  - name: Pool faults, re-admission and quiet histories
+    interval: 30s
+    input_series:
+      - series: 'agentbox_pool_reset_blocked{job="agentbox",instance="pool-a"}'
+        values: '0 1 1 0'
+      - series: 'agentbox_host_last_quarantine_sequence{job="agentbox",instance="pool-a"}'
+        values: '0 42+0x22'
+      - series: 'agentbox_host_last_unknown_cpu_sequence{job="agentbox",instance="pool-a"}'
+        values: '3 3 94+0x21'
+      - series: 'agentbox_host_last_unknown_cpu_sequence{job="agentbox",instance="pool-b"}'
+        values: '200+0x24'
+      - series: 'agentbox_pool_reset_blocked{job="unrelated",instance="pool-c"}'
+        values: '1+0x3'
+    alert_rule_test:
+      - alertname: AgentBoxResetBlocked
+        eval_time: 30s
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: pool-a, severity: critical}
+            exp_annotations:
+              summary: 重置未获确认，全局池已停止发租。核对 reset_fault_seq 和清场记录。
+      - alertname: AgentBoxResetBlocked
+        eval_time: 90s
+        exp_alerts: []
+      - alertname: AgentBoxQuarantineChanged
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: pool-a, severity: warning}
+            exp_annotations:
+              summary: 隔离事件序号发生变化。核对失败阶段和该主机的恢复记录。
+      - alertname: AgentBoxQuarantineChanged
+        eval_time: 11m
+        exp_alerts: []
+      - alertname: AgentBoxCpuGapChanged
+        eval_time: 30s
+        exp_alerts: []
+      - alertname: AgentBoxCpuGapChanged
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: pool-a, severity: warning}
+            exp_annotations:
+              summary: 未知 CPU 区间序号发生变化。核对已测小计和缺失区间。
+      - alertname: AgentBoxCpuGapChanged
+        eval_time: 11m
+        exp_alerts: []
+
+  - name: A brief transition or reload should clear before firing
+    interval: 30s
+    input_series:
+      - series: 'agentbox_host_storage_pressure{job="agentbox",instance="pool-a"}'
+        values: '1 1 1 0'
+      - series: 'agentbox_pool_oldest_transition_seconds{job="agentbox",instance="pool-a"}'
+        values: '75 76 100 0'
+      - series: 'agentbox_host_writer_locked{job="agentbox",instance="pool-a"}'
+        values: '0 0 0 0 0 1'
+      - series: 'agentbox_host_writer_locked{job="agentbox",instance="pool-b"}'
+        values: '0 1 1 1 1 1'
+    alert_rule_test:
+      - alertname: AgentBoxStoragePressure
+        eval_time: 30s
+        exp_alerts: []
+      - alertname: AgentBoxStoragePressure
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: pool-a, severity: critical}
+            exp_annotations:
+              summary: 可用空间或 inode 低于准入水位。检查状态卷和实例卷。
+      - alertname: AgentBoxStoragePressure
+        eval_time: 90s
+        exp_alerts: []
+      - alertname: AgentBoxTransitionStalled
+        eval_time: 30s
+        exp_alerts: []
+      - alertname: AgentBoxTransitionStalled
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: pool-a, severity: warning}
+            exp_annotations:
+              summary: 全局池状态转换超时。检查执行进程和未释放的预留。
+      - alertname: AgentBoxTransitionStalled
+        eval_time: 90s
+        exp_alerts: []
+      - alertname: AgentBoxWriterAbsent
+        eval_time: 90s
+        exp_alerts: []
+      - alertname: AgentBoxWriterAbsent
+        eval_time: 2m
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: pool-a, severity: warning}
+            exp_annotations:
+              summary: 持续未检测到写锁。核对维护窗口和守护进程状态。
+      - alertname: AgentBoxWriterAbsent
+        eval_time: 150s
+        exp_alerts: []
+
+  - name: Detect stale or missing textfiles per target even if the exporter is up
+    interval: 30s
+    input_series:
+      - series: 'up{job="agentbox",instance="healthy"}'
+        values: '1+0x8'
+      - series: 'agentbox_host_sample_timestamp_seconds{job="agentbox",instance="healthy"}'
+        values: '0+30x8'
+      - series: 'up{job="agentbox",instance="missing"}'
+        values: '1+0x8'
+      - series: 'up{job="agentbox",instance="down"}'
+        values: '0+0x8'
+      - series: 'up{job="agentbox",instance="old"}'
+        values: '1+0x8'
+      - series: 'agentbox_host_sample_timestamp_seconds{job="agentbox",instance="old"}'
+        values: '0+0x7 240'
+    alert_rule_test:
+      - alertname: AgentBoxMetricsUnavailable
+        eval_time: 30s
+        exp_alerts: []
+      - alertname: AgentBoxMetricsUnavailable
+        eval_time: 1m
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: down, severity: warning}
+            exp_annotations:
+              summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。
+          - exp_labels: {job: agentbox, instance: missing, severity: warning}
+            exp_annotations:
+              summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。
+      - alertname: AgentBoxMetricsUnavailable
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: down, severity: warning}
+            exp_annotations:
+              summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。
+          - exp_labels: {job: agentbox, instance: missing, severity: warning}
+            exp_annotations:
+              summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。
+      - alertname: AgentBoxMetricsUnavailable
+        eval_time: 210s
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: down, severity: warning}
+            exp_annotations:
+              summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。
+          - exp_labels: {job: agentbox, instance: missing, severity: warning}
+            exp_annotations:
+              summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。
+          - exp_labels: {job: agentbox, instance: old, severity: warning}
+            exp_annotations:
+              summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。
+      - alertname: AgentBoxMetricsUnavailable
+        eval_time: 4m
+        exp_alerts:
+          - exp_labels: {job: agentbox, instance: down, severity: warning}
+            exp_annotations:
+              summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。
+          - exp_labels: {job: agentbox, instance: missing, severity: warning}
+            exp_annotations:
+              summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。

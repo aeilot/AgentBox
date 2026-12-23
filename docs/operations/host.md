@@ -140,6 +140,19 @@ agentboxd inspect --state-dir "$state"
 
 状态和承担方标签使用固定枚举。全局槽位按 7 种状态分列，预留按 `groups` 与 `pool` 分列，均排除私有实例。`agentbox_host_pending_admissions` 包含所有已写入且未结束的准入，包括私有请求。账本大小是主文件、WAL 和共享内存的逻辑长度总和。驻留内存和文件系统实际占用仍需宿主指标。所有样本使用 [Prometheus 基础单位](https://prometheus.io/docs/practices/naming/)。指标和状态不含主体名、租约标识、命令或令牌。
 
+### 告警规则样例
+
+[规则文件](../../deploy/agentbox.rules.yml)只定义检测条件，不会修改池状态。它假设监控任务名为 `agentbox`，每个实例标签只对应一台主机，每 30 秒更新一次采样并评估规则。按实际采集配置替换 `job` 选择器、时钟偏差及等待窗口。用[规则测试](../../deploy/agentbox.rules.test.yml)验证触发和解除条件，详见 Prometheus 的[规则配置](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)和[规则单元测试](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)。
+
+```sh
+promtool check rules deploy/agentbox.rules.yml
+promtool test rules deploy/agentbox.rules.test.yml
+agentboxd pool-status --state-dir "$state" --prometheus > agentbox.prom
+promtool check metrics < agentbox.prom
+```
+
+`AgentBoxResetBlocked` 持续到管理员恢复。`AgentBoxQuarantineChanged` 和 `AgentBoxCpuGapChanged` 关注十分钟内的序号变化，包含回退。只有新接入时的一条历史样本无法触发变化检测。接入前先核对历史序号。`AgentBoxMetricsUnavailable` 可区分同一任务下缺少样本的主机，覆盖抓取失败、采集器正常但文件缺失、采样时间偏差超过两分钟等情况。主机从服务发现清单完全消失时，还需与外部主机清单核对。维护期间按实际排期处理写锁告警。
+
 ## 审计与恢复
 
 - `inspect` 以只读事务检查 SQLite、外键、活跃租约、配额与创建销毁平衡。`reserved_mib = groups_mib + pool_mib`。`settled_cpu_us` 只包含已结算区间，`unknown_intervals` 表示计量不完整。这个命令不探测存活性，实例真实状态由在线控制面核对。

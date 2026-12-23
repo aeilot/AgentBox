@@ -25,6 +25,11 @@ fn bytes(status: &Value, key: &str) -> Result<u64> {
         .context("byte conversion overflow")
 }
 
+fn gauge(out: &mut String, name: &str, help: &str) -> std::fmt::Result {
+    writeln!(out, "# HELP agentbox_{name} {help}")?;
+    writeln!(out, "# TYPE agentbox_{name} gauge")
+}
+
 /// Construct a complete sample before writing to stdout. All names and
 /// label values are static, including the zero series for missing states.
 pub fn render(status: &Value) -> Result<String> {
@@ -36,7 +41,11 @@ pub fn render(status: &Value) -> Result<String> {
         "unexpected pool state"
     );
     let mut out = String::new();
-    writeln!(out, "# TYPE agentbox_pool_slots gauge")?;
+    gauge(
+        &mut out,
+        "pool_slots",
+        "Global VM reservations by lifecycle state.",
+    )?;
     for name in STATES {
         let count = match states.get(name) {
             None => 0,
@@ -44,7 +53,11 @@ pub fn render(status: &Value) -> Result<String> {
         };
         writeln!(out, "agentbox_pool_slots{{state=\"{name}\"}} {count}")?;
     }
-    writeln!(out, "# TYPE agentbox_pool_reserved_bytes gauge")?;
+    gauge(
+        &mut out,
+        "pool_reserved_bytes",
+        "Logical memory reserved for global VMs by current payer.",
+    )?;
     for (payer, key) in [("pool", "pool_mib"), ("groups", "groups_mib")] {
         writeln!(
             out,
@@ -52,23 +65,44 @@ pub fn render(status: &Value) -> Result<String> {
             bytes(status, key)?
         )?;
     }
-    for (name, key) in [
-        ("pool_paused", "paused"),
-        ("pool_draining", "draining"),
-        ("pool_reset_blocked", "reset_blocked"),
-        ("host_writer_locked", "writer_locked"),
-        ("host_storage_pressure", "storage_pressure"),
+    for (name, key, help) in [
+        (
+            "pool_paused",
+            "paused",
+            "Emergency revocation of all global leases is requested.",
+        ),
+        (
+            "pool_draining",
+            "draining",
+            "Global inventory is draining for maintenance or after a reset fault.",
+        ),
+        (
+            "pool_reset_blocked",
+            "reset_blocked",
+            "A reset fault awaits operator acknowledgement.",
+        ),
+        (
+            "host_writer_locked",
+            "writer_locked",
+            "The state directory writer lock was held at collection time.",
+        ),
+        (
+            "host_storage_pressure",
+            "storage_pressure",
+            "At least one storage admission watermark is breached.",
+        ),
     ] {
         let enabled = status[key]
             .as_bool()
             .with_context(|| format!("invalid {key}"))?;
-        writeln!(
-            out,
-            "# TYPE agentbox_{name} gauge\nagentbox_{name} {}",
-            u8::from(enabled)
-        )?;
+        gauge(&mut out, name, help)?;
+        writeln!(out, "agentbox_{name} {}", u8::from(enabled))?;
     }
-    writeln!(out, "# TYPE agentbox_host_storage_available_inodes gauge")?;
+    gauge(
+        &mut out,
+        "host_storage_available_inodes",
+        "Minimum available inodes on reporting state and slot volumes, or NaN if unknown.",
+    )?;
     if status["storage_available_inodes"].is_null() {
         writeln!(out, "agentbox_host_storage_available_inodes NaN")?;
     } else {
@@ -78,52 +112,76 @@ pub fn render(status: &Value) -> Result<String> {
             scalar(status, "storage_available_inodes")?
         )?;
     }
-    for (name, value) in [
-        ("host_capacity_slots", scalar(status, "capacity")?),
+    for (name, value, help) in [
+        (
+            "host_capacity_slots",
+            scalar(status, "capacity")?,
+            "Configured limit for private and global VM reservations combined.",
+        ),
         (
             "host_pending_admissions",
             scalar(status, "pending_admissions")?,
+            "Durable admission requests without a final reply.",
         ),
-        ("host_ledger_bytes", scalar(status, "ledger_bytes")?),
+        (
+            "host_ledger_bytes",
+            scalar(status, "ledger_bytes")?,
+            "Combined logical length of the SQLite database, WAL and shared memory files.",
+        ),
         (
             "host_storage_available_bytes",
             bytes(status, "storage_available_mib")?,
+            "Minimum available space on state and slot volumes, rounded down to MiB.",
         ),
         (
             "host_storage_watermark_bytes",
             bytes(status, "min_free_mib")?,
+            "Minimum free disk space required for admission.",
         ),
         (
             "host_storage_watermark_inodes",
             scalar(status, "min_free_inodes")?,
+            "Minimum available inodes required for admission on reporting volumes.",
         ),
         (
             "host_last_quarantine_sequence",
             scalar(status, "last_quarantine_seq")?,
+            "Latest quarantine event sequence or zero when absent.",
         ),
         (
             "host_last_unknown_cpu_sequence",
             scalar(status, "last_unknown_cpu_seq")?,
+            "Latest sequence for a missing CPU measurement or zero when absent.",
         ),
-        ("pool_target_slots", scalar(status, "target")?),
+        (
+            "pool_target_slots",
+            scalar(status, "target")?,
+            "Desired count of ready global VMs.",
+        ),
         (
             "pool_max_live_generation",
             scalar(status, "max_live_generation")?,
+            "Highest generation among current global reservations, or zero if empty.",
         ),
     ] {
-        writeln!(out, "# TYPE agentbox_{name} gauge\nagentbox_{name} {value}")?;
+        gauge(&mut out, name, help)?;
+        writeln!(out, "agentbox_{name} {value}")?;
     }
-    for (name, key) in [
-        ("pool_oldest_transition_seconds", "oldest_transition_ms"),
-        ("host_sample_timestamp_seconds", "checked_ms"),
+    for (name, key, help) in [
+        (
+            "pool_oldest_transition_seconds",
+            "oldest_transition_ms",
+            "Age of the oldest global transition, excluding ready and leased VMs.",
+        ),
+        (
+            "host_sample_timestamp_seconds",
+            "checked_ms",
+            "Unix time of this operator sample.",
+        ),
     ] {
         let ms = scalar(status, key)?;
-        writeln!(
-            out,
-            "# TYPE agentbox_{name} gauge\nagentbox_{name} {}.{:03}",
-            ms / 1000,
-            ms % 1000
-        )?;
+        gauge(&mut out, name, help)?;
+        writeln!(out, "agentbox_{name} {}.{:03}", ms / 1000, ms % 1000)?;
     }
     Ok(out)
 }

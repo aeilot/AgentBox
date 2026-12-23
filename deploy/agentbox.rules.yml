@@ -1,0 +1,61 @@
+# Example only. The scrape job must contain one target per AgentBox host.
+groups:
+  - name: agentbox
+    interval: 30s
+    rules:
+      - alert: AgentBoxResetBlocked
+        expr: agentbox_pool_reset_blocked{job="agentbox"} == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: 重置未获确认，全局池已停止发租。核对 reset_fault_seq 和清场记录。
+
+      - alert: AgentBoxQuarantineChanged
+        expr: changes(agentbox_host_last_quarantine_sequence{job="agentbox"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 隔离事件序号发生变化。核对失败阶段和该主机的恢复记录。
+
+      - alert: AgentBoxCpuGapChanged
+        expr: changes(agentbox_host_last_unknown_cpu_sequence{job="agentbox"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: 未知 CPU 区间序号发生变化。核对已测小计和缺失区间。
+
+      - alert: AgentBoxStoragePressure
+        expr: agentbox_host_storage_pressure{job="agentbox"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 可用空间或 inode 低于准入水位。检查状态卷和实例卷。
+
+      - alert: AgentBoxTransitionStalled
+        expr: agentbox_pool_oldest_transition_seconds{job="agentbox"} > 75
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: 全局池状态转换超时。检查执行进程和未释放的预留。
+
+      - alert: AgentBoxWriterAbsent
+        expr: agentbox_host_writer_locked{job="agentbox"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 持续未检测到写锁。核对维护窗口和守护进程状态。
+
+      - alert: AgentBoxMetricsUnavailable
+        expr: |
+          up{job="agentbox"} == 0
+          or (up{job="agentbox"} == 1
+              unless on (job, instance) agentbox_host_sample_timestamp_seconds{job="agentbox"})
+          or abs(time() - agentbox_host_sample_timestamp_seconds{job="agentbox"}) > 120
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 采集失败、样本缺失或时间偏差过大。先检查采集路径和时钟。

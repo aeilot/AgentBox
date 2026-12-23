@@ -63,6 +63,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
           uname -r
           qemu-system-x86_64 --version
+      - name: Validate example alerts without starting a monitoring service
+        run: |
+          tools="$RUNNER_TEMP/prometheus"
+          mkdir "$tools"
+          (cd "$tools" && apt-get download prometheus && dpkg-deb -x prometheus_*.deb .)
+          "$tools/usr/bin/promtool" check rules deploy/agentbox.rules.yml
+          "$tools/usr/bin/promtool" test rules deploy/agentbox.rules.test.yml
       - name: Exercise real microVMs
         run: |
           if test -c /dev/kvm; then
@@ -188,6 +195,12 @@ jobs:
           done
           agentbox_operator pool-status --state-dir "$state" \
             | jq -e '.writer_locked and .strategy == "replace" and .states.ready == 1 and .paused == false and .draining == false'
+          sample="$RUNNER_TEMP/agentbox.prom"
+          agentbox_operator pool-status --state-dir "$state" --prometheus > "$sample"
+          "$RUNNER_TEMP/prometheus/usr/bin/promtool" check metrics < "$sample"
+          while read -r metric; do
+            grep -q "^# TYPE $metric gauge$" "$sample"
+          done < <(grep -oE 'agentbox_[a-z_]+' deploy/agentbox.rules.yml | sort -u)
 
   endurance:
     if: github.event_name == 'workflow_dispatch'
