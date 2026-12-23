@@ -191,6 +191,10 @@ class Execution:
                 await self._send("eof")
             self._eof = True
 
+    def disconnect(self) -> None:
+        """Close the client channel. Use cancel() when a confirmed stop is needed."""
+        self._writer.close()
+
     async def wait(self) -> int:
         code = await asyncio.shield(self._task)
         if self._error:

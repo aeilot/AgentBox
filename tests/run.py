@@ -22,6 +22,7 @@ def main():
         "sessions",
         "jobs",
         "network",
+        "remote",
         "pipeline",
         "lifecycle",
         "accounting",

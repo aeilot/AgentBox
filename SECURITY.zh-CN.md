@@ -18,6 +18,7 @@ AgentBox 1.0 延续了 0.2 的[内部隔离审计](docs/isolation-audit.md)。�
 - 默认使用原生 Linux KVM、单次租用和固定镜像摘要。缺少控制器、Landlock ABI 3、有效凭据或合格后端时拒绝。全局配置另需 [Landlock ABI 6](https://docs.kernel.org/userspace-api/landlock.html) 的信号与抽象套接字隔离域。`--dev` 仅用于可信负载的调试。`hvf` 和 `tcg` 需要显式开发模式。
 - 全局单次租用需正数 `--warm-target`、发证参数 `--global` 和 SDK 参数 `reuse="fresh"` 或 `"global"`。快照策略须在 `serve` 和 `provision --global` 两处都加 `--allow-snapshot-reuse`，且 SDK 选择 `reuse="global"`。只有 `--global` 或旧版未记录快照许可的凭据不能访问快照池。两种池都禁止同时把一台 VM 出租给多个 Agent。
 - 默认没有网络。只有新建的私有 VM 可以使用显式批准的[命名网络](docs/1.1.md#connect-an-approved-service)。映射的 Unix 服务必须能够独立处理不可信的 Guest 数据。禁止映射管理接口、开放代理或带管理员权限的服务。共享机器上使用带凭据的 `open_port`。本机 TCP 端口发布会让其他本地进程也能连接。
+- 可选[远程执行网关](docs/1.1.md#run-a-scoped-remote-command)只用于受控私网。每张获准的客户端证书使用独立的本机主体，限定 Group 范围和网络入口。远程请求可以在新建的独占 VM 中执行任意命令。不要分发本机 daemon 凭据。
 - 不注入宿主环境变量、令牌、SSH agent、挂载或真实密钥。不得将本地 socket 暴露到网络。避免将秘密放入名称、请求 ID、日志或命令行。应用日志可能含 Guest 输出。
 - `group.put` 数据、审计和请求结果保存在私有 SQLite 文件中。静态数据未加密。逻辑删除无法保证副本、WAL、备份和物理介质中的数据已被擦除。应限制磁盘使用、访问和保留时间。
 - 撤销凭据会拒绝新请求。Linux 强制模式还会终止由该凭据发放的活跃租约。其他同主体凭据只能按自身权限发起后续命令。紧急情况下按[处置指南](docs/operations/host.md)执行 `pool-pause`，它覆盖全部全局租约，保留私有任务。

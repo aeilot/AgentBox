@@ -3,6 +3,7 @@
 from .archive import WorkspaceArchive
 from .group import Agent, Artifact, Group, ReclaimReport, Session
 from .jobs import Job, OutputFrame, OutputPage
+from .remote import RemoteClient
 from .transport import AgentBoxError, Client, Completed, Execution
 from .visual import Browser, Desktop
 from .workspace import Workspace
@@ -23,6 +24,7 @@ __all__ = [
     "OutputFrame",
     "OutputPage",
     "ReclaimReport",
+    "RemoteClient",
     "Session",
     "Workspace",
     "WorkspaceArchive",
