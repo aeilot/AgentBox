@@ -186,19 +186,45 @@ impl Config {
         self.pool_enabled() && !pool_draining(&self.state)
     }
     pub fn storage_pressure(&self) -> Result<bool> {
-        Ok(free_mib(&self.state)? < self.min_free_mib)
+        Ok(space(&self.state)?.low(self.min_free_mib, self.min_free_inodes()))
+    }
+    pub fn min_free_inodes(&self) -> u64 {
+        // Allow a full refill (directories, locks, sockets, log, PID and
+        // qcow2 files) plus room for ledger and operator metadata.
+        16 + 12 * self.slots as u64
+    }
+}
+
+pub struct Space {
+    pub mib: u64,
+    pub inodes: Option<u64>,
+}
+impl Space {
+    pub fn low(&self, min_mib: u64, min_inodes: u64) -> bool {
+        self.mib < min_mib || self.inodes.is_some_and(|n| n < min_inodes)
     }
 }
 
 /// Use available blocks for the service UID. Reserved blocks are not usable
 /// by an unprivileged writer. Slots may reside on another volume.
-pub fn free_mib(state: &Path) -> Result<u64> {
-    fn available(path: &Path) -> Result<u64> {
+pub fn space(state: &Path) -> Result<Space> {
+    fn available(path: &Path) -> Result<Space> {
         let fs = nix::sys::statvfs::statvfs(path)?;
         let bytes = u128::from(fs.blocks_available()) * u128::from(fs.fragment_size());
-        Ok((bytes / (1024 * 1024)).try_into()?)
+        // Some filesystems have no fixed inode budget (e.g. unlimited tmpfs).
+        #[allow(clippy::useless_conversion, reason = "fsfilcnt_t is 32 bits on macOS")]
+        let inodes = (fs.files() > 0).then(|| u64::from(fs.files_available()));
+        Ok(Space {
+            mib: (bytes / (1024 * 1024)).try_into()?,
+            inodes,
+        })
     }
-    Ok(available(state)?.min(available(&state.join("slots"))?))
+    let ledger = available(state)?;
+    let slots = available(&state.join("slots"))?;
+    Ok(Space {
+        mib: ledger.mib.min(slots.mib),
+        inodes: ledger.inodes.into_iter().chain(slots.inodes).min(),
+    })
 }
 
 fn binary(path: Option<PathBuf>, default: &str) -> Result<PathBuf> {
@@ -473,6 +499,62 @@ pub fn pool_draining(state: &Path) -> bool {
     marked(&state.join(DRAINING))
 }
 
+fn operator_lock(state: &Path) -> Result<fs::File> {
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(state.join("pool.lock"))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+fn reserve_marker(state: &Path, marker: &str) -> Result<()> {
+    let path = state.join(format!("{marker}.reserve"));
+    if !marked(&path) {
+        new_private(&path, b"")?;
+    }
+    let meta = path.symlink_metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.nlink() == 1
+            && meta.uid() == Uid::effective().as_raw()
+            && meta.mode() & 0o077 == 0
+            && meta.len() == 0,
+        "invalid pool marker reserve"
+    );
+    Ok(())
+}
+
+/// Reserve both inodes and the operator lock before admitting pooled work.
+/// Restarting a paused service must not lift its fence or need spare inodes.
+pub fn prepare_pool_controls(state: &Path) -> Result<()> {
+    let _lock = operator_lock(state)?;
+    if !pool_paused(state) {
+        reserve_marker(state, PAUSED)?;
+        if !pool_draining(state) {
+            reserve_marker(state, DRAINING)?;
+        }
+        fs::File::open(state)?.sync_all()?;
+    }
+    Ok(())
+}
+
+fn close_pool(state: &Path, marker: &str) -> Result<()> {
+    let spare = state.join(format!("{marker}.reserve"));
+    let path = state.join(marker);
+    if marked(&spare) {
+        // Same directory, no new file inode. Metadata errors still propagate.
+        fs::rename(spare, path)?;
+    } else {
+        // Also support an offline operator before the first daemon start.
+        new_private(&path, b"")?;
+    }
+    Ok(())
+}
+
 fn resume(state: &Path) -> Result<()> {
     let db = rusqlite::Connection::open_with_flags(
         state.join("ledger.sqlite"),
@@ -489,6 +571,9 @@ fn resume(state: &Path) -> Result<()> {
         !busy,
         "global reservations still present, wait for confirmed teardown"
     );
+    reserve_marker(state, PAUSED)?;
+    reserve_marker(state, DRAINING)?;
+    fs::File::open(state)?.sync_all()?;
     // Rotate the admission epoch durably BEFORE lifting any fence. Even a
     // pending request that missed both marker changes must not bind later.
     // On failure the marker remains authoritative. Another resume is safe.
@@ -507,17 +592,11 @@ pub fn change_pool(state: &Path, action: PoolAction) -> Result<()> {
     let state = private(state)?;
     // Closing must work offline and even with a read-only ledger. Only a
     // resume needs SQLite. This lock serializes all operator commands.
-    let lock = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(state.join("pool.lock"))?;
-    lock.lock()?;
+    let _lock = operator_lock(&state)?;
     match action {
-        PoolAction::Pause if !pool_paused(&state) => new_private(&state.join(PAUSED), b"")?,
+        PoolAction::Pause if !pool_paused(&state) => close_pool(&state, PAUSED)?,
         PoolAction::Drain if !pool_paused(&state) && !pool_draining(&state) => {
-            new_private(&state.join(DRAINING), b"")?
+            close_pool(&state, DRAINING)?
         }
         PoolAction::Resume if pool_paused(&state) || pool_draining(&state) => resume(&state)?,
         _ => (),

@@ -67,6 +67,16 @@ pub fn render(status: &Value) -> Result<String> {
             u8::from(enabled)
         )?;
     }
+    writeln!(out, "# TYPE agentbox_host_storage_available_inodes gauge")?;
+    if status["storage_available_inodes"].is_null() {
+        writeln!(out, "agentbox_host_storage_available_inodes NaN")?;
+    } else {
+        writeln!(
+            out,
+            "agentbox_host_storage_available_inodes {}",
+            scalar(status, "storage_available_inodes")?
+        )?;
+    }
     for (name, value) in [
         ("host_capacity_slots", scalar(status, "capacity")?),
         (
@@ -81,6 +91,10 @@ pub fn render(status: &Value) -> Result<String> {
         (
             "host_storage_watermark_bytes",
             bytes(status, "min_free_mib")?,
+        ),
+        (
+            "host_storage_watermark_inodes",
+            scalar(status, "min_free_inodes")?,
         ),
         (
             "host_last_quarantine_sequence",

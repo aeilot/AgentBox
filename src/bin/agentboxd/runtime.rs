@@ -62,7 +62,7 @@ impl Runtime {
                 json!({"boot":boot,"policy":cfg.policy,"image":cfg.image.digest,
                 "hardened":cfg.image.hardened,"capacity":cfg.slots,"slot_mib":cfg.slot_mib,
                 "strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,"max_resets":cfg.pool.max_resets,
-                "min_free_mib":cfg.min_free_mib}),
+                "min_free_mib":cfg.min_free_mib,"min_free_inodes":cfg.min_free_inodes()}),
             )
         })?;
         Ok(Arc::new(Self {

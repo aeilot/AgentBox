@@ -80,7 +80,8 @@ async fn main() -> anyhow::Result<()> {
                 "pool_strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,
                 "landlock_scoped":cfg.image.scoped,
                 "max_snapshot_resets":cfg.pool.max_resets,
-                "min_free_mib":cfg.min_free_mib,"storage_pressure":cfg.storage_pressure()?,
+                "min_free_mib":cfg.min_free_mib,"min_free_inodes":cfg.min_free_inodes(),
+                "storage_pressure":cfg.storage_pressure()?,
                 "capacity":cfg.slots,"slot_memory_mib":cfg.slot_mib})
             );
             Ok(())

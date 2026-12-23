@@ -103,13 +103,17 @@ agentboxd pool-status --state-dir "$state"
 agentboxd inspect --state-dir "$state"
 ```
 
-`pool-status` 通过当前库存、最近 1,000 条宿主事件与异常索引，报告配置、写锁、状态分布、过渡耗时、最高代次、占额、可用磁盘和近期隔离事件。`writer_locked` 只说明有持锁者，须结合 `client.info()`、工作负载探针和系统服务状态判断健康。`inspect` 对全库执行一致性检查，包括私有实例。
+`pool-status` 通过当前库存、最近 1,000 条宿主事件与异常索引，报告配置、写锁、状态分布、过渡耗时、最高代次、占额、可用磁盘、可用 inode 和近期隔离事件。`writer_locked` 只说明有持锁者，须结合 `client.info()`、工作负载探针和系统服务状态判断健康。`inspect` 对全库执行一致性检查，包括私有实例。
 
 - `storage_pressure=true`、`unknown_intervals>0`、`quarantines_last_1000_events>0` 或过渡长期不结束时检查日志与审计。先查根因，再决定是否恢复。磁盘压力时优先扩容或清理无关文件，保留数据库、WAL、实例目录和凭据。现有实例在退役结算前仍然占额。
 - `agentboxd pool-drain --state-dir "$state"` 用于计划维护。它拒绝新申请、停止补货并清退空闲库存。现有全局租约可以继续执行直到主动归还或原截止时间。私有执行不受影响。在 `pool-status` 中检查 `draining=true` 并等到 `reserved_mib=0`。若要升级整个服务，另需阻止私有任务提交并确认 `inspect.slots=0`。
 - `agentboxd pool-pause --state-dir "$state"` 是紧急停止，会终止所有全局租约，拒绝新申请并阻止补货。标志持久化在私有目录。守卫约每 100 ms 检查一次，不提供硬实时响应承诺。离线时重新启动同版本服务完成账本核对和闲置实例清理。私有任务继续执行。
 - 在排空或暂停状态下，确认全局 `reserved_mib=0`、维护结束或故障已解决后，执行 `agentboxd pool-resume --state-dir "$state"`。命令在写事务内检查遗留实例，存在任何全局占额时拒绝。先持久化新的准入序号，再清除两个标志。若持久化失败，修复后可重试。恢复不会复活旧租约和之前排队的申请。再次检查 `paused=false`、`draining=false`、库存、权限和有效任务。
-- 排空与紧急暂停均能在 Daemon 离线时生效，处理剩余空闲库存仍需在线对账。两者同时为真时紧急暂停优先，执行排空不会撤销暂停。确认状态目录可写，无法创建标志时应由管理员使用宿主机的服务控制手段停止执行。
+- 排空与紧急暂停均能在 Daemon 离线时生效，处理剩余空闲库存仍需在线对账。两者同时为真时紧急暂停优先，执行排空不会撤销暂停。启用池之前先准备 `pool.lock` 和两个私有空文件 `pool.draining.reserve`、`pool.paused.reserve`。关闭时在同一目录中[改名](https://man7.org/linux/man-pages/man2/rename.2.html)，避免为每个标志再分配文件 inode。恢复时先补齐两个空文件并同步目录。文件系统仍可能因元数据空间不足、只读或 I/O 错误拒绝改名或同步。命令失败时不能假设已关闭，需要管理员通过宿主服务控制手段停止执行。
+
+数据块和文件数量分别按状态目录与槽位卷的较低可用值计算。低于 `--min-free-mib` 或 `16 + 12 × 宿主槽位容量` 个可用 inode 时停止补货和新工作，保留读取、撤权和回收。后者为一次全量补货的目录、锁、套接字、日志、PID、快照文件和控制文件留出余量。两项都是准入检查，不保证其他进程不会抢用磁盘。
+
+[statvfs](https://man7.org/linux/man-pages/man3/statvfs.3.html) 未报告 inode 总量的卷不参与 inode 最小值计算。两个卷都未报告时，`storage_available_inodes` 为 `null`，`agentbox_host_storage_available_inodes` 为 `NaN`，仍检查数据块水位。`agentbox_host_storage_watermark_inodes` 取最近一次启动配置，旧版只检查数据块时为 0。
 
 ### Prometheus 指标
 
@@ -121,10 +125,10 @@ agentboxd inspect --state-dir "$state"
 | `agentbox_host_writer_locked == 0` | 对照计划维护、服务状态与 SDK 探针，区分离线窗口和异常停机 |
 | `agentbox_host_last_quarantine_sequence` 或 `agentbox_host_last_unknown_cpu_sequence` 增长 | 以新序号为起点取证，`audit --after` 使用该序号减一。停止新的相关租约，复查隔离与结算。历史事件不会在第 1,001 条新事件到达时丢失 |
 | `agentbox_pool_oldest_transition_seconds` 持续超过 75 | 检查启动、撤权、重置或退役阻塞。超过此值仍可能有待核实的内核资源，不要提前退额 |
-| `agentbox_host_storage_pressure == 1` | 检查可用字节、水位和 `agentbox_host_ledger_bytes` 的斜率。确保紧急标志和最终回执仍有空间 |
+| `agentbox_host_storage_pressure == 1` | 检查可用字节、可用 inode、两项水位和 `agentbox_host_ledger_bytes` 的斜率。确保紧急标志和最终回执仍有空间 |
 | `agentbox_pool_draining` 或 `agentbox_pool_paused` 为 1 | 排查当前运维动作，观察 `agentbox_pool_slots` 各状态及 `agentbox_pool_reserved_bytes` 是否按预期收敛 |
 
-状态和承担方标签使用固定枚举。全局槽位按 7 种状态分列，预留按 `groups` 与 `pool` 分列，均排除私有实例。`agentbox_host_pending_admissions` 包含所有已写入且未结束的准入，包括私有请求。账本大小是主文件、WAL 和共享内存的逻辑长度总和。驻留内存、文件系统实际占用及可用 inode 仍需宿主指标。所有样本使用 [Prometheus 基础单位](https://prometheus.io/docs/practices/naming/)。指标和状态不含主体名、租约标识、命令或令牌。
+状态和承担方标签使用固定枚举。全局槽位按 7 种状态分列，预留按 `groups` 与 `pool` 分列，均排除私有实例。`agentbox_host_pending_admissions` 包含所有已写入且未结束的准入，包括私有请求。账本大小是主文件、WAL 和共享内存的逻辑长度总和。驻留内存和文件系统实际占用仍需宿主指标。所有样本使用 [Prometheus 基础单位](https://prometheus.io/docs/practices/naming/)。指标和状态不含主体名、租约标识、命令或令牌。
 
 ## 审计与恢复
 
@@ -146,12 +150,12 @@ agentboxd inspect --state-dir "$state"
 sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
   --property=SupplementaryGroups=kvm \
   --property=Delegate=yes --property=DelegateSubgroup=control \
-  --property=TemporaryFileSystem=/run/abx-pressure:rw,nosuid,nodev,size=64M,mode=1777 \
+  --property=TemporaryFileSystem=/run/abx-pressure:rw,nosuid,nodev,size=64M,nr_inodes=256,mode=1777 \
   --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
   /usr/bin/python3 -u tests/storage.py --daemon "$PWD/target/release/agentboxd"
 ```
 
-测试将低水位设为 16 MiB，先保留 8 MiB，检查拒绝新写入和允许安全归还。再停掉测试控制面，用可回收的临时文件占满这个 64 MiB 的 [tmpfs](https://docs.kernel.org/filesystems/tmpfs.html)，检查收到 `ENOSPC` 时能否创建零长度暂停标志并撤销执行流。释放测试文件后重启，核对持久对象、旧租约和 CPU，再恢复发租。该实验仅覆盖数据块耗尽且仍能建立目录项的场景。实际磁盘、inode 耗尽、只读文件系统、I/O 故障和断电需要单独验证。
+[临时文件系统](https://docs.kernel.org/filesystems/tmpfs.html)必须为空、独立挂载，容量 64 MiB，限 256 个 inode。测试分别耗用 inode 和数据块至低水位以下，核对拒绝新工作、保留读操作和回收。停掉测试控制面后，确认分配数据块和新建空文件都返回 `ENOSPC`，再排空并检查原租约双向读写，紧急暂停并检查旧流结束。释放测试文件后重启，核对持久对象、旧租约和 CPU，再恢复发租。实际磁盘、只读文件系统、I/O 故障和断电需另外验收。
 
 ### 从 0.1 升级及回退
 

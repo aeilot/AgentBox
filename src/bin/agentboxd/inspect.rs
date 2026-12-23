@@ -57,7 +57,9 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         generation = generation.max(slot.generation);
         *states.entry(slot.state).or_default() += 1;
     }
-    let free = crate::config::free_mib(state)?;
+    let free = crate::config::space(state)?;
+    // A daemon from before inode admission had a byte-only threshold.
+    let min_inodes = config["min_free_inodes"].as_u64().unwrap_or_default();
     let recent = count(
         &conn,
         "SELECT count(*) FROM
@@ -85,8 +87,9 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         "states":states,"oldest_transition_ms":oldest,
         "max_live_generation":generation,"max_snapshot_resets":config["max_resets"],
         "reserved_mib":reserved,"groups_mib":charged,"pool_mib":reserved-charged,
-        "storage_available_mib":free,"min_free_mib":config["min_free_mib"],
-        "storage_pressure":config["min_free_mib"].as_u64().map(|limit|free<limit),
+        "storage_available_mib":free.mib,"min_free_mib":config["min_free_mib"],
+        "storage_available_inodes":free.inodes,"min_free_inodes":min_inodes,
+        "storage_pressure":config["min_free_mib"].as_u64().map(|limit|free.low(limit,min_inodes)),
         "quarantines_last_1000_events":recent,"last_seq":seq,
         "last_quarantine_seq":last_quarantine,"last_unknown_cpu_seq":last_gap,
         "pending_admissions":pending,"ledger_bytes":ledger_bytes(state)?
@@ -94,6 +97,7 @@ pub fn pool_status(state: &Path) -> Result<Value> {
 }
 
 pub fn inspect(state: &Path) -> Result<Value> {
+    let free = crate::config::space(state)?;
     let conn = Connection::open_with_flags(
         state.join("ledger.sqlite"),
         OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -176,7 +180,7 @@ pub fn inspect(state: &Path) -> Result<Value> {
         json!({"checked_ms":now_ms(),"ledger":"ok","slots":slots,"states":by_state,
         "pooled_slots":pooled,"snapshot_slots":snapshots,"pool_paused":crate::config::pool_paused(state),
         "pool_draining":crate::config::pool_draining(state),
-        "storage_available_mib":crate::config::free_mib(state)?,
+        "storage_available_mib":free.mib,"storage_available_inodes":free.inodes,
         "reserved_mib":total,"groups_mib":charged,"pool_mib":total-charged,
         "created":created,"destroyed":retired,"reset_verified":resets,
         "settled_cpu_us":{"pool":pool_cpu,"groups":group_cpu,"unknown_intervals":missing}}),

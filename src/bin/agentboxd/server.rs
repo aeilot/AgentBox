@@ -99,6 +99,9 @@ pub async fn serve(cfg: Config) -> Result<()> {
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut handoff = signal(SignalKind::user_defined1())?;
+    if cfg.pool.configured() {
+        config::prepare_pool_controls(&cfg.state)?;
+    }
     let runtime = Runtime::open(cfg)?;
     runtime.reconcile(true).await?;
     let listener = listen(&runtime.cfg)?;

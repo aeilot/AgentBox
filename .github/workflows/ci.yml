@@ -90,7 +90,7 @@ jobs:
           sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
             --property=SupplementaryGroups=kvm \
             --property=Delegate=yes --property=DelegateSubgroup=control \
-            --property=TemporaryFileSystem=/run/abx-pressure:rw,nosuid,nodev,size=64M,mode=1777 \
+            --property=TemporaryFileSystem=/run/abx-pressure:rw,nosuid,nodev,size=64M,nr_inodes=256,mode=1777 \
             --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
             /usr/bin/python3 -u tests/storage.py --daemon "$PWD/target/release/agentboxd"
       - name: Check the installed unit and reload with a live lease

@@ -5,12 +5,13 @@ import errno
 import os
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from faults import eventually
 from harness import Host, options
 from lifecycle import expect, isolation, project, read_exact, rows
-from policies import interrupted, operator
+from policies import interrupted, metrics, operator
 
 MIB = 1 << 20
 DISK = Path("/run/abx-pressure")
@@ -26,8 +27,13 @@ def verify_test_mount():
     if sum(row.split()[2] == entries[0].split()[2] for row in mounts) != 1:
         raise SystemExit("test filesystem is also mounted elsewhere")
     fs = os.statvfs(DISK)
-    if fs.f_blocks * fs.f_frsize != 64 * MIB or fs.f_bavail != fs.f_blocks or any(DISK.iterdir()):
-        raise SystemExit("requires an empty 64 MiB test mount")
+    if (
+        fs.f_blocks * fs.f_frsize != 64 * MIB
+        or fs.f_bavail != fs.f_blocks
+        or fs.f_files != 256
+        or any(DISK.iterdir())
+    ):
+        raise SystemExit("requires an empty 64 MiB test mount with 256 inodes")
     return DISK.stat().st_dev
 
 
@@ -41,6 +47,24 @@ def reserve_to(fd, device, remaining):
     os.posix_fallocate(fd, os.fstat(fd).st_size, size)
 
 
+@contextmanager
+def reserve_inodes(directory, device, remaining):
+    stat = os.statvfs(directory)
+    if directory.stat().st_dev != device or not 0 <= remaining < stat.f_favail <= 256:
+        raise RuntimeError("unexpected inode budget on test mount")
+    created = []
+    try:
+        for index in range(stat.f_favail - remaining):
+            path = directory / f"ballast-{index}"
+            path.touch(exist_ok=False)
+            created.append(path)
+        assert os.statvfs(directory).f_favail == remaining
+        yield
+    finally:
+        for path in created:
+            path.unlink()
+
+
 async def pressure(host, device):
     group = await project(host, "storage")
     old = await group.spawn_many(
@@ -50,6 +74,18 @@ async def pressure(host, device):
     stream = await old[0].exec(["cat"])
     await stream.write(b"before")
     assert await read_exact(stream.stdout, 6) == b"before"
+    limit = host.pool_status()["min_free_inodes"]
+    with reserve_inodes(host.root, device, limit - 1):
+        status = host.pool_status()
+        assert status["storage_available_mib"] > status["min_free_mib"]
+        assert status["storage_pressure"] and status["storage_available_inodes"] == limit - 1
+        exported = metrics(host)
+        assert exported["agentbox_host_storage_available_inodes"] == limit - 1
+        assert exported["agentbox_host_storage_watermark_inodes"] == limit
+        await expect("StoragePressure", group.put("keep", b"denied"))
+        await expect("StoragePressure", group.spawn("blocked", **host.profile))
+        assert await group.get("keep") == b"committed"
+    assert not host.pool_status()["storage_pressure"]
     with tempfile.TemporaryFile(dir=host.root) as ballast:
         fd = ballast.fileno()
         reserve_to(fd, device, 8 * MIB)
@@ -75,10 +111,20 @@ async def pressure(host, device):
                 assert error.errno == errno.ENOSPC
             else:
                 raise AssertionError("expected ENOSPC on the dedicated mount")
-            started = time.monotonic()
-            operator(host, "pool-pause")
-            delay_ms = await interrupted(stream, started)
-            assert os.fstatvfs(fd).f_bavail == 0
+            with reserve_inodes(host.root, device, 0):
+                try:
+                    (host.root / "must-not-fit").touch(exist_ok=False)
+                except OSError as error:
+                    assert error.errno == errno.ENOSPC
+                else:
+                    raise AssertionError("expected inode exhaustion on the dedicated mount")
+                operator(host, "pool-drain")
+                await stream.write(b"draining")
+                assert await read_exact(stream.stdout, 8) == b"draining"
+                assert os.fstatvfs(fd).f_bavail == 0 and os.fstatvfs(fd).f_favail == 0
+                started = time.monotonic()
+                operator(host, "pool-pause")
+                delay_ms = await interrupted(stream, started)
         finally:
             ballast.truncate(0)
             await asyncio.to_thread(host.start)
@@ -99,7 +145,9 @@ async def pressure(host, device):
     await fresh.stop()
     assert (await group.wait_reclaimed(fresh.batch_id)).destroyed == 1
     await group.delete()
-    print(f"PASS  low watermark, offline ENOSPC pause ({delay_ms} ms), recovery and fresh lease")
+    print(
+        f"PASS  block and inode limits, offline ENOSPC drain and pause ({delay_ms} ms), recovery and fresh lease"
+    )
 
 
 if __name__ == "__main__":

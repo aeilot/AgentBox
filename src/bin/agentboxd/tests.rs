@@ -637,8 +637,61 @@ fn operator_metrics_contain_only_fixed_series_and_preserve_old_incidents() -> Re
     assert!(output.contains("agentbox_pool_oldest_transition_seconds 1.234\n"));
     assert!(output.contains("agentbox_host_last_unknown_cpu_sequence 3\n"));
     assert!(output.contains("agentbox_host_writer_locked 0\n"));
+    assert!(output.contains("agentbox_host_storage_watermark_inodes 0\n"));
+    snapshot["storage_available_inodes"] = json!(null);
+    assert!(
+        crate::metrics::render(&snapshot)?.contains("agentbox_host_storage_available_inodes NaN\n")
+    );
     assert!(output.ends_with('\n'));
     snapshot["states"]["unknown"] = json!(1);
     assert!(crate::metrics::render(&snapshot).is_err());
     Ok(())
+}
+
+#[test]
+fn maintenance_has_separate_reserved_inodes_and_rearms_before_reopening() -> Result<()> {
+    use config::{PoolAction::*, change_pool, pool_draining, pool_paused, prepare_pool_controls};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let (dir, db) = database()?;
+    let root = dir.path();
+    std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
+    let pause = root.join("pool.paused.reserve");
+    let drain = root.join("pool.draining.reserve");
+    prepare_pool_controls(root)?;
+    let first = (pause.metadata()?.ino(), drain.metadata()?.ino());
+    assert_ne!(first.0, first.1);
+    change_pool(root, Drain)?;
+    assert_eq!(root.join("pool.draining").metadata()?.ino(), first.1);
+    assert!(!drain.exists() && pool_draining(root) && !pool_paused(root));
+    prepare_pool_controls(root)?;
+    change_pool(root, Pause)?;
+    assert_eq!(root.join("pool.paused").metadata()?.ino(), first.0);
+    assert!(!pause.exists() && pool_paused(root));
+    prepare_pool_controls(root)?;
+    assert!(pool_paused(root) && !pause.exists() && !drain.exists());
+    std::fs::create_dir(&pause)?;
+    assert!(change_pool(root, Resume).is_err());
+    assert!(pool_paused(root) && pool_draining(root));
+    assert_eq!(db.read(pool_epoch)?, 0);
+    std::fs::remove_dir(&pause)?;
+    change_pool(root, Resume)?;
+    assert!(!pool_paused(root) && !pool_draining(root));
+    assert!(pause.is_file() && drain.is_file());
+    assert!(db.read(pool_epoch)? > 0);
+    Ok(())
+}
+
+#[test]
+fn low_space_observes_each_reported_resource_independently() {
+    let mut free = config::Space {
+        mib: 128,
+        inodes: Some(52),
+    };
+    assert!(!free.low(128, 52));
+    free.inodes = Some(51);
+    assert!(free.low(128, 52));
+    free.inodes = None;
+    assert!(!free.low(128, 52));
+    free.mib = 127;
+    assert!(free.low(128, 52));
 }
