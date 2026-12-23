@@ -317,6 +317,8 @@ class Group:
         return result["removed"]
 
     async def prewarm(self, *, count: int, request_id=None, **spec) -> dict:
+        if "image" not in spec:
+            spec["image"] = (await self._client.info())["image"]
         return await self._request(
             "prewarm", profile=profile(**spec), count=count, request_id=request_id
         )
@@ -387,7 +389,10 @@ class Group:
         **spec,
     ) -> "Session":
         """Check out a private thread VM. Resuming never extends its hard deadline."""
-        require_capability(await self._client.info(), "retained_sessions")
+        info = await self._client.info()
+        require_capability(info, "retained_sessions")
+        if "image" not in spec:
+            spec["image"] = info["image"]
         result = await self._request(
             "open_session",
             thread=thread,

@@ -82,7 +82,7 @@ async def rotation(host):
     await expect("PermissionDenied", restricted.prewarm(count=1, **host.profile))
     await expect("PermissionDenied", restricted.spawn("denied", **host.profile))
     await expect("IsolationUnavailable", group.spawn("s", image=host.digest, reuse="fresh"))
-    await group.prewarm(count=1, **host.profile)
+    await group.prewarm(count=1, reuse="global")
     for i in range(2):
         agent = await group.spawn("s", warm="required", **host.profile)
         await expect("PermissionDenied", (await restricted.agent(agent.id)).exec(["id"]))

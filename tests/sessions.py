@@ -15,7 +15,7 @@ async def retained(args):
         label = "thread/私有/27"
         await expect("InvalidInput", a.open_session(label, **spec, reuse="global"))
         await expect("SessionGone", a.open_session(label, **spec, require_existing=True))
-        first = await a.open_session(label, **spec, request_id="first")
+        first = await a.open_session(label, idle_s=30, lease_s=120, request_id="first")
         replay = await a.open_session(label, **spec, request_id="first")
         assert first == replay and not first.resumed
         await expect("Busy", a.open_session(label, **spec))

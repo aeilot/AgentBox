@@ -20,7 +20,7 @@ INPUT_LIMIT = 16 * 1024 * 1024
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
         prog="agentbox",
-        description="Manage persistent Groups and run commands in exclusive MicroVMs.",
+        description="Manage Group resources and run commands in isolated Linux environments.",
         epilog="Set AGENTBOX_SOCKET and AGENTBOX_TOKEN_FILE to use a local service.",
     )
     root.add_argument("--version", action="version", version=f"agentbox {__version__}")
@@ -72,7 +72,7 @@ def parser() -> argparse.ArgumentParser:
         ("resize", "change a Group budget"),
         ("configure-resources", "replace CPU and memory settings on an idle Group"),
         ("reclaim-idle", "retire parked sessions in this Group"),
-        ("delete", "delete a Group and its objects"),
+        ("delete", "delete a Group and its persistent data"),
         ("artifacts", "list object keys and sizes"),
         ("put", "save a binary object, up to 128 KiB"),
         ("get", "write an object to stdout"),
@@ -116,7 +116,7 @@ def parser() -> argparse.ArgumentParser:
             op.add_argument("--input", default="-", help="file or - for stdin (default)")
     run = commands.add_parser(
         "run",
-        help="run a command and reclaim the VM",
+        help="run a command and release the Agent",
         usage="agentbox run [options] -- PROGRAM [ARG ...]",
         description="Run one argv without a shell. By default a temporary Group is deleted on exit.",
     )

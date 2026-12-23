@@ -9,7 +9,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-description = "Async Group SDK for the AgentBox local execution runtime"
+description = "Python SDK and CLI for AgentBox Groups, sandboxed commands and persistent projects"
 dependencies = []
 
 [project.optional-dependencies]
