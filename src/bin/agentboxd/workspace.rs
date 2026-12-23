@@ -181,6 +181,7 @@ impl Runtime {
             let authorize = |agent: &str| -> Result<()> {
                 validate::handle(agent)?;
                 let slot = store::current(db, gid, agent)?;
+                self.cfg.catalog.authorize(&slot, who)?;
                 if slot.pooled && (!who.allows(self.cfg.pool) || !self.cfg.pool_enabled()) {
                     return Err(Error::denied().into());
                 }

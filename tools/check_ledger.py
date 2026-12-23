@@ -228,7 +228,7 @@ class Replay:
             else:
                 require(session.parked, "resume without park")
                 session.parked = False
-        elif kind in {"exec", "workspace"}:
+        elif kind in {"exec", "workspace", "connect_port"}:
             if kind == "workspace":
                 gid = data["group"]
                 version = self.workspaces.get(gid, (0, 0))[0] + 1

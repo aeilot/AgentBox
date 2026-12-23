@@ -16,4 +16,8 @@ if [ -f /agentbox/application.json ]; then
     mount -o bind /workspace /agentbox/application/workspace
     mount -o bind /tmp /agentbox/application/tmp
 fi
+if grep -qw agentbox_network=1 /proc/cmdline; then
+    /bin/busybox ip link set lo up
+    /usr/bin/python3 -IBS /agentbox/bridge.py </dev/null >/dev/null 2>&1 &
+fi
 exec /usr/bin/python3 -IBS /agentbox/guest.py

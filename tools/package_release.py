@@ -27,6 +27,7 @@ PAYLOAD = (
     "guest/init",
     "guest/agentbox_guest.py",
     "guest/guest.py",
+    "guest/bridge.py",
     "guest/files.py",
     "guest/packages.lock.json",
     "guest/digests.json",

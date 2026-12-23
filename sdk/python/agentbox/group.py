@@ -12,6 +12,7 @@ from typing import Sequence
 
 from . import tree
 from .jobs import Job
+from .network import publish
 from .transport import AgentBoxError, Client, Completed, Execution, request_key, require_capability
 from .workspace import Workspace, download
 
@@ -371,6 +372,26 @@ class Agent:
             cmd["context"] = context
         reply, reader, writer = await self.group._client._begin(cmd, request_key(request_id))
         return Execution(reply["execution"], reader, writer)
+
+    async def network_info(self) -> dict:
+        """List the approved routes without disclosing host socket paths."""
+        require_capability(await self.group._client.info(), "network")
+        return await self.group._request("network_info", agent=self.id)
+
+    async def open_port(
+        self, port: int, *, request_id=None
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """Open an authenticated raw stream. Close the writer after use."""
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise ValueError("expected an unprivileged guest port")
+        require_capability(await self.group._client.info(), "network")
+        command = dict(op="connect_port", group=self.group.id, agent=self.id, port=port)
+        _, reader, writer = await self.group._client._begin(command, request_key(request_id))
+        return reader, writer
+
+    def forward_port(self, port: int, *, local_port: int = 0):
+        """Publish on SDK-side loopback. All local processes can use this listener."""
+        return publish(self, port, local_port=local_port)
 
     async def _job(self, kind, *, request_id=None, **params):
         return await self.group._request(

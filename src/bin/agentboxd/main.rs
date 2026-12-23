@@ -11,6 +11,7 @@ mod limits;
 #[cfg(target_os = "linux")]
 mod linux;
 mod metrics;
+mod network;
 mod runtime;
 mod server;
 mod session;
@@ -43,12 +44,14 @@ async fn main() -> anyhow::Result<()> {
             out,
             global,
             allow_snapshot_reuse,
+            networks,
         } => config::provision(
             &state_dir,
             Identity {
                 principal,
                 global,
                 snapshot: allow_snapshot_reuse,
+                networks,
             },
             &out,
         ),
@@ -90,7 +93,7 @@ async fn main() -> anyhow::Result<()> {
                 "artifact_budget_bytes": cfg.artifact_budget_bytes,
                 "workspace_budget_bytes": cfg.workspace_budget_bytes,
                 "storage_pressure":cfg.storage_pressure()?,
-                "profiles":cfg.catalog.describe(true), "host_vcpus":cfg.host_vcpus, "host_memory_mib":cfg.host_mib,
+                "profiles":cfg.catalog.describe(None), "host_vcpus":cfg.host_vcpus, "host_memory_mib":cfg.host_mib,
                 "capacity":cfg.slots,"slot_memory_mib":cfg.catalog.primary.slot_mib})
             );
             Ok(())

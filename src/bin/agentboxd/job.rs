@@ -103,8 +103,9 @@ impl Runtime {
             store::group(db, &who.principal, &group, true)?;
             let lease = session::resolve(db, &group, &agent)?;
             let slot = store::current(db, &group, &lease)?;
+            self.cfg.catalog.authorize(&slot, who)?;
             ensure!(
-                !slot.pooled && self.cfg.catalog.for_slot(&slot).is_some(),
+                !slot.pooled,
                 Error::new("IsolationUnavailable", "jobs require a current private VM")
             );
             if let Some(k) = &key {

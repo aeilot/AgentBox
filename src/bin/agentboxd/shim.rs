@@ -17,7 +17,9 @@ use tokio::{
 
 const IO_LIMIT: Duration = Duration::from_secs(3);
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+mod bridge;
 mod journal;
+use bridge::Bridge;
 use journal::Jobs;
 
 #[derive(Serialize, Deserialize)]
@@ -52,6 +54,11 @@ pub enum Control {
         lease: String,
         previous: String,
         next: String,
+    },
+    Forward {
+        lease: String,
+        port: u16,
+        credential: [u8; 32],
     },
     Run {
         lease: String,
@@ -198,6 +205,7 @@ struct Worker {
     wall_deadline: Option<i64>,
     session: Option<Session>,
     jobs: Jobs,
+    bridge: Option<Bridge>,
 }
 
 #[derive(Deserialize)]
@@ -263,7 +271,7 @@ impl Worker {
             return Ok(true);
         };
         ensure!(
-            client.is_some() == matches!(action, Control::Run { .. }),
+            client.is_some() == matches!(action, Control::Run { .. } | Control::Forward { .. }),
             "unexpected descriptor"
         );
         match action {
@@ -303,6 +311,14 @@ impl Worker {
                     .arm(until_ms, &credential, self.boot.pooled)
                     .await?;
                 self.vm.resume().await?;
+                if let Some(policy) = self.boot.image.network.clone() {
+                    ensure!(
+                        !self.boot.pooled && !self.boot.reusable,
+                        "network needs private lease"
+                    );
+                    self.bridge =
+                        Some(timeout(IO_LIMIT, Bridge::start(policy, credential)).await??);
+                }
                 self.phase = "leased";
             }
             Control::Rotate {
@@ -310,6 +326,7 @@ impl Worker {
                 previous,
                 next,
             } if !self.boot.pooled
+                && self.bridge.is_none()
                 && self.lease.as_ref() == Some(&lease)
                 && self.active(&previous)
                 && self.session.is_none()
@@ -317,6 +334,20 @@ impl Worker {
             {
                 self.jobs = Jobs::default();
                 self.handle = Some(next);
+            }
+            Control::Forward {
+                lease,
+                port,
+                credential,
+            } => {
+                let mut stream = client.context("missing port stream")?;
+                if self.active(&lease)
+                    && let Some(b) = &self.bridge
+                {
+                    b.forward(port, credential, stream).await;
+                } else {
+                    let _ = send(&mut stream, &Response::Error(Error::stale())).await;
+                }
             }
             Control::Run {
                 lease,
@@ -364,6 +395,9 @@ impl Worker {
                 }
             }
             Control::Drain { lease } if self.lease.as_ref() == Some(&lease) => {
+                if let Some(bridge) = self.bridge.take() {
+                    bridge.close().await?;
+                }
                 // A non-reusable guest can be paused and settled even with
                 // live processes. No queued input will survive destruction.
                 if self.jobs.running() && self.boot.reusable {
@@ -574,6 +608,9 @@ impl Worker {
                     self.guest_input(input).await?;
                 }
                 Next::Tick => {
+                    if self.bridge.as_ref().is_some_and(Bridge::failed) {
+                        break;
+                    }
                     self.expire_jobs().await?;
                     if let Some(session) = &mut self.session
                         && Instant::now() >= session.deadline
@@ -620,11 +657,15 @@ pub async fn serve(boot: Boot) -> Result<()> {
         wall_deadline: None,
         session: None,
         jobs: Jobs::default(),
+        bridge: None,
         boot,
         vm,
     };
     let listener = publish(Path::new("."))?;
     let result = worker.loop_until_exit(listener).await;
+    if let Some(bridge) = worker.bridge.take() {
+        let _ = bridge.close().await;
+    }
     worker.vm.destroy().await?;
     if worker.wall_deadline.is_some() {
         // Confirmed child exit also ends the need for an armed watchdog.

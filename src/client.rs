@@ -418,6 +418,47 @@ impl Group {
 }
 
 impl Agent {
+    /// The operator's permitted guest-side aliases and port numbers.
+    pub async fn network_info(&self) -> Result<Value> {
+        self.group.client.require("network").await?;
+        let command = NetworkCommand::NetworkInfo {
+            group: self.group.id.clone(),
+            agent: self.id.clone(),
+        };
+        let (reply, _) = timeout(
+            Duration::from_secs(10),
+            self.group.client.begin(command, None),
+        )
+        .await
+        .map_err(|_| Error::unknown())??;
+        Ok(reply)
+    }
+
+    /// Raw duplex stream, bound to this private lease. Preserve data that
+    /// arrived in the same read as the acknowledgement.
+    pub async fn open_port(
+        &self,
+        port: u16,
+        key: &str,
+    ) -> Result<(
+        BufReader<tokio::net::unix::OwnedReadHalf>,
+        tokio::net::unix::OwnedWriteHalf,
+    )> {
+        self.group.client.require("network").await?;
+        let command = NetworkCommand::ConnectPort {
+            group: self.group.id.clone(),
+            agent: self.id.clone(),
+            port,
+        };
+        let (_, io) = timeout(
+            Duration::from_secs(12),
+            self.group.client.begin(command, Some(key.into())),
+        )
+        .await
+        .map_err(|_| Error::unknown())??;
+        Ok((io.output.reader, io.input.writer))
+    }
+
     pub async fn park(&self, key: &str) -> Result<i64> {
         self.group.client.require("retained_sessions").await?;
         let command = crate::protocol::SessionCommand::ParkSession {

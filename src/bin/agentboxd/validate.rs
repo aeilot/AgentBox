@@ -176,13 +176,19 @@ pub fn validate_profile(
     profile: &wire::Profile,
     warm: Warm,
 ) -> wire::Result<()> {
-    if profile.isolation != "microvm"
-        || profile.sharing != "exclusive"
-        || cfg.catalog.select(profile).is_err()
-    {
+    if profile.isolation != "microvm" || profile.sharing != "exclusive" {
         return Err(Error::new(
             "IsolationUnavailable",
             "unsupported profile or image",
+        ));
+    }
+    if !cfg.catalog.select(profile)?.permitted(identity) {
+        return Err(Error::denied());
+    }
+    if profile.network != "none" && profile.reuse != Reuse::None {
+        return Err(Error::new(
+            "IsolationUnavailable",
+            "network requires a private lease",
         ));
     }
     match profile.reuse {

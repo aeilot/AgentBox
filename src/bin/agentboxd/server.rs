@@ -33,6 +33,7 @@ enum Incoming {
     Group(GroupCommand),
     Session(agentbox::protocol::SessionCommand),
     Job(agentbox::protocol::JobCommand),
+    Network(agentbox::protocol::NetworkCommand),
 }
 
 pub fn failure(error: anyhow::Error) -> Response {
@@ -66,6 +67,17 @@ async fn serve_connection(
         );
         let (command, context) = match request.command {
             Incoming::Basic(command) => (command, ExecOptions::default()),
+            Incoming::Network(command) => {
+                return runtime
+                    .connect_port(
+                        &who,
+                        &request.token,
+                        &command,
+                        request.id.as_deref().unwrap_or_default(),
+                        &socket,
+                    )
+                    .await;
+            }
             Incoming::Job(command) => {
                 return runtime
                     .job_command(&who, command, request.id.as_deref().unwrap_or_default())

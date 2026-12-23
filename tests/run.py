@@ -20,6 +20,7 @@ def main():
         "oci",
         "sessions",
         "jobs",
+        "network",
         "pipeline",
         "lifecycle",
         "accounting",

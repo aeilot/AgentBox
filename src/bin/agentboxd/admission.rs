@@ -334,6 +334,7 @@ impl Runtime {
     fn authorize_batch(&self, b: &Batch<'_>) -> Result<()> {
         let who = super::config::authenticate(&self.cfg.state, b.token)?;
         if who.principal != b.owner
+            || !b.machine.permitted(&who)
             || (b.pooled && (!who.allows(self.cfg.pool) || !self.cfg.pool_admitting()))
         {
             return Err(Error::denied().into());

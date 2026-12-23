@@ -178,6 +178,7 @@ def main():
     fs, kernel = base_guest(args.arch, args.cache / args.arch, args.offline)
     fs.add("init", (GUEST / "init").read_bytes(), stat.S_IFREG | 0o755)
     fs.add("agentbox/guest.py", (GUEST / "guest.py").read_bytes())
+    fs.add("agentbox/bridge.py", (GUEST / "bridge.py").read_bytes())
     fs.add("agentbox/files.py", (GUEST / "files.py").read_bytes())
     fs.add("agentbox/tree.py", (ROOT / "sdk/python/agentbox/tree.py").read_bytes())
     fs.add("agentbox/agentbox_guest.py", (GUEST / "agentbox_guest.py").read_bytes())

@@ -108,6 +108,8 @@ use tokio::{
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Image {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<crate::network::Network>,
     pub vcpus: u32,
     pub guest_memory_mib: u32,
     pub arch: String,
@@ -226,7 +228,11 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
             "-cpu",
             if image.accel == "tcg" { "max" } else { "host" },
             "-append",
-            "panic=-1 quiet",
+            if image.network.is_some() {
+                "panic=-1 quiet agentbox_network=1"
+            } else {
+                "panic=-1 quiet"
+            },
             "-qmp",
             "unix:qmp.sock,server=on,wait=off",
             "-chardev",
@@ -244,6 +250,15 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
         .arg(image.dir.join("kernel"))
         .arg("-initrd")
         .arg(image.dir.join("initrd.gz"));
+    if image.network.is_some() {
+        ensure!(!reusable, "network must be private");
+        cmd.args([
+            "-chardev",
+            "socket,id=network,path=network.sock,server=on,wait=off",
+            "-device",
+            "virtserialport,chardev=network,name=org.agentbox.network",
+        ]);
+    }
     if reusable {
         // An unconnected block node stores the trusted baseline. No guest-accessible disk.
         cmd.args([

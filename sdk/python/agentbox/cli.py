@@ -86,6 +86,7 @@ def parser() -> argparse.ArgumentParser:
         default=os.environ.get("AGENTBOX_IMAGE_DIGEST"),
         help="pin the trusted guest digest (default: AGENTBOX_IMAGE_DIGEST or server)",
     )
+    run.add_argument("--network", default="none", help="approved private network name")
     run.add_argument("--vcpus", type=int, default=1, help="approved vCPU count")
     run.add_argument("--application", action="store_true", help="use the bundled OCI entrypoint")
     run.add_argument("--guest-memory", default="512MiB", help="approved guest RAM, e.g. 1GiB")
@@ -155,7 +156,7 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
         or info.get("accel") != "kvm"
     ):
         raise AgentBoxError("IsolationUnavailable", "expected an enforced KVM service")
-    shape = select_profile(info, args.image, args.vcpus, args.guest_memory)
+    shape = select_profile(info, args.image, args.vcpus, args.guest_memory, args.network)
     if args.cwd is not None or args.env:
         require_capability(info, "exec_context")
     if args.copy_in or args.copy_out:
@@ -175,6 +176,7 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
             image=shape["image"],
             vcpus=args.vcpus,
             guest_memory=args.guest_memory,
+            network=args.network,
             reuse=args.reuse,
             warm=args.warm,
             timeout_s=args.queue_timeout,

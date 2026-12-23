@@ -1,7 +1,8 @@
 //! The operator approves an immutable machine shape. A tenant can only select
 //! from these shapes and never supplies a path, QEMU argument or reservation.
 use crate::{
-    config::{Config, Pool},
+    config::{Config, Identity, Pool},
+    network::Network,
     store::Slot,
     vm::{self, Image},
 };
@@ -23,6 +24,7 @@ struct Entry {
     vcpus: u32,
     guest_memory_mib: u32,
     slot_memory_mib: u64,
+    network: Option<Network>,
 }
 
 pub struct Machine {
@@ -35,11 +37,22 @@ impl Machine {
         self.policy == s.policy && self.slot_mib == s.reserved_mib && self.image.vcpus == s.vcpus
     }
 
+    pub fn network(&self) -> &str {
+        self.image
+            .network
+            .as_ref()
+            .map_or("none", |p| p.name.as_str())
+    }
+
+    pub fn permitted(&self, who: &Identity) -> bool {
+        self.image.network.is_none() || who.networks.iter().any(|n| n == self.network())
+    }
+
     fn matches(&self, profile: &Profile) -> bool {
         self.image.digest == profile.image
             && self.image.vcpus == profile.vcpus
             && self.image.guest_memory_mib == profile.guest_memory_mib
-            && profile.network == "none"
+            && profile.network == self.network()
     }
 }
 
@@ -88,6 +101,7 @@ impl Catalog {
                     vcpus,
                     guest_memory_mib,
                     slot_memory_mib,
+                    network,
                 } = entry;
                 ensure!(
                     image_dir.is_absolute(),
@@ -103,15 +117,26 @@ impl Catalog {
                 vm::check_arch(&dir, &catalog.primary.image.arch)?;
                 let digest = vm::image_id(&dir)?;
                 ensure!(digest == image_digest, "profile digest mismatch");
+                if let Some(policy) = &network {
+                    ensure!(
+                        catalog
+                            .all()
+                            .filter_map(|m| m.image.network.as_ref())
+                            .all(|p| p.name != policy.name || p == policy),
+                        "conflicting network definitions"
+                    );
+                }
                 ensure!(
                     !catalog.all().any(|m| {
                         m.image.digest == digest
+                            && m.network() == network.as_ref().map_or("none", |p| p.name.as_str())
                             && m.image.vcpus == vcpus
                             && m.image.guest_memory_mib == guest_memory_mib
                     }),
                     "duplicate profile"
                 );
                 let image = Image {
+                    network,
                     dir,
                     digest,
                     vcpus,
@@ -138,12 +163,21 @@ impl Catalog {
         self.all().find(|m| m.accepts(slot))
     }
 
-    pub fn describe(&self, operator: bool) -> Vec<Value> {
-        self.all().map(|m| {
+    pub fn authorize(&self, slot: &Slot, who: &Identity) -> wire::Result<&Machine> {
+        self.for_slot(slot)
+            .filter(|m| m.permitted(who))
+            .ok_or_else(Error::denied)
+    }
+
+    pub fn describe(&self, identity: Option<&Identity>) -> Vec<Value> {
+        self.all().filter(|m|identity.is_none_or(|who| m.permitted(who))).map(|m| {
             let mut out = json!({"image":m.image.digest, "arch":m.image.arch, "vcpus":m.image.vcpus,
                 "guest_memory_mib":m.image.guest_memory_mib, "slot_memory_mib":m.slot_mib,
-                "isolation":"microvm", "sharing":"exclusive", "network":"none"});
-            if operator {
+                "isolation":"microvm", "sharing":"exclusive", "network":m.network()});
+            if let Some(p) = &m.image.network {
+                out["routes"] = p.public();
+            }
+            if identity.is_none() {
                 out["policy"] = json!(&m.policy);
             }
             out

@@ -189,8 +189,8 @@ impl Runtime {
                     Error::invalid("invalid session duration")
                 );
                 ensure!(
-                    profile.reuse == Reuse::None,
-                    Error::invalid("sessions need private leases")
+                    profile.reuse == Reuse::None && profile.network == "none",
+                    Error::invalid("sessions need private offline leases")
                 );
                 validate::validate_profile(&self.cfg, who, profile, Warm::Prefer)?;
                 let machine = self.cfg.catalog.select(profile)?;

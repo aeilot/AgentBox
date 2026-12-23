@@ -36,6 +36,9 @@ pub enum Action {
         /// Also permit the snapshot strategy. A global-only grant is single-use only.
         #[arg(long, requires = "global")]
         allow_snapshot_reuse: bool,
+        /// Permit one named, operator-defined network. Repeat for separate policies.
+        #[arg(long = "allow-network", value_name = "NAME")]
+        networks: Vec<String>,
     },
     /// Remove a credential. On hardened Linux its active leases are fenced too.
     Revoke {
@@ -354,6 +357,7 @@ impl Options {
             .then(|| vm::checksum(&qemu_img))
             .transpose()?;
         let image = Image {
+            network: None,
             vcpus: 1,
             guest_memory_mib: 512,
             arch,
@@ -398,6 +402,11 @@ impl Options {
                     && m.slot_mib <= self.host_memory_mib),
             "profile exceeds host limits"
         );
+        for machine in catalog.all() {
+            if let Some(policy) = &machine.image.network {
+                policy.validate(&state, &socket)?;
+            }
+        }
         let min_mib = catalog.all().map(|m| m.slot_mib).min().unwrap();
         Ok(Config {
             state,
@@ -423,6 +432,8 @@ pub struct Identity {
     // Older grants have no snapshot consent. Never broaden them during an upgrade.
     #[serde(default)]
     pub snapshot: bool,
+    #[serde(default)]
+    pub networks: Vec<String>,
 }
 
 impl Identity {
@@ -484,6 +495,10 @@ fn new_private(path: &Path, data: &[u8]) -> Result<()> {
 }
 pub fn provision(state: &Path, identity: Identity, out: &Path) -> Result<()> {
     crate::validate::label(&identity.principal)?;
+    ensure!(identity.networks.len() <= 8, "at most eight network grants");
+    for name in &identity.networks {
+        crate::network::name(name)?;
+    }
     ensure!(
         !identity.snapshot || identity.global,
         "snapshot consent requires a global grant"

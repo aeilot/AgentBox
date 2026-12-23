@@ -187,6 +187,21 @@ pub enum ExtendedCommand {
     },
 }
 
+/// Port forwarding switches to a raw byte stream after a successful reply.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NetworkCommand {
+    NetworkInfo {
+        group: String,
+        agent: String,
+    },
+    ConnectPort {
+        group: String,
+        agent: String,
+        port: u16,
+    },
+}
+
 /// Private, principal-scoped VM retention. The original lease deadline never moves.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]

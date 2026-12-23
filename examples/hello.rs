@@ -4,6 +4,10 @@ use agentbox::{Client, ExecOptions, Group, JobOptions, Profile, Result, request_
 
 async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
     let agent = group.spawn("echo", profile, 60, &request_id()).await?;
+    assert_eq!(agent.network_info().await?["name"], "none");
+    assert!(
+        matches!(agent.open_port(8080,&request_id()).await, Err(e) if e.code=="PermissionDenied")
+    );
     let command = agent.exec(&["cat"], 15, &request_id()).await?;
     let (mut stdin, output) = command.split();
     let payload = b"hello from the Rust SDK\n";

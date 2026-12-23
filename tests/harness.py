@@ -90,7 +90,7 @@ class Host:
             vcpus=1,
         )
 
-    def provision(self, name, allow=True, *, principal=None, snapshot=None):
+    def provision(self, name, allow=True, *, principal=None, snapshot=None, networks=()):
         if snapshot is None:
             snapshot = allow and self.snapshot
         subprocess.run(
@@ -105,7 +105,8 @@ class Host:
                 self.root / name,
             ]
             + (["--global"] if allow else [])
-            + (["--allow-snapshot-reuse"] if snapshot else []),
+            + (["--allow-snapshot-reuse"] if snapshot else [])
+            + [item for name in networks for item in ("--allow-network", name)],
             check=True,
         )
         return self.client(name)

@@ -716,6 +716,7 @@ fn credentials_are_private_revocable_and_not_stored_as_plaintext() -> Result<()>
             principal: "owner".into(),
             global: false,
             snapshot: false,
+            networks: vec![],
         },
         &token,
     )?;
