@@ -24,6 +24,44 @@ pub struct Runtime {
     pub private_backoff: std::sync::Mutex<super::admission::Backoff>,
 }
 
+// Called before the listener or supervisor starts, under the sole writer
+// lock. Never wait for the operator lock while holding a SQLite transaction.
+fn previous_boot(cfg: &Config, db: &Store, root: &str, boot: &str) -> Result<Vec<Slot>> {
+    let (previous, inventory) = db.read(|db| {
+        let prior = db
+            .query_row("SELECT cgroup,boot FROM supervisor", [], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .optional()?;
+        Ok((prior, store::slots(db)?))
+    })?;
+    if inventory.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some((old_root, old_boot)) = previous else {
+        anyhow::bail!("missing host identity with outstanding reservations")
+    };
+    ensure!(
+        old_root == root,
+        "cannot change cgroup root with outstanding reservations"
+    );
+    if old_boot == boot {
+        return Ok(Vec::new());
+    }
+    ensure!(
+        cfg!(target_os = "linux")
+            && uuid::Uuid::parse_str(&old_boot)? != uuid::Uuid::parse_str(boot)?,
+        "cannot establish a change of Linux boot"
+    );
+    if inventory.iter().any(|slot| slot.pooled) {
+        config::update_pool(&cfg.state, config::PoolAction::Pause)?;
+    }
+    for slot in &inventory {
+        host::discard_previous_boot(&cfg.state.join("slots"), slot, cfg.leaf(slot))?;
+    }
+    Ok(inventory)
+}
+
 impl Runtime {
     pub fn open(cfg: Config) -> Result<Arc<Self>> {
         let db = Store::open(&cfg.state.join("ledger.sqlite"))?;
@@ -33,24 +71,17 @@ impl Runtime {
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
         let boot = host::boot_id()?;
+        let stale = previous_boot(&cfg, &db, &root, &boot)?;
         db.write(|db| {
             store::fail_interrupted_admissions(db)?;
-            let previous = db
-                .query_row("SELECT cgroup,boot FROM supervisor", [], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })
-                .optional()?;
-            if let Some((old, old_boot)) = previous {
-                let slots = store::slots(db)?;
-                ensure!(
-                    old == root || slots.is_empty(),
-                    "cannot change cgroup root with outstanding reservations"
-                );
-                if old_boot != boot {
-                    for slot in slots {
-                        store::retire(db, &slot.id)?;
-                    }
-                }
+            // A crash before this commit leaves the old boot record. Cleanup
+            // of already absent files is idempotent. Only durable final CPU
+            // readings survive, all other lost intervals are marked unknown.
+            for slot in &stale {
+                store::audit(db,"host_restart",json!({"slot":slot.id,"pooled":slot.pooled,
+                    "generation":slot.generation,"final_cpu":slot.final_cpu}))?;
+                store::retire(db,&slot.id)?;
+                store::destroyed(db,&slot.id)?;
             }
             db.execute(
                 "INSERT OR REPLACE INTO supervisor VALUES(1,?,?)",

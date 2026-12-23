@@ -139,10 +139,35 @@ agentboxd inspect --state-dir "$state"
 - `retiring` 长时间未归零时检查宿主日志、槽位目录、cgroup 的 `cgroup.events` 和 `memory.events`。不得手改 SQLite 或按一个旧 PID 强行释放。无法证明销毁时保留预留。容量不足时先停止准入并排查。
 - 升级前主动排空。版本、镜像、VMM 文件、限额或策略变化会影响接管资格。停止服务，确认 `inspect` 为零实例，备份完整私有状态并验证可恢复性，再使用新版本。禁止多 Daemon 共用状态、复制正在运行的状态目录或从旧账本接管新租约。
 
+### 宿主重启后的处置
+
+Linux 宿主开机标识发生变化、且上次仍有任意全局预留时，服务会在开放 API 前持久化暂停。私有执行按正常准入规则处理。仅重启 Daemon 时走同一次开机内的接管检查。
+
+1. 对比两次 `start` 的 `boot` 和每条 `host_restart`。服务不会联络上一内核的控制套接字或向旧 PID 发信号。新内核已经存在同名叶节点、状态锁被占用、委托根变化或开机标识无法核实时，启动失败，原预留仍保留。先检查状态目录是否误用、是否另有服务和残留进程。
+2. 确认 `inspect` 清场、旧租约失效且 `pool-status` 显示暂停。已提交到 SQLite 的 `final_cpu` 可继续结算。缺少终值时检查 `last_unknown_cpu_seq` 以及 `unknown_intervals`。保留缺口记录，不能拿组的 `measured_cpu_us` 替代缺失的总用量。
+3. 确认组数据、已提交的请求和应用外部副作用。需要追溯的操作单独核对，禁止自动重放。核对通过后执行 `pool-resume`，验证新实例和独立身份。
 
 ### 独立恢复演练
 
 [离线恢复测试](../../tests/recovery.py) 使用两个一次性的私有状态目录。先排空并停服，核对写锁已释放、账本无实例、物理目录为空。用 SQLite 备份接口复制测试账本，验证完整性和外键。在另一个服务目录重新发放测试凭据并设置排空标志，再开放原主体读取 Group 数据。确认旧凭据和其他主体不能读取、旧租约不能执行、已消费的请求不会触发重复运行。解除排空后申请新实例并重新核对清场结果。真实恢复需要另外核对备份时间点之后发生的业务操作与撤销记录。
+
+[控制面中断测试](../../tests/interruptions.py) 在另一组保持双向流时分别中断首次预热、撤权和重置。即便 shim 最终报告新一代就绪，未提交的实例也必须销毁。
+
+[虚拟宿主断电测试](../../tests/reboot.py) 只在可销毁的 Linux KVM 实验机中运行。为每种策略单独准备一个 768 MiB 的 ext4 测试卷，挂载在 `/run/abx-reboot`。创建空目录 `/run/abx-reboot/test`，由专用非 root 服务账户独占。工作负载 Guest 不挂载该卷。两次启动须使用同一个卷、同一程序、同一账户、同一委托路径与配置。不要复制真实系统状态。
+
+以服务账户在已委托的控制组中执行下列命令，将示例中的 `snapshot` 分别替换为待测策略 `snapshot` 或 `replace`。
+
+```sh
+python3 deploy/delegated.py run python3 -u tests/reboot.py --phase prepare \
+  --strategy snapshot --daemon "$PWD/target/release/agentboxd"
+```
+
+外部实验环境收到 `ABX_REHEARSAL_LIVE` 后强制停止该虚拟机并以同一测试卷重新启动，保持原运行时版本。在新内核中重新建立同一委托，执行第二阶段。脚本自身不会关闭任何主机。
+
+```sh
+python3 deploy/delegated.py run python3 -u tests/reboot.py --phase recover \
+  --strategy snapshot --daemon "$PWD/target/release/agentboxd"
+```
 
 [存储压力测试](../../tests/storage.py) 仅用于可销毁的 Linux 测试机。测试进程需要独立的 [systemd 临时文件系统](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#TemporaryFileSystem=)，拒绝普通磁盘、错误的挂载点、非空目录和其他容量。不要将生产目录或状态库传给它。复现方式如下。
 

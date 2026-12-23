@@ -589,6 +589,12 @@ fn resume(state: &Path) -> Result<()> {
 }
 
 pub fn change_pool(state: &Path, action: PoolAction) -> Result<()> {
+    let (paused, draining) = update_pool(state, action)?;
+    println!("pool_paused={paused} pool_draining={draining}");
+    Ok(())
+}
+
+pub fn update_pool(state: &Path, action: PoolAction) -> Result<(bool, bool)> {
     let state = private(state)?;
     // Closing must work offline and even with a read-only ledger. Only a
     // resume needs SQLite. This lock serializes all operator commands.
@@ -602,10 +608,5 @@ pub fn change_pool(state: &Path, action: PoolAction) -> Result<()> {
         _ => (),
     }
     fs::File::open(&state)?.sync_all()?;
-    println!(
-        "pool_paused={} pool_draining={}",
-        pool_paused(&state),
-        pool_draining(&state)
-    );
-    Ok(())
+    Ok((pool_paused(&state), pool_draining(&state)))
 }

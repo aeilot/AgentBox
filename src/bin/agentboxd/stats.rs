@@ -15,7 +15,9 @@ impl Runtime {
         let mut binding = 0;
         let mut leased = 0;
         let mut draining = 0;
-        complete &= self.cfg.cgroup.is_some();
+        let enforced = self.cfg.cgroup.is_some();
+        complete &= enforced;
+        let mut memory_complete = enforced;
         for s in store::slots(db)?
             .into_iter()
             .filter(|s| s.group.as_deref() == Some(gid))
@@ -31,7 +33,7 @@ impl Runtime {
             if let Ok(n) = leaf.memory() {
                 bytes += n;
             } else {
-                complete = false;
+                memory_complete = false;
             }
             if let Some(delta) = s
                 .cpu_start
@@ -61,11 +63,11 @@ impl Runtime {
             [gid],
             |r| r.get(0),
         )?;
-        let enforced = self.cfg.cgroup.is_some();
         Ok(json!({
-            "usage":{"cpu_us":enforced.then_some(cpu),"memory_current_bytes":enforced.then_some(bytes),
+            "usage":{"cpu_us":complete.then_some(cpu),"measured_cpu_us":enforced.then_some(cpu),
+                "memory_current_bytes":memory_complete.then_some(bytes),
                 "memory_peak_sampled_bytes":enforced.then_some(peak),"reserved_bytes":reserved*1048576,
-                "storage_bytes":storage,"complete":complete},
+                "storage_bytes":storage,"complete":complete && memory_complete},
             "leases":{"binding":binding,"leased":leased,"draining":draining,"resetting":resetting},
             "allocated_cpu":assigned,"frozen_cpu":store::freezing(db,gid)?,
         }))

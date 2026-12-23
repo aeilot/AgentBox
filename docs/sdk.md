@@ -109,4 +109,4 @@ Python 捕获 `AgentBoxError` 并检查 `.code`，Rust 使用 `Result<T, Error>`
 | `CleanupPending` | 仍在核实释放。按原批次继续等候，尚未确认的额度仍被保留 |
 | `OutputLimit` / `InvalidInput` | 缩小输出或修正参数。异常断流不能当作成功 |
 
-`stats()` 的 `config` 含版本、上限、已分配和冻结 CPU。`usage` 含累计 CPU 微秒、`memory.current` 求和、采样峰值、预留和存储字节数。`leases` 区分绑定、使用、排空和重置。`agents` 仅列出本组当前租约。无控制器时 CPU 和实际内存返回 `null`，`complete=false`。宿主审计和池总量只对服务管理员开放。
+`stats()` 的 `config` 含版本、上限、已分配和冻结 CPU。`usage` 含累计 CPU 微秒、`memory.current` 求和、采样峰值、预留和存储字节数。`leases` 区分绑定、使用、排空和重置。`agents` 仅列出本组当前租约。无控制器时 CPU 和实际内存返回 `null`，`complete=false`。缺少任意 CPU 区间时，`cpu_us` 为 `null`，`measured_cpu_us` 只给出能核实的累计值。某个结算区间永久丢失后，该组后续采样也不会将小计当作完整总量。当前内存采样不完整时，`memory_current_bytes` 为 `null`。宿主审计和池总量只对服务管理员开放。

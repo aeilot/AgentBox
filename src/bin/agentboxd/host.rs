@@ -17,14 +17,50 @@ use tokio::{
 pub fn boot_id() -> Result<String> {
     #[cfg(target_os = "linux")]
     {
-        Ok(fs::read_to_string("/proc/sys/kernel/random/boot_id")?
-            .trim()
-            .into())
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        Ok(uuid::Uuid::parse_str(boot.trim())?.to_string())
     }
     #[cfg(not(target_os = "linux"))]
     {
         Ok("dev".into())
     }
+}
+
+/// Only called with the writer lock and a confirmed different Linux boot.
+/// Old PIDs and sockets can no longer identify workers on this kernel.
+pub fn discard_previous_boot(
+    slots: &std::path::Path,
+    slot: &Slot,
+    leaf: Option<Leaf>,
+) -> Result<()> {
+    ensure!(
+        slot.id.len() == 32 && slot.id.bytes().all(|b| b.is_ascii_hexdigit()),
+        "invalid reservation directory"
+    );
+    if let Some(leaf) = leaf {
+        ensure!(
+            !leaf.dir.try_exists()?,
+            "unexpected reservation leaf after host restart"
+        );
+    }
+    let dir = slots.join(&slot.id);
+    let meta = match dir.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(meta.is_dir(), "unexpected reservation path");
+    let path = dir.join("alive.lock");
+    let _guard = if path.try_exists()? {
+        let file = fs::File::open(path)?;
+        file.try_lock()
+            .context("unexpected live shim after host restart")?;
+        Some(file)
+    } else {
+        None
+    };
+    fs::remove_dir_all(dir)?;
+    Ok(())
 }
 
 impl Config {

@@ -695,3 +695,64 @@ fn low_space_observes_each_reported_resource_independently() {
     free.mib = 127;
     assert!(free.low(128, 52));
 }
+
+#[test]
+fn reboot_cleanup_refuses_live_ownership_and_ignores_an_old_pid() -> Result<()> {
+    use super::{host::discard_previous_boot, limits::Leaf};
+    let (tmp, store) = database()?;
+    let mut s = store.write(|db| prepared(db, 77))?;
+    let slots = tmp.path().join("slots");
+    let dir = slots.join(&s.id);
+    std::fs::create_dir_all(dir.join("vmm"))?;
+    // A number from a previous kernel may already identify a current process.
+    std::fs::write(dir.join("vmm/vmm.pid"), std::process::id().to_string())?;
+    let lock = std::fs::File::create_new(dir.join("alive.lock"))?;
+    lock.try_lock()?;
+    assert!(discard_previous_boot(&slots, &s, None).is_err());
+    assert!(dir.exists());
+    drop(lock);
+    let leaf = Leaf::new(tmp.path(), &s.id, s.reserved_mib);
+    std::fs::create_dir(&leaf.dir)?;
+    assert!(discard_previous_boot(&slots, &s, Some(leaf.clone())).is_err());
+    assert!(dir.exists());
+    std::fs::remove_dir(&leaf.dir)?;
+    discard_previous_boot(&slots, &s, Some(leaf.clone()))?;
+    assert!(!dir.exists());
+    discard_previous_boot(&slots, &s, Some(leaf))?;
+    s.id = "not-a-reservation".into();
+    assert!(discard_previous_boot(&slots, &s, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn lost_kernel_meter_retains_the_previously_measured_subtotal_only() -> Result<()> {
+    let (tmp, store) = database()?;
+    store.write(|db| {
+        let gid = new_group(db, "owner")?;
+        for (batch, final_cpu) in [("first", Some(30)), ("second", None)] {
+            let s = prepared(db, 42)?;
+            bind(db, &gid, batch, &["agent".into()], &[(s.clone(), Some(10))])?;
+            retire(db, &s.id)?;
+            if let Some(cpu) = final_cpu {
+                checkpoint_cpu(db, &s.id, cpu)?;
+            }
+            destroyed(db, &s.id)?;
+            assert_eq!(usage(db, &gid)?, (0, 0));
+        }
+        assert_eq!(
+            db.query_row(
+                "SELECT cpu_us,complete FROM groups WHERE id=?",
+                [gid],
+                |r| Ok((r.get::<_, u64>(0)?, r.get::<_, bool>(1)?))
+            )?,
+            (20, false)
+        );
+        Ok(())
+    })?;
+    let report = super::inspect::inspect(tmp.path())?;
+    assert_eq!(
+        report["settled_cpu_us"],
+        json!({"groups":20,"pool":20,"unknown_intervals":1})
+    );
+    Ok(())
+}

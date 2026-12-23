@@ -72,6 +72,19 @@
 
 `75fd239` 的磁盘实验仍有可用的 inode 和目录创建能力。它没有模拟介质错误或宿主突然断电。跨机型、长时段的结果按[长稳验收](endurance.md)另行统计。
 
+## 虚拟宿主突然停止
+
+[两阶段恢复实验](../tests/reboot.py)运行在 2 vCPU、2 GiB 的临时 Linux AArch64 虚拟宿主内。实验使用 Linux 6.18.70-0-virt、QEMU 10.1.5、KVM 和 cgroup v2，状态卷是独立的 768 MiB ext4 虚拟磁盘。旧测试发现一处计量歧义。丢失末段计数器后 `complete=false`，但 `cpu_us` 仍给出此前小计 0。修复后缺失的总量为 `null`，已测小计由 `measured_cpu_us` 单列。
+
+本次构建的 Daemon SHA-256 为 `2cb97e0758fe215540b412ba36131327302dec5d40e29b14ed0e95d0b55d28f8`，Guest 镜像为 `sha256:104fe4f8a4d55fb589ad4deda9b87800a60dce6a0dc6764a8eacb3d6b826916b`。两种策略各用独立新卷，在租户的双向流活跃、对象已提交且 WAL 非空时，外层测试程序通过 [VZVirtualMachine.stop](https://developer.apple.com/documentation/virtualization/vzvirtualmachine/stop%28completionhandler:%29) 停止临时宿主，随后用原卷启动另一台同配置宿主。
+
+| 断电时的策略 | 新内核的首次对账 | 管理员恢复后 |
+| --- | --- | --- |
+| `replace` | 自动暂停，销毁回执 1，重置回执 0，未知 CPU 区间 1 | 旧请求没有重复执行。新组使用新实例，核算完整，清场后零预留 |
+| `snapshot` | 自动暂停，销毁回执 1，重置回执 0，未知 CPU 区间 1 | 旧句柄失效。另一组取得不同实例，标记检查通过，清场后零预留 |
+
+两个实验均验证开机标识变化、原组对象持久性和其他主体不能访问。虚拟磁盘使用禁用缓存与完整同步模式。实验模拟运行中的 Linux 宿主突然消失，未覆盖物理介质掉电、磁盘固件、写缓存损坏或文件系统自身故障。复现条件见[运维手册](operations/host.md)。
+
 ## 依赖与镜像
 
 RustSec 复查时使用 `cargo-audit 0.23.0`，公告库固定为 [29d9e4e8](https://github.com/RustSec/advisory-db/tree/29d9e4e844651b31bd6068413007e75158cdb6e4)。原锁文件有 4 条漏洞公告匹配和 1 条不健全实现警告。更新后的 [Cargo.lock](../Cargo.lock) 共检查 97 项，匹配与警告均为零，没有忽略规则。公告命中表示相关版本在公告范围内，不等于已确认运行时触达所有相关代码。
