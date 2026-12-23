@@ -18,9 +18,7 @@ from agentbox import Client, Group
 async def main():
     client = Client.from_env()
     host = await client.info()
-    group = await Group.create(
-        client=client, name="demo", cpu=1, memory=host["slot_memory_mib"]
-    )
+    group = await Group.create(client=client, name="demo", cpu=1, memory=host["slot_memory_mib"])
     try:
         async with group.lease("writer", image=host["image"]) as agent:
             result = await agent.run(["printf", "hello"])
@@ -38,5 +36,7 @@ asyncio.run(main())
 The example deletes its Group at the end. To persist results, save `group.id`, keep the Group and use `await Group.open(group_id, client=client)` from a later process.
 
 Each lease uses a private VM by default. Request `reuse="fresh", warm="required"` to wait for a never-leased VM from a host configured for single-use warming. Same-VM snapshot reuse is experimental and restricted to a shared trust domain.
+
+In 1.1, use `async with group.workspace("editor", image=host["image"]) as project` to check out a Group project. `await project.run(["python3", "check.py"], env={"COLOR": "blue"})` runs in `/workspace/project`. Use `await project.save()` before releasing the checkout. The [1.1 guide](https://github.com/aeilot/AgentBox/blob/main/docs/1.1.md) covers environment limits, tree transfers, versions and recovery.
 
 See the [guide](https://github.com/aeilot/AgentBox/blob/main/docs/guide.md) and [trust model](https://github.com/aeilot/AgentBox/blob/main/SECURITY.md). The client does not install a host service or a guest image.

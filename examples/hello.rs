@@ -43,6 +43,19 @@ async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
         .export_tree("/workspace/src/hello.bin", &request_id())
         .await?;
     assert_eq!(tree.digest(), copied.digest());
+    let mut checkout = agent.checkout(&request_id()).await?;
+    let command = checkout
+        .exec(&["touch", "file.txt"], 10, &request_id())
+        .await?;
+    assert_eq!(command.collect().await?.code, 0);
+    let version = checkout.save(&request_id()).await?.version;
+    assert_eq!(version, 1);
+    checkout.release(&request_id()).await?;
+    let project = group
+        .export_workspace(&group.workspace_info().await?)
+        .await?;
+    assert_eq!(project.entries()?[1].path, "project/file.txt");
+    group.clear_workspace(version, &request_id()).await?;
     group.put("output", &answer.stdout, &request_id()).await?;
     agent.stop(&request_id()).await?;
     let report = group.wait_reclaimed(&agent.batch_id, 30).await?;

@@ -2,6 +2,7 @@
 
 from .group import Agent, Artifact, Group, ReclaimReport
 from .transport import AgentBoxError, Client, Completed, Execution
+from .workspace import Workspace
 
 __version__ = "1.1.0"
 
@@ -14,5 +15,6 @@ __all__ = [
     "Execution",
     "Group",
     "ReclaimReport",
+    "Workspace",
     "__version__",
 ]

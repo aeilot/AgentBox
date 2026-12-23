@@ -48,6 +48,36 @@ CREATE TABLE IF NOT EXISTS agents (
 CREATE INDEX IF NOT EXISTS by_batch ON agents(gid, batch);
 CREATE UNIQUE INDEX IF NOT EXISTS live_name ON agents(gid,name)
     WHERE phase IN ('binding','leased','draining');
+-- A durable workspace is optional. Its write fence belongs to one live lease.
+-- Each Group has at most one staged image in addition to its published image.
+CREATE TABLE IF NOT EXISTS workspaces (
+    gid TEXT PRIMARY KEY REFERENCES groups(id),
+    version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),
+    agent TEXT UNIQUE REFERENCES agents(id),
+    writer TEXT UNIQUE,
+    CHECK ((agent IS NULL) = (writer IS NULL))
+) STRICT;
+CREATE TABLE IF NOT EXISTS workspace_images (
+    id TEXT PRIMARY KEY,
+    gid TEXT NOT NULL REFERENCES workspaces(gid) ON DELETE CASCADE,
+    staged INTEGER NOT NULL CHECK(staged IN (0,1)),
+    bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 16777216),
+    received INTEGER NOT NULL DEFAULT 0 CHECK(received BETWEEN 0 AND bytes),
+    sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+    UNIQUE(gid,staged),
+    CHECK(staged=1 OR received=bytes)
+) STRICT;
+CREATE TABLE IF NOT EXISTS workspace_chunks (
+    image TEXT NOT NULL REFERENCES workspace_images(id) ON DELETE CASCADE,
+    offset INTEGER NOT NULL CHECK(offset>=0),
+    body BLOB NOT NULL CHECK(length(body) BETWEEN 1 AND 131072),
+    PRIMARY KEY(image,offset)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS close_workspace AFTER UPDATE OF phase ON agents
+WHEN OLD.phase='leased' AND NEW.phase<>'leased' BEGIN
+    DELETE FROM workspace_images WHERE staged=1 AND gid IN (SELECT gid FROM workspaces WHERE agent=OLD.id);
+    UPDATE workspaces SET agent=NULL,writer=NULL WHERE agent=OLD.id;
+END;
 -- One row per physical reservation, retained until teardown is proven. charged_to
 -- changes at revoke confirmation. agent remains set until the reset report is final.
 CREATE TABLE IF NOT EXISTS slots (
@@ -103,4 +133,4 @@ CREATE INDEX IF NOT EXISTS live_agent ON agents(gid, phase, closed_ms);
 CREATE INDEX IF NOT EXISTS recent_close ON agents(gid, closed_ms) WHERE closed_ms IS NOT NULL;
 CREATE INDEX IF NOT EXISTS pending_admissions ON requests(admitting) WHERE admitting=1 AND reply IS NULL;
 CREATE INDEX IF NOT EXISTS unfinished ON agents(gid) WHERE phase NOT IN ('reset_verified','destroyed');
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;

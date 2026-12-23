@@ -102,12 +102,11 @@ asyncio.run(main())
         host.verify_history(after, empty=True)
         host.proc.terminate()
         assert host.proc.wait(timeout=30) == 0
-        if previous == "0.2.0":
-            # On a schema change the previous binary must refuse the new ledger.
-            rejected = await asyncio.to_thread(
-                subprocess.run, [old.daemon, *host.args[1:]], capture_output=True, timeout=20
-            )
-            assert rejected.returncode != 0 and b"unsupported ledger version 3" in rejected.stderr
+        # On a schema change the previous binary must refuse the new ledger.
+        rejected = await asyncio.to_thread(
+            subprocess.run, [old.daemon, *host.args[1:]], capture_output=True, timeout=20
+        )
+        assert rejected.returncode != 0 and b"unsupported ledger version 4" in rejected.stderr
         assert host.inspect()["artifact_bytes"] == 5
         restored = Host(old, slots=1, pool=False)
         backup(

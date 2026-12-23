@@ -18,13 +18,13 @@ pub fn label(s: &str) -> wire::Result<()> {
         "name",
     )
 }
-fn handle(s: &str) -> wire::Result<()> {
+pub fn handle(s: &str) -> wire::Result<()> {
     check(
         s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()),
         "handle",
     )
 }
-fn key(s: &str) -> wire::Result<()> {
+pub fn key(s: &str) -> wire::Result<()> {
     check(
         !s.is_empty() && s.len() <= 128 && s.bytes().all(|c| c.is_ascii_graphic()),
         "request ID",

@@ -2,6 +2,9 @@
 
 ## 1.1.0 · Unreleased
 
+- Keep a project across VMs with a fenced writer, verified versioned saves, an independent
+  host workspace budget and backup validation. The ledger migrates to schema 4.
+
 - Move bounded binary trees through the SDK and CLI without giving the daemon host paths.
 
 - Pass a working directory and per-command environment through Python, Rust or the CLI.

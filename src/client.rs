@@ -8,6 +8,9 @@ use std::{
 };
 use tokio::{io::BufReader, net::UnixStream, time::timeout};
 
+mod workspace;
+pub use workspace::{Workspace, WorkspaceInfo};
+
 /// Metadata for one persistent object. The bytes stay on the host until fetched.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct Artifact {

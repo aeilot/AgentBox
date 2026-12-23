@@ -2,6 +2,7 @@
 """Replay a complete 0.2 or 1.x ledger in one read transaction. Emit only aggregate results."""
 
 import argparse
+import hashlib
 import json
 import re
 import sqlite3
@@ -78,6 +79,7 @@ class Replay:
         self.live = {}
         self.reservations = set()
         self.budgets = {}
+        self.workspaces = {}
         self.cpu = Counter()
         self.incomplete = set()
         self.pool_cpu = self.unknown = self.transfers = self.resets = 0
@@ -157,6 +159,7 @@ class Replay:
             self.budgets[gid] = data["cpu"], data["memory_mib"]
             self.budget(gid)
         elif kind == "deleted":
+            self.workspaces.pop(data["group"], None)
             del self.budgets[data["group"]]
             require(
                 all(s.group != data["group"] for s in self.live.values()), "deleted while charged"
@@ -178,7 +181,16 @@ class Replay:
             self.reserve(data)
         elif kind == "leased":
             self.activate(data)
-        elif kind == "exec":
+        elif kind in {"exec", "workspace"}:
+            if kind == "workspace":
+                gid = data["group"]
+                version = self.workspaces.get(gid, (0, 0))[0] + 1
+                require(gid in self.budgets and version == data["version"], "workspace sequence")
+                require(0 <= data["bytes"] <= 16 << 20, "invalid workspace size")
+                self.workspaces[gid] = version, data["bytes"]
+                if data["agent"] is None:
+                    require(data["bytes"] == 0, "workspace write without a lease")
+                    return
             require(
                 any(
                     s.state == "leased" and s.agent == data["agent"] and s.group == data["group"]
@@ -280,7 +292,46 @@ class Replay:
                 s.cpu == row["cpu_start" if s.group else "pool_start"], "open CPU interval mismatch"
             )
         require(len(self.live) == slots, "missing reservation")
+        staged = 0
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 4:
+            observed = {}
+            for gid, version, agent in db.execute("SELECT gid,version,agent FROM workspaces"):
+                require(gid in self.budgets, "workspace owner mismatch")
+                if agent is not None:
+                    require(
+                        any(
+                            s.agent == agent and s.group == gid and s.state == "leased"
+                            for s in self.live.values()
+                        ),
+                        "stale workspace writer",
+                    )
+                current = 0
+                for image, pending, size, received, digest in db.execute(
+                    "SELECT id,staged,bytes,received,sha256 FROM workspace_images WHERE gid=?",
+                    (gid,),
+                ):
+                    actual, hasher = 0, hashlib.sha256()
+                    for offset, block in db.execute(
+                        "SELECT offset,body FROM workspace_chunks WHERE image=? ORDER BY offset",
+                        (image,),
+                    ):
+                        require(offset == actual, "workspace chunk order")
+                        actual += len(block)
+                        hasher.update(block)
+                    require(actual == received, "workspace byte count")
+                    if pending:
+                        require(agent is not None, "orphan workspace upload")
+                        staged += size
+                    else:
+                        require(actual == size and hasher.hexdigest() == digest, "workspace digest")
+                        current = size
+                if version or current:
+                    observed[gid] = version, current
+            require(observed == self.workspaces, "workspace history mismatch")
+            require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "orphan reference")
         return {
+            "workspace_bytes": sum(size for _, size in self.workspaces.values()),
+            "workspace_staged_bytes": staged,
             "events": self.seq,
             "reservations": len(self.reservations),
             "active_reservations": slots,
@@ -300,8 +351,8 @@ def replay(path):
         db.row_factory = sqlite3.Row
         db.executescript("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        require(version in (2, 3), "requires ledger version 2 or 3")
-        if version == 3:
+        require(version in (2, 3, 4), "requires ledger version 2, 3 or 4")
+        if version >= 3:
             total = db.execute("SELECT bytes FROM artifact_usage WHERE singleton=1").fetchone()
             used = db.execute("SELECT coalesce(sum(length(body)),0) FROM artifacts").fetchone()[0]
             require(total and total[0] == used, "artifact total disagrees with live objects")

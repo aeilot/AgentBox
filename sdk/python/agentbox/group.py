@@ -12,6 +12,7 @@ from typing import Sequence
 
 from . import tree
 from .transport import AgentBoxError, Client, Completed, Execution, request_key, require_capability
+from .workspace import Workspace, download
 
 
 def memory_mib(value: str | int) -> int:
@@ -92,6 +93,45 @@ class Group:
 
     async def stats(self) -> dict:
         return await self._request("stats")
+
+    async def _workspace(self, kind, *, request_id=None, **fields):
+        return await self._request(
+            "workspace", action=dict(kind=kind, **fields), request_id=request_id
+        )
+
+    async def workspace_info(self) -> dict:
+        require_capability(await self._client.info(), "workspace")
+        return await self._workspace("info")
+
+    async def clear_workspace(self, version: int, *, request_id=None) -> dict:
+        """Remove the saved project if no writer is active and the version matches."""
+        return await self._workspace("clear", version=version, request_id=request_id)
+
+    async def export_workspace(self, destination: str | Path) -> dict:
+        """Export one committed version. No running VM or writer lease is needed."""
+        metadata = await self.workspace_info()
+        data = await download(self, metadata)
+        await asyncio.to_thread(tree.publish, data, destination)
+        return metadata
+
+    @asynccontextmanager
+    async def workspace(
+        self, name: str, *, auto_save: bool = False, source=None, expected_version=None, **kwargs
+    ) -> AsyncIterator[Workspace]:
+        """Start a private checkout in its own lease. Save explicitly by default."""
+        require_capability(await self._client.info(), "workspace")
+        async with self.lease(name, **kwargs) as agent:
+            project = await Workspace.checkout(
+                agent, auto_save=auto_save, source=source, expected_version=expected_version
+            )
+            try:
+                yield project
+            finally:
+                try:
+                    await project.release()
+                except AgentBoxError as exc:
+                    if exc.code not in ("StaleLease", "NotFound"):
+                        raise
 
     async def resize(self, *, cpu=None, memory=None, version=None, request_id=None) -> dict:
         response = await self._request(

@@ -6,7 +6,7 @@ use crate::{
     store,
 };
 use agentbox::protocol::{
-    Command, Decoder, Error, ExecOptions, ExtendedCommand, Request, Response, send,
+    Command, Decoder, Error, ExecOptions, ExtendedCommand, GroupCommand, Request, Response, send,
 };
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -30,29 +30,7 @@ use tokio::{
 enum Incoming {
     Basic(Command),
     Extended(ExtendedCommand),
-}
-
-impl Incoming {
-    fn split(self) -> (Command, ExecOptions) {
-        match self {
-            Self::Basic(command) => (command, ExecOptions::default()),
-            Self::Extended(ExtendedCommand::Exec {
-                group,
-                agent,
-                argv,
-                timeout_s,
-                context,
-            }) => (
-                Command::Exec {
-                    group,
-                    agent,
-                    argv,
-                    timeout_s,
-                },
-                context,
-            ),
-        }
-    }
+    Group(GroupCommand),
 }
 
 pub fn failure(error: anyhow::Error) -> Response {
@@ -80,7 +58,33 @@ async fn serve_connection(
             Error::invalid("wait for the response before streaming")
         );
         let who = config::authenticate(&runtime.cfg.state, &request.token)?;
-        let (command, context) = request.command.split();
+        ensure!(
+            request.v == agentbox::protocol::VERSION,
+            Error::invalid("invalid protocol version")
+        );
+        let (command, context) = match request.command {
+            Incoming::Basic(command) => (command, ExecOptions::default()),
+            Incoming::Extended(ExtendedCommand::Exec {
+                group,
+                agent,
+                argv,
+                timeout_s,
+                context,
+            }) => (
+                Command::Exec {
+                    group,
+                    agent,
+                    argv,
+                    timeout_s,
+                },
+                context,
+            ),
+            Incoming::Group(command) => {
+                return runtime
+                    .group_command(&who, &command, request.id.as_deref().unwrap_or_default())
+                    .map(Some);
+            }
+        };
         let request = Request {
             v: request.v,
             token: request.token,

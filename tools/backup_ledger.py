@@ -37,7 +37,7 @@ def sync_directory(path):
 def check(db):
     db.execute("PRAGMA trusted_schema=OFF")
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    require(version in (2, 3), "expected AgentBox schema 2 or 3")
+    require(version in (2, 3, 4), "expected AgentBox schema 2, 3 or 4")
     require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "integrity check failed")
     require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "foreign key check failed")
     require(db.execute("SELECT 1 FROM slots LIMIT 1").fetchone() is None, "drain all slots first")
@@ -47,10 +47,28 @@ def check(db):
         "UNION ALL SELECT 1 FROM groups WHERE state='deleting' LIMIT 1"
     ).fetchone()
     require(pending is None, "reconcile pending operations first")
-    if version == 3:
+    if version >= 3:
         total = db.execute("SELECT bytes FROM artifact_usage WHERE singleton=1").fetchone()
         actual = db.execute("SELECT coalesce(sum(length(body)),0) FROM artifacts").fetchone()
         require(total == actual, "artifact accounting mismatch")
+    if version >= 4:
+        require(
+            db.execute(
+                "SELECT 1 FROM workspaces w JOIN groups g ON g.id=w.gid WHERE w.writer IS NOT NULL "
+                "OR g.state<>'open' UNION ALL SELECT 1 FROM workspace_images WHERE staged=1 LIMIT 1"
+            ).fetchone()
+            is None,
+            "pending or orphan workspace",
+        )
+        for image, size, digest in db.execute("SELECT id,bytes,sha256 FROM workspace_images"):
+            total, hasher = 0, hashlib.sha256()
+            for offset, block in db.execute(
+                "SELECT offset,body FROM workspace_chunks WHERE image=? ORDER BY offset", (image,)
+            ):
+                require(offset == total, "workspace chunk order")
+                total += len(block)
+                hasher.update(block)
+            require(total == size and hasher.hexdigest() == digest, "workspace digest mismatch")
     return version
 
 

@@ -17,6 +17,7 @@ mod store;
 mod transfer;
 mod validate;
 mod vm;
+mod workspace;
 
 use clap::Parser;
 use config::{Action, Cli, Identity, PoolAction};
@@ -84,6 +85,7 @@ async fn main() -> anyhow::Result<()> {
                 "max_snapshot_resets":cfg.pool.max_resets,
                 "min_free_mib":cfg.min_free_mib,"min_free_inodes":cfg.min_free_inodes(),
                 "artifact_budget_bytes": cfg.artifact_budget_bytes,
+                "workspace_budget_bytes": cfg.workspace_budget_bytes,
                 "storage_pressure":cfg.storage_pressure()?,
                 "capacity":cfg.slots,"slot_memory_mib":cfg.slot_mib})
             );

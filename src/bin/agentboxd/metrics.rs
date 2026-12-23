@@ -121,6 +121,10 @@ pub fn render(status: &Value) -> Result<String> {
             "artifact_budget_bytes",
             "Host budget for live Group object payloads.",
         ),
+        (
+            "workspace_budget_bytes",
+            "Host budget for published and staged Group project trees.",
+        ),
     ] {
         let name = format!("host_{key}");
         gauge(&mut out, &name, help)?;
@@ -128,6 +132,29 @@ pub fn render(status: &Value) -> Result<String> {
             writeln!(out, "agentbox_{name} NaN")?;
         } else {
             writeln!(out, "agentbox_{name} {}", scalar(status, key)?)?;
+        }
+    }
+    for (key, help) in [
+        ("bytes", "Published project bytes across all Groups."),
+        (
+            "staged_bytes",
+            "Space reserved for uncommitted Group projects.",
+        ),
+        (
+            "uploaded_bytes",
+            "Received project bytes within staging reservations.",
+        ),
+    ] {
+        let name = format!("host_workspace_{key}");
+        gauge(&mut out, &name, help)?;
+        if status["workspace"].is_null() {
+            writeln!(out, "agentbox_{name} NaN")?;
+        } else {
+            writeln!(
+                out,
+                "agentbox_{name} {}",
+                scalar(&status["workspace"], key)?
+            )?;
         }
     }
     for (name, value, help) in [

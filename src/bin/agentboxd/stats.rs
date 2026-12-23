@@ -91,7 +91,7 @@ impl Runtime {
             config["memory_bytes"]=json!(config["memory_mib"].as_u64().unwrap()*1048576);
             let mut agents=store::agents(db,gid)?;
             for a in agents["agents"].as_array_mut().unwrap(){a["isolation"]=json!("microvm");}
-            Ok(json!({"config":config,"usage":sample["usage"],"leases":sample["leases"],"agents":agents["agents"]}))
+            Ok(json!({"config":config,"workspace":crate::workspace::info(db,gid)?,"usage":sample["usage"],"leases":sample["leases"],"agents":agents["agents"]}))
         })
     }
 }

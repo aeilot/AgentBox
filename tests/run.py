@@ -15,6 +15,7 @@ def main():
         "cli",
         "context",
         "files",
+        "workspaces",
         "pipeline",
         "lifecycle",
         "accounting",

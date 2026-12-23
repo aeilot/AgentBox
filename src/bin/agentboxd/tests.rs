@@ -33,7 +33,7 @@ fn migrate_live_v1_inventory_once() -> Result<()> {
     for _ in 0..2 {
         Store::open(&path)?.read(|db| {
             let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            assert_eq!(version, 3);
+            assert_eq!(version, 4);
             let old = slot(db, "old")?;
             assert!(old.pooled && old.reusable);
             assert_eq!(old.policy, "previous");

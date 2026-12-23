@@ -187,6 +187,58 @@ pub enum ExtendedCommand {
     },
 }
 
+/// Additional Group operations share request identity with v1 Group mutations.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GroupCommand {
+    Workspace {
+        group: String,
+        action: WorkspaceAction,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkspaceAction {
+    Info,
+    Check {
+        writer: String,
+    },
+    Read {
+        version: u64,
+        offset: u64,
+    },
+    Acquire {
+        agent: String,
+    },
+    Release {
+        writer: String,
+    },
+    Begin {
+        writer: String,
+        version: u64,
+        bytes: u64,
+        sha256: String,
+    },
+    Append {
+        writer: String,
+        upload: String,
+        offset: u64,
+        data: String,
+    },
+    Commit {
+        writer: String,
+        upload: String,
+    },
+    Abort {
+        writer: String,
+        upload: String,
+    },
+    Clear {
+        version: u64,
+    },
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {

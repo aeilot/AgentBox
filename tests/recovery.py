@@ -45,7 +45,7 @@ async def exercise(args):
 
         target = Host(args, slots=1, pool=False, target=1)
         report = backup(*save)
-        assert report["schema"] == 3 and archive.stat().st_mode & 0o777 == 0o600
+        assert report["schema"] == 4 and archive.stat().st_mode & 0o777 == 0o600
         backup(*save, success=False)
         restore = ["restore", "--backup", archive, "--state-dir", target.db, "--sha256"]
         assert b"digest mismatch" in backup(*restore, "0" * 64, success=False)

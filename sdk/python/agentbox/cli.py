@@ -8,7 +8,7 @@ import sys
 from dataclasses import asdict
 from uuid import uuid4
 
-from . import AgentBoxError, Client, Group, __version__
+from . import AgentBoxError, Client, Group, Workspace, __version__
 from .transport import require_capability
 
 OBJECT_LIMIT = 128 * 1024
@@ -38,9 +38,17 @@ def parser() -> argparse.ArgumentParser:
         ("put", "save a binary object, up to 128 KiB"),
         ("get", "write an object to stdout"),
         ("remove", "delete one object"),
+        ("workspace-info", "show the committed project and staged reservation"),
+        ("workspace-export", "export the committed project into a new directory"),
+        ("workspace-clear", "clear a specific project version with no live writer"),
     ):
         op = commands.add_parser(command, help=help_text)
         op.add_argument("group", metavar="GROUP_ID")
+        if command == "workspace-export":
+            op.add_argument("destination")
+        if command == "workspace-clear":
+            op.add_argument("--version", type=int, required=True)
+            op.add_argument("--request-id")
         if command in {"put", "get", "remove"}:
             op.add_argument("key")
         if command in {"resize", "delete", "put", "remove"}:
@@ -60,6 +68,17 @@ def parser() -> argparse.ArgumentParser:
         description="Run one argv without a shell. By default a temporary Group is deleted on exit.",
     )
     run.add_argument("--group", metavar="GROUP_ID", help="use an existing persistent Group")
+    run.add_argument(
+        "--workspace",
+        action="store_true",
+        help="check out this Group's project and save it on observed command exit",
+    )
+    run.add_argument(
+        "--project-from",
+        metavar="DIR",
+        help="initialize the working tree from a local directory at --project-version",
+    )
+    run.add_argument("--project-version", type=int, help="require this workspace version")
     run.add_argument("--name", default="worker", help="Agent name within the Group")
     run.add_argument(
         "--image",
@@ -147,17 +166,29 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
     else:
         group = await Group.open(args.group, client=client)
     try:
-        async with group.lease(
-            args.name,
+        spec = dict(
             image=image,
             reuse=args.reuse,
             warm=args.warm,
             timeout_s=args.queue_timeout,
-            lease_s=min(3600, args.timeout + 30),
-        ) as agent:
+            lease_s=min(3600, args.timeout + (120 if args.workspace else 30)),
+        )
+        lease = (
+            group.workspace(
+                args.name,
+                auto_save=True,
+                source=args.project_from,
+                expected_version=args.project_version,
+                **spec,
+            )
+            if args.workspace
+            else group.lease(args.name, **spec)
+        )
+        async with lease as target:
+            agent = target.agent if isinstance(target, Workspace) else target
             for local, guest in args.copy_in:
                 await agent.copy_in(local, guest)
-            result = await agent.run(
+            result = await target.run(
                 args.argv, stdin=data, timeout_s=args.timeout, cwd=args.cwd, env=args.env
             )
             sys.stdout.buffer.write(result.stdout)
@@ -191,6 +222,12 @@ async def control(client: Client, args: argparse.Namespace, data: bytes):
             "delete", group=args.group, force=args.force, request_id=args.request_id
         )
     group = await Group.open(args.group, client=client)
+    if cmd == "workspace-info":
+        return await group.workspace_info()
+    if cmd == "workspace-export":
+        return await group.export_workspace(args.destination)
+    if cmd == "workspace-clear":
+        return await group.clear_workspace(args.version, request_id=args.request_id)
     if cmd == "stats":
         return await group.stats()
     if cmd == "resize":
@@ -213,6 +250,14 @@ def main() -> int:
     root = parser()
     args = root.parse_args()
     if args.command == "run":
+        if args.workspace and args.group is None:
+            root.error("--workspace needs a persistent --group")
+        if not args.workspace and (
+            args.project_from is not None or args.project_version is not None
+        ):
+            root.error("project options require --workspace")
+        if args.project_from is not None and args.project_version is None:
+            root.error("--project-from needs --project-version")
         environment = {}
         for item in args.env:
             key, separator, value = item.partition("=")
