@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{path::Path, time::Duration};
 use tokio::{
-    io::BufReader,
+    io::{AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
     time::{Instant, interval, timeout},
 };
@@ -150,6 +150,22 @@ impl Session {
             )
         {
             self.stream = None;
+        }
+        if matches!(event, Event::Exit { .. } | Event::Failed { .. })
+            && let Some(mut io) = self.stream.take()
+        {
+            // A fast exit can race the caller's first EOF. Closing a Unix
+            // socket with unread input can reset the peer before it reads
+            // the terminal event. Never pass late bytes to another command.
+            let _ = io.get_mut().shutdown().await;
+            tokio::spawn(async move {
+                let mut tail = io.take(512 * 1024);
+                let _ = timeout(
+                    Duration::from_millis(250),
+                    tokio::io::copy(&mut tail, &mut tokio::io::sink()),
+                )
+                .await;
+            });
         }
     }
 }

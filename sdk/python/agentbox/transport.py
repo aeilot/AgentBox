@@ -157,6 +157,15 @@ class Execution:
             self._writer.write(encode_frame(dict(op=op, **values)))
             await asyncio.wait_for(self._writer.drain(), 10)
         except (OSError, TimeoutError) as exc:
+            # A concurrent terminal event is definitive. In particular, a
+            # failed EOF or cancel must not hide a known command rejection.
+            try:
+                await asyncio.wait_for(self.wait(), timeout=1)
+            except TimeoutError:
+                pass
+            else:
+                if op in {"eof", "cancel"}:
+                    return
             raise AgentBoxError("OutcomeUnknown", "command write failed") from exc
 
     async def write(self, data: bytes) -> None:

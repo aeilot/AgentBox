@@ -37,6 +37,36 @@ class Writer:
 
 
 class Transport(unittest.IsolatedAsyncioTestCase):
+    async def test_eof_racing_known_terminal_result(self):
+        class FastExit(Writer):
+            async def drain(self):
+                raise BrokenPipeError
+
+        for kind in ("exit", "failed", "missing"):
+            reader = asyncio.StreamReader()
+            if kind == "failed":
+                reader.feed_data(
+                    encode_frame(
+                        dict(
+                            event=kind, error=dict(code="InvalidInput", message="directory missing")
+                        )
+                    )
+                )
+            elif kind == "exit":
+                reader.feed_data(encode_frame(dict(event=kind, code=17)))
+            reader.feed_eof()
+            command = Execution("test", reader, FastExit())
+            if kind == "exit":
+                await command.close_stdin()
+                self.assertEqual(await command.wait(), 17)
+            else:
+                with self.assertRaises(AgentBoxError) as error:
+                    await command.close_stdin()
+                    await command.wait()
+                self.assertEqual(
+                    error.exception.code, "InvalidInput" if kind == "failed" else "OutcomeUnknown"
+                )
+
     async def test_exec_wire_and_unsupported_context(self):
         async def start(command, request_id):
             reader = asyncio.StreamReader()

@@ -78,7 +78,7 @@ async def exercise(host):
         assert len(rows(host, "exec")) == before
 
         assert (await agent.run(["ln", "-s", "/tmp", "link"])).code == 0
-        for path in ("missing", "link", "link/dir"):
+        for path in ("missing", "link", "link/dir") * 4:
             await expect(
                 "InvalidInput", agent.run(["touch", "/workspace/wrong"], cwd="/workspace/" + path)
             )
