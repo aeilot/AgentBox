@@ -2,6 +2,11 @@
 set -eu
 export PATH=/bin:/usr/bin
 mount -t devtmpfs -o nosuid,noexec devtmpfs /dev
+mkdir -p /dev/pts /run/jobs
+mount -t devpts -o nosuid,noexec,mode=0620 devpts /dev/pts
+mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /run/jobs
+mkdir /run/jobs/foreground /run/jobs/service
+test -w /run/jobs/foreground/cgroup.kill
 mount -t proc -o nosuid,noexec,nodev,hidepid=2 proc /proc
 mount -t sysfs -o nosuid,noexec,nodev,ro sysfs /sys
 mount -t tmpfs -o nosuid,nodev,size=48m,mode=1777 tmpfs /tmp

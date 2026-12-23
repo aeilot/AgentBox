@@ -206,6 +206,61 @@ pub enum SessionCommand {
     },
 }
 
+/// Jobs are opt-in. Read cursors are event indices in a bounded, per-lease journal.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Window {
+    pub rows: u16,
+    pub cols: u16,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum JobCommand {
+    Job {
+        group: String,
+        agent: String,
+        action: JobAction,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum JobAction {
+    Start {
+        argv: Vec<String>,
+        #[serde(default)]
+        context: ExecOptions,
+        timeout_s: u32,
+        terminal: Option<Window>,
+        service: bool,
+    },
+    List,
+    Read {
+        execution: String,
+        cursor: u64,
+    },
+    Claim {
+        execution: String,
+    },
+    Input {
+        execution: String,
+        writer: String,
+        sequence: u64,
+        input: JobInput,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum JobInput {
+    Stdin { data: String },
+    Eof,
+    Cancel,
+    Signal { number: i32 },
+    Resize { rows: u16, cols: u16 },
+}
+
 /// Additional Group operations share request identity with v1 Group mutations.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]

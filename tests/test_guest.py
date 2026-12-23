@@ -89,7 +89,9 @@ class Startup(unittest.TestCase):
 
 class GuestScope(unittest.TestCase):
     def setUp(self):
-        self.worker = Supervisor.__new__(Supervisor)
+        with patch("guest.guest.port", return_value=42):
+            self.worker = Supervisor()
+        self.addCleanup(self.worker.events.close)
         self.worker.epoch = "2" * 32
         self.worker.execution = "1" * 32
         self.worker.proc = None

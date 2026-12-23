@@ -6,6 +6,7 @@ mod config;
 mod guard;
 mod host;
 mod inspect;
+mod job;
 mod limits;
 #[cfg(target_os = "linux")]
 mod linux;

@@ -1,6 +1,6 @@
 //! Run with cargo run --no-default-features --example hello.
 use agentbox::tree::{Entry, FileTree, Kind};
-use agentbox::{Client, ExecOptions, Group, Profile, Result, request_id};
+use agentbox::{Client, ExecOptions, Group, JobOptions, Profile, Result, request_id};
 
 async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
     let agent = group.spawn("echo", profile, 60, &request_id()).await?;
@@ -16,6 +16,14 @@ async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
     )?;
     assert_eq!(answer.code, 0);
     assert_eq!(answer.stdout, payload);
+    let task = agent
+        .start(&["cat"], JobOptions::default(), &request_id())
+        .await?;
+    let mut attached = agent.attach(&task.id, 0).await?;
+    attached.claim_input(&request_id()).await?;
+    attached.write(payload).await?;
+    attached.close_stdin().await?;
+    assert_eq!(attached.collect().await?.stdout, payload);
     let mkdir = agent.exec(&["mkdir", "src"], 15, &request_id()).await?;
     assert_eq!(mkdir.collect().await?.code, 0);
     let context = ExecOptions {

@@ -2,14 +2,16 @@
 
 import base64
 import ctypes
+import errno
 import fcntl
 import json
 import os
 import resource
 import select
 import selectors
-import signal
+import struct
 import subprocess
+import termios
 import time
 import uuid
 
@@ -17,7 +19,7 @@ MAX_FRAME = 256 * 1024
 MAX_INPUT = 512 * 1024
 CHUNK = 8192
 UID = 65534
-PROTOCOL = 5
+PROTOCOL = 6
 HANDSHAKE_POLL_MS = 20
 BASE_ENV = {
     "PATH": "/usr/bin:/bin",
@@ -54,9 +56,20 @@ def enter_directory(cwd):
         os.close(fd)
 
 
-def sandbox_child(cwd, application=False):
+def resize(fd, window):
+    rows, cols = window["rows"], window["cols"]
+    if not (1 <= rows <= 4096 and 1 <= cols <= 4096):
+        raise ValueError("invalid terminal dimensions")
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+def sandbox_child(cwd, application, job, terminal):
     # This process runs single-threaded. Drop all auxiliary groups before the uid.
     os.setgroups([])
+    with open(job + "/cgroup.procs", "w", encoding="ascii") as target:
+        target.write("0")
+    if terminal:
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
     resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
     resource.setrlimit(resource.RLIMIT_NPROC, (128, 128))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -83,9 +96,12 @@ def valid_id(value):
 
 
 class Supervisor:
-    def __init__(self):
-        self.channel = port()
-        self.events = selectors.DefaultSelector()
+    def __init__(self, parent=None):
+        self.channel = port() if parent is None else parent.channel
+        self.events = selectors.DefaultSelector() if parent is None else parent.events
+        self.job = "/run/jobs/foreground" if parent is None else "/run/jobs/service"
+        self.service = None
+        self.terminal = None
         self.buffer = bytearray()
         self.proc = None
         self.output = set()
@@ -139,14 +155,18 @@ class Supervisor:
                 return
             argv = defaults["entrypoint"] + (argv[1:] or defaults["cmd"])
             env = defaults["env"] | env
+        master, slave = None, None
         try:
+            if self.terminal:
+                master, slave = os.openpty()
+                resize(slave, self.terminal)
             self.proc = subprocess.Popen(
                 argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stdin=slave if self.terminal else subprocess.PIPE,
+                stdout=slave if self.terminal else subprocess.PIPE,
+                stderr=slave if self.terminal else subprocess.PIPE,
                 start_new_session=True,
-                preexec_fn=lambda: sandbox_child(cwd, application),
+                preexec_fn=lambda: sandbox_child(cwd, application, self.job, self.terminal),
                 bufsize=0,
                 env=BASE_ENV | env,
             )
@@ -157,11 +177,19 @@ class Supervisor:
             self.send("stderr", data=encode((str(error) + "\n").encode()))
             self.send("exit", code=127)
             return
+        finally:
+            if slave is not None:
+                os.close(slave)
+            if master is not None and self.proc is None:
+                os.close(master)
+        if self.terminal:
+            self.proc.stdin = os.fdopen(os.dup(master), "wb", buffering=0)
+            self.proc.stdout = os.fdopen(master, "rb", buffering=0)
         os.set_blocking(self.proc.stdin.fileno(), False)
-        for stream in ["stdout", "stderr"]:
+        for stream in ["stdout"] if self.terminal else ["stdout", "stderr"]:
             pipe = getattr(self.proc, stream)
             self.output.add(pipe)
-            self.events.register(pipe, selectors.EVENT_READ, stream)
+            self.events.register(pipe, selectors.EVENT_READ, (self, stream))
 
     def close_input(self):
         if self.proc is None or self.proc.stdin.closed:
@@ -171,17 +199,33 @@ class Supervisor:
         if self.pending:
             self.send("consumed", size=len(self.pending))
             self.pending.clear()
+        if self.terminal and self.eof and self.proc.returncode is None:
+            # In canonical mode VEOF indicates end of input without closing
+            # the master (which is also used to drain terminal output).
+            try:
+                os.write(self.proc.stdin.fileno(), b"\x04")
+            except BlockingIOError:
+                self.events.register(self.proc.stdin, selectors.EVENT_WRITE, (self, "stdin"))
+                return
+            except OSError as exc:
+                if exc.errno != errno.EIO:
+                    raise
         self.proc.stdin.close()
 
     def write_input(self):
+        if not self.pending:
+            self.close_input()
+            return
         try:
             sent = os.write(self.proc.stdin.fileno(), self.pending)
             del self.pending[:sent]
             self.send("consumed", size=sent)
-        except BrokenPipeError:
-            self.close_input()
-            return
         except BlockingIOError:
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.EPIPE, errno.EIO):
+                raise
+            self.close_input()
             return
         if not self.pending:
             self.events.unregister(self.proc.stdin)
@@ -272,7 +316,7 @@ class Supervisor:
                 or set(msg) != {"op", "epoch", "nonce"}
             ):
                 raise ValueError("invalid quiesce request")
-            if self.proc or self.pending or self.output or self.buffer:
+            if self.proc or self.pending or self.output or self.buffer or self.service:
                 raise ValueError("guest still busy")
             # This incarnation accepts no more work, even if pause fails.
             self.quiesced = True
@@ -284,12 +328,25 @@ class Supervisor:
         if not self.epoch or msg.get("epoch") != self.epoch or not valid_id(msg.get("execution")):
             raise ValueError("stale generation")
         execution = msg["execution"]
-        msg = msg["body"]
+        body = msg["body"]
+        if body["op"] == "exec" and body.get("service"):
+            if self.job != "/run/jobs/foreground" or (self.service and self.service.proc):
+                raise ValueError("unexpected service")
+            self.fresh = False
+            self.service = Supervisor(self)
+            self.service.epoch = self.epoch
+            self.service.handle(msg | {"body": body | {"service": False}})
+            return
+        if self.service and self.service.execution == execution:
+            self.service.handle(msg)
+            return
+        msg = body
         op = msg["op"]
         if op == "exec":
             if self.execution == execution or self.proc is not None:
                 raise ValueError("unexpected command")
             self.execution = execution
+            self.terminal = msg.get("terminal")
             self.launch(msg["argv"], msg.get("context", {}))
         elif execution != self.execution:
             raise ValueError("stale command")
@@ -304,23 +361,31 @@ class Supervisor:
             if len(self.pending) + len(chunk) > MAX_INPUT:
                 raise ValueError("stdin backpressure")
             if not self.pending and chunk:
-                self.events.register(self.proc.stdin, selectors.EVENT_WRITE, "stdin")
+                self.events.register(self.proc.stdin, selectors.EVENT_WRITE, (self, "stdin"))
             self.pending.extend(chunk)
         elif op == "eof" and self.proc:
             self.eof = True
             if not self.pending:
                 self.close_input()
+        elif op == "signal" and msg["number"] in (1, 2, 3, 9, 10, 12, 15, 18, 19):
+            if self.proc.poll() is None:
+                try:
+                    os.killpg(self.proc.pid, msg["number"])
+                except ProcessLookupError:
+                    pass
+        elif op == "resize" and self.terminal:
+            if not self.proc.stdout.closed:
+                resize(self.proc.stdout.fileno(), msg)
         elif op == "cancel" and self.proc:
             self.terminate_descendants()
         else:
             raise ValueError("unknown input")
 
     def terminate_descendants(self):
-        # PID 1 is the only trusted process in this guest. Include detached children.
-        try:
-            os.kill(-1, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        # Each command enters a fixed root-owned guest cgroup before setuid.
+        # Detached children stay in that cgroup. A service uses a separate one.
+        with open(self.job + "/cgroup.kill", "w", encoding="ascii") as target:
+            target.write("1")
 
     def control(self):
         block = os.read(self.channel, CHUNK)
@@ -339,13 +404,46 @@ class Supervisor:
         self.terminate_descendants()
         self.close_input()
         if not self.output:
-            try:
-                while os.waitpid(-1, 0)[0]:
-                    pass
-            except ChildProcessError:
-                pass
+            with open(self.job + "/cgroup.events", encoding="ascii") as source:
+                if "populated 1" in source.read():
+                    return
             self.send("exit", code=self.proc.returncode)
             self.proc = None
+
+    def children(self):
+        # PID 1 must also reap orphans while a different job is still active.
+        while True:
+            try:
+                pid, status = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                break
+            if pid == 0:
+                break
+            for job in (self, self.service):
+                if job and job.proc and job.proc.pid == pid:
+                    job.proc.returncode = os.waitstatus_to_exitcode(status)
+        self.reap()
+        if self.service:
+            self.service.reap()
+
+    def on_pipe(self, key, stream):
+        if key.fileobj.closed:
+            return
+        if stream == "stdin":
+            self.write_input()
+            return
+        try:
+            block = os.read(key.fd, CHUNK)
+        except OSError as exc:
+            if not self.terminal or exc.errno != errno.EIO:
+                raise
+            block = b""
+        if block:
+            self.send(stream, data=encode(block))
+        else:
+            self.events.unregister(key.fileobj)
+            self.output.remove(key.fileobj)
+            key.fileobj.close()
 
     def handshake(self):
         # A restored epoll wait may depend on one device notification. poll()
@@ -364,21 +462,14 @@ class Supervisor:
         self.handshake()
         self.events.register(self.channel, selectors.EVENT_READ, "control")
         while True:
-            for key, _ in self.events.select(timeout=0.03 if self.proc else None):
+            active = self.proc or (self.service and self.service.proc)
+            for key, _ in self.events.select(timeout=0.03 if active else None):
                 if key.data == "control":
                     self.control()
-                elif key.data == "stdin":
-                    if not key.fileobj.closed:
-                        self.write_input()
                 else:
-                    block = os.read(key.fd, CHUNK)
-                    if block:
-                        self.send(key.data, data=encode(block))
-                    else:
-                        self.events.unregister(key.fileobj)
-                        self.output.remove(key.fileobj)
-                        key.fileobj.close()
-            self.reap()
+                    job, stream = key.data
+                    job.on_pipe(key, stream)
+            self.children()
 
 
 if __name__ == "__main__":

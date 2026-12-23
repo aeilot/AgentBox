@@ -8,6 +8,8 @@ use std::{
 };
 use tokio::{io::BufReader, net::UnixStream, time::timeout};
 
+mod jobs;
+pub use jobs::{Job, JobOptions, JobStatus, OutputFrame, OutputPage};
 mod workspace;
 pub use workspace::{Workspace, WorkspaceInfo};
 

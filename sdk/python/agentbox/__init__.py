@@ -1,6 +1,7 @@
 """Group-first, asyncio-native AgentBox SDK."""
 
 from .group import Agent, Artifact, Group, ReclaimReport, Session
+from .jobs import Job, OutputFrame, OutputPage
 from .transport import AgentBoxError, Client, Completed, Execution
 from .workspace import Workspace
 
@@ -14,6 +15,9 @@ __all__ = [
     "Completed",
     "Execution",
     "Group",
+    "Job",
+    "OutputFrame",
+    "OutputPage",
     "ReclaimReport",
     "Session",
     "Workspace",

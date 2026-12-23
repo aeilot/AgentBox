@@ -37,7 +37,7 @@ fn budget(cpu: u32, memory: u64) -> wire::Result<()> {
     )
 }
 
-fn command(argv: &[String], context: &wire::ExecOptions) -> wire::Result<()> {
+pub fn command(argv: &[String], context: &wire::ExecOptions) -> wire::Result<()> {
     check(
         !argv.is_empty()
             && argv.len() <= 256

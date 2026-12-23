@@ -17,6 +17,8 @@ use tokio::{
 
 const IO_LIMIT: Duration = Duration::from_secs(3);
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+mod journal;
+use journal::Jobs;
 
 #[derive(Serialize, Deserialize)]
 pub struct Boot {
@@ -31,6 +33,12 @@ pub struct Boot {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Control {
     Status,
+    Job {
+        lease: String,
+        #[serde(rename = "operation")]
+        action: wire::JobAction,
+        fresh: String,
+    },
     Bind {
         lease: String,
         generation: u64,
@@ -71,6 +79,8 @@ pub struct Status {
     pub lease: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<Response>,
     pub proof: Proof,
 }
 
@@ -104,7 +114,7 @@ impl std::error::Error for Rejection {}
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Reply {
-    Status(Status),
+    Status(Box<Status>),
     Rejected(Rejection),
 }
 
@@ -116,7 +126,7 @@ pub async fn call(dir: &Path, action: Control, client: Option<&UnixStream>) -> R
         .receive(&mut BufReader::new(connection))
         .await?
     {
-        Reply::Status(status) => Ok(status),
+        Reply::Status(status) => Ok(*status),
         Reply::Rejected(error) => Err(error.into()),
     }
 }
@@ -187,6 +197,7 @@ struct Worker {
     cutoff: Instant,
     wall_deadline: Option<i64>,
     session: Option<Session>,
+    jobs: Jobs,
 }
 
 #[derive(Deserialize)]
@@ -228,6 +239,7 @@ impl Worker {
             until_ms: self.wall_deadline,
             lease: self.lease.clone(),
             handle: self.handle.clone(),
+            job: None,
             proof: self.vm.proof.clone(),
         }
     }
@@ -256,6 +268,21 @@ impl Worker {
         );
         match action {
             Control::Status => (),
+            Control::Job {
+                lease,
+                action,
+                fresh,
+            } => {
+                let mut status = self.status();
+                let result = if !self.active(&lease) || self.boot.pooled {
+                    Response::Error(Error::stale())
+                } else {
+                    self.job_action(action, fresh).await?
+                };
+                status.job = Some(result);
+                let _ = send(socket, &status).await;
+                return Ok(true);
+            }
             Control::Bind { lease, generation }
                 if self.phase == "ready" && self.vm.proof.generation == generation =>
             {
@@ -285,8 +312,10 @@ impl Worker {
             } if !self.boot.pooled
                 && self.lease.as_ref() == Some(&lease)
                 && self.active(&previous)
-                && self.session.is_none() =>
+                && self.session.is_none()
+                && !self.jobs.running() =>
             {
+                self.jobs = Jobs::default();
                 self.handle = Some(next);
             }
             Control::Run {
@@ -299,7 +328,7 @@ impl Worker {
                 let mut stream = client.context("missing exec stream")?;
                 if !self.active(&lease) {
                     let _ = send(&mut stream, &Response::Error(Error::stale())).await;
-                } else if self.session.is_some() {
+                } else if self.session.is_some() || self.jobs.foreground_running() {
                     let _ = send(
                         &mut stream,
                         &Response::Error(Error::new("Busy", "agent already has an active command")),
@@ -335,14 +364,21 @@ impl Worker {
                 }
             }
             Control::Drain { lease } if self.lease.as_ref() == Some(&lease) => {
+                // A non-reusable guest can be paused and settled even with
+                // live processes. No queued input will survive destruction.
+                if self.jobs.running() && self.boot.reusable {
+                    return Ok(false);
+                }
+                self.jobs = Jobs::default();
                 if let Some(mut session) = self.session.take() {
                     session
                         .emit(&Event::Failed {
                             error: Error::stale(),
                         })
                         .await;
-                    // There might be queued bytes on virtio. Destroy rather than reusing it.
-                    return Ok(false);
+                    if self.boot.reusable {
+                        return Ok(false);
+                    }
                 }
                 if self.phase == "leased" {
                     if self.boot.reusable {
@@ -391,7 +427,7 @@ impl Worker {
                 _=self.guard.lost()=>break,
                 _=watchdog.tick()=>Next::Tick,
                 conn=listener.accept()=>Next::Request(conn?.0),
-                msg=self.vm.decoder.receive(&mut self.vm.guest),if self.session.is_some()=>Next::Guest(msg),
+                msg=self.vm.decoder.receive(&mut self.vm.guest),if self.session.is_some() || self.jobs.running()=>Next::Guest(msg),
                 input=async{self.session.as_mut().unwrap().input().await},if self.session.is_some()=>Next::Client(input),
             };
             if self.expired() || !self.vm.alive()? {
@@ -429,8 +465,15 @@ impl Worker {
                     }
                 }
                 Next::Guest(msg) => {
-                    let session = self.session.as_mut().unwrap();
                     let frame = msg?;
+                    ensure!(
+                        frame.epoch == self.vm.proof.verification,
+                        "wrong guest epoch"
+                    );
+                    if self.jobs.accept(&frame.execution, &frame.body)? {
+                        continue;
+                    }
+                    let session = self.session.as_mut().context("unknown execution")?;
                     ensure!(
                         frame.epoch == self.vm.proof.verification
                             && frame.execution == session.execution,
@@ -531,6 +574,7 @@ impl Worker {
                     self.guest_input(input).await?;
                 }
                 Next::Tick => {
+                    self.expire_jobs().await?;
                     if let Some(session) = &mut self.session
                         && Instant::now() >= session.deadline
                     {
@@ -575,6 +619,7 @@ pub async fn serve(boot: Boot) -> Result<()> {
         handle: None,
         wall_deadline: None,
         session: None,
+        jobs: Jobs::default(),
         boot,
         vm,
     };

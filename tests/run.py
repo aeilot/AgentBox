@@ -19,6 +19,7 @@ def main():
         "profiles",
         "oci",
         "sessions",
+        "jobs",
         "pipeline",
         "lifecycle",
         "accounting",

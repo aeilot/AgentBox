@@ -11,8 +11,28 @@ from pathlib import Path
 from typing import Sequence
 
 from . import tree
+from .jobs import Job
 from .transport import AgentBoxError, Client, Completed, Execution, request_key, require_capability
 from .workspace import Workspace, download
+
+
+def _context(argv, cwd, env):
+    if isinstance(argv, (str, bytes)):
+        raise TypeError("argv must be a sequence of strings")
+    context = {}
+    if cwd is not None:
+        if not isinstance(cwd, str):
+            raise TypeError("cwd must be a string")
+        context["cwd"] = cwd
+    if env is not None:
+        if not isinstance(env, Mapping):
+            raise TypeError("env must be a string mapping")
+        values = dict(env)
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
+            raise TypeError("env must be a string mapping")
+        if values:
+            context["env"] = values
+    return context
 
 
 def memory_mib(value: str | int) -> int:
@@ -342,21 +362,7 @@ class Agent:
         request_id=None,
     ) -> Execution:
         """Start a command with a lease-local working directory and one-shot environment."""
-        if isinstance(argv, (str, bytes)):
-            raise TypeError("argv must be a sequence of strings")
-        context = {}
-        if cwd is not None:
-            if not isinstance(cwd, str):
-                raise TypeError("cwd must be a string")
-            context["cwd"] = cwd
-        if env is not None:
-            if not isinstance(env, Mapping):
-                raise TypeError("env must be a string mapping")
-            values = dict(env)
-            if not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
-                raise TypeError("env must be a string mapping")
-            if values:
-                context["env"] = values
+        context = _context(argv, cwd, env)
         cmd = dict(
             op="exec", group=self.group.id, agent=self.id, argv=list(argv), timeout_s=timeout_s
         )
@@ -365,6 +371,59 @@ class Agent:
             cmd["context"] = context
         reply, reader, writer = await self.group._client._begin(cmd, request_key(request_id))
         return Execution(reply["execution"], reader, writer)
+
+    async def _job(self, kind, *, request_id=None, **params):
+        return await self.group._request(
+            "job", agent=self.id, action=dict(kind=kind, **params), request_id=request_id
+        )
+
+    async def start(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd=None,
+        env=None,
+        timeout_s=600,
+        terminal: tuple[int, int] | None = None,
+        service=False,
+        request_id=None,
+    ) -> Job:
+        """Start a detachable job on a private VM. Terminal dimensions are rows, columns."""
+        require_capability(await self.group._client.info(), "jobs")
+        context = _context(argv, cwd, env)
+        window = None
+        if terminal is not None:
+            rows, cols = terminal
+            window = dict(rows=rows, cols=cols)
+        details = await self._job(
+            "start",
+            argv=list(argv),
+            context=context,
+            timeout_s=timeout_s,
+            terminal=window,
+            service=service,
+            request_id=request_id,
+        )
+        return Job(self, details)
+
+    async def jobs(self) -> list[dict]:
+        require_capability(await self.group._client.info(), "jobs")
+        return (await self._job("list"))["jobs"]
+
+    async def attach(
+        self, execution: str, *, cursor: int = 0, take_input=False, request_id=None
+    ) -> Job:
+        """Read a live or completed job. Claiming input immediately fences all prior writers."""
+        if type(cursor) is not int or cursor < 0:
+            raise ValueError("expected a nonnegative cursor")
+        details = next((item for item in await self.jobs() if item["execution"] == execution), None)
+        if details is None:
+            raise AgentBoxError("JobGone", "execution unavailable on this lease")
+        if cursor > details["end"]:
+            raise AgentBoxError("InvalidInput", "cursor beyond output")
+        if take_input:
+            details = await self._job("claim", execution=execution, request_id=request_id)
+        return Job(self, details, cursor)
 
     async def run_application(self, args: Sequence[str] = (), **options) -> Completed:
         """Run the approved OCI entrypoint. Nonempty arguments replace Cmd."""
