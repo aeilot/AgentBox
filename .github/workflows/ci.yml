@@ -93,18 +93,24 @@ jobs:
           trap agentbox_finish EXIT
           sudo systemctl start agentbox-ci.service
           state=/var/lib/agentbox
-          sudo -u agentbox /usr/local/bin/agentboxd provision --state-dir "$state" \
+          agentbox_operator() {
+            sudo systemd-run --wait --collect --pipe --quiet --uid=agentbox \
+              /usr/local/bin/agentboxd "$@"
+          }
+          agentbox_operator provision --state-dir "$state" \
             --principal ci --out "$state/ci.key"
           trial=$(mktemp -d "$RUNNER_TEMP/agentbox.XXXXXXXX")
           sudo install -o "$(id -un)" -m600 "$state/ci.key" "$trial/token"
-          sudo -u "$(id -un)" -g agentbox-clients /usr/bin/python3 -u tests/installed.py "$trial" &
+          sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
+            --property=SupplementaryGroups=agentbox-clients --working-directory="$PWD" \
+            /usr/bin/python3 -u tests/installed.py "$trial" &
           client=$!
           for attempt in {1..600}; do
-            if test -e "$trial/active" || ! kill -0 "$client" 2>/dev/null; then break; fi
+            if test -e "$trial/active" || ! jobs -pr | grep -qx "$client"; then break; fi
             sleep 0.2
           done
           test -e "$trial/active"
           sudo systemctl reload agentbox-ci.service
           wait "$client"
-          sudo -u agentbox /usr/local/bin/agentboxd inspect --state-dir "$state" \
+          agentbox_operator inspect --state-dir "$state" \
             | jq -e '.ledger == "ok" and .slots == 0 and .created == 1 and .destroyed == 1'
