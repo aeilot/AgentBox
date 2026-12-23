@@ -1,0 +1,254 @@
+use crate::{
+    admission::Batch,
+    config::Identity,
+    runtime::Runtime,
+    shim::{self, Control},
+    store::{self, Key},
+};
+use agentbox::protocol::{self as wire, Command::*, Error, Response, Reuse};
+use anyhow::Result;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::json;
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    net::UnixStream,
+    time::{Instant, timeout, timeout_at},
+};
+
+impl Runtime {
+    async fn until<T>(&self, secs: u32, mut read: impl FnMut() -> Result<Option<T>>) -> Result<T> {
+        let end = Instant::now() + Duration::from_secs(secs.into());
+        loop {
+            let changed = self.changed.notified();
+            if let Some(answer) = read()? {
+                return Ok(answer);
+            }
+            if timeout_at(end, changed).await.is_err() {
+                return Err(store::pending().into());
+            }
+        }
+    }
+    async fn stop(
+        self: &Arc<Self>,
+        owner: &str,
+        gid: &str,
+        agent: &str,
+        key: &Key,
+    ) -> Result<Response> {
+        let (cached, slot) = self.db.write(|db| {
+            if let Some(cached) = key.resumable(db)? {
+                return Ok((Some(cached), None));
+            }
+            let target = store::stop_target(db, owner, gid, agent)?;
+            if let Some(s) = &target {
+                store::draining(db, s)?;
+                return Ok((None, Some(store::slot(db, &s.id)?)));
+            }
+            Ok((None, None))
+        })?;
+        if let Some(cached) = cached {
+            return Ok(cached);
+        }
+        if let Some(slot) = slot {
+            self.release(slot);
+        }
+        self.until(15, || {
+            self.db.write(|db| {
+                if let Some(cached) = key.resumable(db)? {
+                    return Ok(Some(cached));
+                }
+                let charged = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM slots WHERE charged_to=? AND agent=?)",
+                    [gid, agent],
+                    |r| r.get::<_, bool>(0),
+                )?;
+                if charged {
+                    return Ok(None);
+                }
+                let response = Response::Ok(json!({"stopped":true}));
+                key.finish(db, &response)?;
+                Ok(Some(response))
+            })
+        })
+        .await
+    }
+    async fn delete(
+        self: &Arc<Self>,
+        owner: &str,
+        gid: &str,
+        force: bool,
+        key: &Key,
+    ) -> Result<Response> {
+        let mut drains = Vec::new();
+        if let Some(cached) = self.db.write(|db| {
+            if let Some(previous) = key.resumable(db)? {
+                return Ok(Some(previous));
+            }
+            if !store::deleted(db, owner, gid)? {
+                store::start_delete(db, owner, gid, force)?;
+                for s in store::slots(db)?
+                    .into_iter()
+                    .filter(|s| s.group.as_deref() == Some(gid) && s.state == "leased")
+                {
+                    store::draining(db, &s)?;
+                    drains.push(store::slot(db, &s.id)?);
+                }
+                store::finish_deletes(db)?;
+            }
+            Ok(None)
+        })? {
+            return Ok(cached);
+        }
+        for s in drains {
+            self.release(s);
+        }
+        self.until(20, || {
+            self.db.write(|db| {
+                if let Some(cached) = key.resumable(db)? {
+                    return Ok(Some(cached));
+                }
+                store::finish_deletes(db)?;
+                if !store::deleted(db, owner, gid)? {
+                    return Ok(None);
+                }
+                let response = Response::Ok(json!({"deleted":true}));
+                key.finish(db, &response)?;
+                Ok(Some(response))
+            })
+        })
+        .await
+    }
+
+    /// None transfers sole ownership of the reply to the shim. Never race the
+    /// shim's acknowledgement with a second response after passing the fd.
+    pub async fn dispatch(
+        self: &Arc<Self>,
+        who: Identity,
+        r: wire::Request,
+        socket: &UnixStream,
+    ) -> Result<Option<Response>> {
+        crate::validate::request(&self.cfg, &who, &r)?;
+        let owner = &who.principal;
+        let key = &Key::new(owner, &r.command, r.id.as_deref().unwrap_or_default())?;
+        let db = &self.db;
+        let result = match r.command {
+            Info => Response::Ok(
+                json!({"version":wire::VERSION,"image":self.cfg.image.digest,
+                "arch":self.cfg.image.arch,"accel":self.cfg.image.accel,"dev":!self.cfg.image.hardened,
+                "enforced":self.cfg.cgroup.is_some(),"slot_memory_mib":self.cfg.slot_mib,
+                "global":self.cfg.pool && who.global}),
+            ),
+            Groups => Response::Ok(db.read(|db| store::groups(db, owner))?),
+            Create {
+                name,
+                cpu,
+                memory_mib,
+            } => db.local(key, |db| store::create(db, owner, &name, cpu, memory_mib))?,
+            Open { group } => Response::Ok(db.read(|db| store::group(db, owner, &group, false))?),
+            Stats { group } => Response::Ok(self.stats(owner, &group)?),
+            Agents { group } => Response::Ok(db.read(|db| {
+                store::group(db, owner, &group, false)?;
+                store::agents(db, &group)
+            })?),
+            Resize {
+                group,
+                version,
+                cpu,
+                memory_mib,
+            } => db.local(key, |db| {
+                store::resize(db, owner, &group, version, cpu, memory_mib)
+            })?,
+            Delete { group, force } => self.delete(owner, &group, force, key).await?,
+            Prewarm { group, count, .. } => self.prewarm(owner, &group, count, key)?,
+            Spawn {
+                group,
+                profile,
+                names,
+                warm,
+                lease_s,
+                timeout_s,
+            } => {
+                self.admit(Batch {
+                    owner,
+                    token: &r.token,
+                    group: &group,
+                    key,
+                    names: &names,
+                    reusable: profile.reuse == Reuse::Global,
+                    warm,
+                    lease_s,
+                    timeout_s,
+                })
+                .await?
+            }
+            Stop { group, agent } => self.stop(owner, &group, &agent, key).await?,
+            Reclaimed {
+                group,
+                batch,
+                timeout_s,
+            } => Response::Ok(
+                self.until(timeout_s, || {
+                    db.read(|db| {
+                        store::group(db, owner, &group, false)?;
+                        store::report(db, &group, &batch)
+                    })
+                })
+                .await?,
+            ),
+            Put {
+                group,
+                key: name,
+                data,
+            } => db.local(key, |db| {
+                store::group(db, owner, &group, true)?;
+                let bytes = STANDARD
+                    .decode(data)
+                    .map_err(|_| Error::invalid("invalid base64"))?;
+                if bytes.len() > wire::MAX_ARTIFACT {
+                    return Err(Error::invalid("artifact too large").into());
+                }
+                store::put(db, &group, &name, &bytes)
+            })?,
+            Get { group, key: name } => Response::Ok(db.read(|db| {
+                store::group(db, owner, &group, true)?;
+                Ok(json!({"data":STANDARD.encode(store::artifact(db,&group,&name)?)}))
+            })?),
+            Exec {
+                group,
+                agent,
+                argv,
+                timeout_s,
+            } => {
+                let execution = wire::id();
+                let s = db.write(|db| {
+                    store::group(db, owner, &group, true)?;
+                    let slot = store::current(db, &group, &agent)?;
+                    if key.cached(db)?.is_some() {
+                        return Err(Error::unknown().into());
+                    }
+                    // A stream cannot be replayed. Persist its consumed key before handoff.
+                    key.begin(db)?;
+                    store::audit(
+                        db,
+                        "exec",
+                        json!({"agent":agent,"execution":execution,"group":group}),
+                    )?;
+                    Ok(slot)
+                })?;
+                let action = Control::Run {
+                    lease: agent,
+                    argv,
+                    timeout_s,
+                    execution,
+                };
+                let _ = timeout(
+                    Duration::from_secs(8),
+                    shim::call(&self.cfg.slot_dir(&s), action, Some(socket)),
+                )
+                .await;
+                return Ok(None);
+            }
+        };
+        Ok(Some(result))
+    }
+}

@@ -1,0 +1,244 @@
+"""PID 1 in the diskless guest. The sole control channel is a root-only virtio port."""
+
+import base64
+import ctypes
+import fcntl
+import json
+import os
+import resource
+import selectors
+import signal
+import subprocess
+import time
+import uuid
+
+MAX_FRAME = 256 * 1024
+MAX_INPUT = 512 * 1024
+CHUNK = 8192
+UID = 65534
+
+
+def port():
+    while True:
+        try:
+            return os.open("/dev/vport0p1", os.O_RDWR | os.O_CLOEXEC)
+        except FileNotFoundError:
+            time.sleep(0.02)
+
+
+def sandbox_child():
+    # This process runs single-threaded. Drop all auxiliary groups before the uid.
+    os.setgroups([])
+    resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
+    resource.setrlimit(resource.RLIMIT_NPROC, (128, 128))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (64 << 20, 64 << 20))
+    os.setgid(UID)
+    os.setuid(UID)
+    os.umask(0o077)
+
+
+def encode(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+class Supervisor:
+    def __init__(self):
+        self.channel = port()
+        self.events = selectors.DefaultSelector()
+        self.events.register(self.channel, selectors.EVENT_READ, "control")
+        self.buffer = bytearray()
+        self.proc = None
+        self.output = set()
+        self.pending = bytearray()
+        self.eof = False
+        self.fresh = True
+
+    def send(self, kind, **fields):
+        data = memoryview((json.dumps(dict(event=kind, **fields)) + "\n").encode())
+        while data:
+            size = os.write(self.channel, data)
+            if size == 0:
+                raise EOFError
+            data = data[size:]
+
+    def launch(self, argv):
+        if self.proc is not None:
+            raise ValueError("busy")
+        self.fresh = False
+        self.pending.clear()
+        self.eof = False
+        try:
+            self.proc = subprocess.Popen(
+                argv,
+                cwd="/workspace",
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+                preexec_fn=sandbox_child,
+                bufsize=0,
+                env={
+                    "PATH": "/usr/bin:/bin",
+                    "HOME": "/workspace",
+                    "LANG": "C.UTF-8",
+                    "PYTHONUNBUFFERED": "1",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                },
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            self.send("stderr", data=encode((str(error) + "\n").encode()))
+            self.send("exit", code=127)
+            return
+        os.set_blocking(self.proc.stdin.fileno(), False)
+        for stream in ["stdout", "stderr"]:
+            pipe = getattr(self.proc, stream)
+            self.output.add(pipe)
+            self.events.register(pipe, selectors.EVENT_READ, stream)
+
+    def close_input(self):
+        if self.proc is None or self.proc.stdin.closed:
+            return
+        if self.proc.stdin in self.events.get_map():
+            self.events.unregister(self.proc.stdin)
+        if self.pending:
+            self.send("consumed", size=len(self.pending))
+            self.pending.clear()
+        self.proc.stdin.close()
+
+    def write_input(self):
+        try:
+            sent = os.write(self.proc.stdin.fileno(), self.pending)
+            del self.pending[:sent]
+            self.send("consumed", size=sent)
+        except BrokenPipeError:
+            self.close_input()
+            return
+        except BlockingIOError:
+            return
+        if not self.pending:
+            self.events.unregister(self.proc.stdin)
+            if self.eof:
+                self.close_input()
+
+    def identity(self):
+        # The Linux boot ID may already be cached when the snapshot is saved.
+        # Present a fresh ID through both procfs and machine-id on each restore.
+        identity = uuid.uuid4()
+        path = "/run/boot_id"
+        bind = not os.path.exists(path)
+        with open(path, "w", encoding="ascii") as file:
+            file.write(str(identity) + "\n")
+        if bind:
+            if (
+                ctypes.CDLL(None).mount(
+                    path.encode(), b"/proc/sys/kernel/random/boot_id", None, 4096, None
+                )
+                != 0
+            ):  # MS_BIND
+                raise OSError("cannot rotate guest identity")
+        with open("/etc/machine-id", "w", encoding="ascii") as file:
+            file.write(identity.hex + "\n")
+        with open("/proc/sys/kernel/hostname", "w", encoding="ascii") as file:
+            file.write("guest-" + identity.hex[:12])
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as file:
+            if file.read().strip() != str(identity):
+                raise OSError("guest identity mismatch")
+        return identity.hex
+
+    def handle(self, msg):
+        op = msg["op"]
+        if op == "verify" and self.proc is None:
+            # Mix fresh host entropy after restore. Never store a tenant key in the image.
+            seed = base64.b64decode(msg["seed"], validate=True)
+            if len(seed) != 64:
+                raise ValueError("bad seed")
+            with open("/dev/urandom", "wb", buffering=0) as random:
+                random.write(seed)
+                # RNDRESEEDCRNG asks the kernel to immediately reseed its CRNG.
+                fcntl.ioctl(random.fileno(), 0x5207)
+            self.send(
+                "verified",
+                challenge=msg["challenge"],
+                fresh=self.fresh,
+                identity=self.identity(),
+                clean=not os.listdir("/workspace") and not os.listdir("/tmp"),
+                sample=encode(os.urandom(32)),
+            )
+        elif op == "exec":
+            self.launch(msg["argv"])
+        elif op == "stdin" and self.proc:
+            chunk = base64.b64decode(msg["data"], validate=True)
+            if self.proc.stdin.closed or self.eof:
+                self.send("consumed", size=len(chunk))
+                return
+            if len(self.pending) + len(chunk) > MAX_INPUT:
+                raise ValueError("stdin backpressure")
+            if not self.pending and chunk:
+                self.events.register(self.proc.stdin, selectors.EVENT_WRITE, "stdin")
+            self.pending.extend(chunk)
+        elif op == "eof" and self.proc:
+            self.eof = True
+            if not self.pending:
+                self.close_input()
+        elif op == "cancel" and self.proc:
+            self.terminate_descendants()
+
+    def terminate_descendants(self):
+        # PID 1 is the only trusted process in this guest. Include detached children.
+        try:
+            os.kill(-1, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def control(self):
+        block = os.read(self.channel, CHUNK)
+        if not block:
+            raise EOFError
+        self.buffer.extend(block)
+        if len(self.buffer) > MAX_FRAME:
+            raise ValueError("frame too large")
+        while b"\n" in self.buffer:
+            raw, _, self.buffer = self.buffer.partition(b"\n")
+            self.handle(json.loads(raw))
+
+    def reap(self):
+        if not self.proc or self.proc.poll() is None:
+            return
+        self.terminate_descendants()
+        self.close_input()
+        if not self.output:
+            try:
+                while os.waitpid(-1, 0)[0]:
+                    pass
+            except ChildProcessError:
+                pass
+            self.send("exit", code=self.proc.returncode)
+            self.proc = None
+
+    def run(self):
+        self.send("ready", version=1)
+        while True:
+            for key, _ in self.events.select(timeout=0.03 if self.proc else None):
+                if key.data == "control":
+                    self.control()
+                elif key.data == "stdin":
+                    if not key.fileobj.closed:
+                        self.write_input()
+                else:
+                    block = os.read(key.fd, CHUNK)
+                    if block:
+                        self.send(key.data, data=encode(block))
+                    else:
+                        self.events.unregister(key.fileobj)
+                        self.output.remove(key.fileobj)
+                        key.fileobj.close()
+            self.reap()
+
+
+if __name__ == "__main__":
+    if os.getpid() != 1:
+        raise SystemExit("must be PID 1 in the AgentBox guest")
+    if ctypes.CDLL(None).prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+        raise SystemExit("cannot set no_new_privs")
+    Supervisor().run()

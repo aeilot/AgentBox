@@ -1,0 +1,66 @@
+name: Runtime checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Rust and the client-only build
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --all-targets
+          cargo test --locked --no-default-features --lib
+      - name: Test Python and verify the pinned migration
+        run: |
+          python3 -m unittest discover -s tests -p 'test_*.py'
+          python3 tools/verify_migration.py
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --only-binary=:all: ./sdk/python
+          .venv/bin/python -c 'import agentbox; print(agentbox.Group.__name__)'
+      - name: Verify service unit
+        run: systemd-analyze verify deploy/agentbox.service
+
+  microvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build both clients, daemon and reproducible guest
+        run: |
+          cargo build --locked
+          cargo build --locked --no-default-features --example hello
+          python3 tools/build_guest.py
+          python3 tools/build_guest.py --offline --output .build/rebuilt
+          diff -r .build/x86_64 .build/rebuilt
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
+          qemu-system-x86_64 --version
+      - name: Exercise real microVMs
+        run: |
+          if test -c /dev/kvm; then
+            echo 'Linux KVM and cgroup v2' >> "$GITHUB_STEP_SUMMARY"
+            sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
+              --property=SupplementaryGroups=kvm \
+              --property=Delegate=yes --property=DelegateSubgroup=control \
+              --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+              /usr/bin/python3 tests/run.py
+          else
+            echo '::warning::KVM unavailable. Testing the trusted pipeline with TCG only.'
+            echo 'TCG development test only. Hardware isolation unverified.' >> "$GITHUB_STEP_SUMMARY"
+            python3 tests/pipeline.py --dev --accel tcg
+          fi

@@ -1,0 +1,73 @@
+mod admission;
+mod api;
+mod config;
+mod guard;
+mod host;
+mod inspect;
+mod limits;
+#[cfg(target_os = "linux")]
+mod linux;
+mod runtime;
+mod server;
+mod shim;
+mod stats;
+mod store;
+mod transfer;
+mod validate;
+mod vm;
+
+use clap::Parser;
+use config::{Action, Cli, Identity};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> anyhow::Result<()> {
+    nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o077));
+    match Cli::parse().command {
+        Action::Provision {
+            state_dir,
+            principal,
+            out,
+            global,
+        } => config::provision(&state_dir, Identity { principal, global }, &out),
+        Action::Revoke {
+            state_dir,
+            token_file,
+        } => config::revoke(&state_dir, &token_file),
+        Action::Audit { state_dir, after } => store::print_audit(&state_dir, after),
+        Action::Inspect { state_dir } => {
+            println!("{}", inspect::inspect(&state_dir)?);
+            Ok(())
+        }
+        Action::Doctor(options) => {
+            let cfg = options.resolve()?;
+            println!(
+                "{}",
+                serde_json::json!({"image":cfg.image.digest,"policy":cfg.policy,"accel":cfg.image.accel,
+                "dev":!cfg.image.hardened,"cgroups":cfg.cgroup.is_some(),"global":cfg.pool,
+                "capacity":cfg.slots,"slot_memory_mib":cfg.slot_mib})
+            );
+            Ok(())
+        }
+        Action::Serve(options) => server::serve(options.resolve()?).await,
+        Action::Guard => guard::serve().await,
+        Action::Shim => {
+            use std::os::unix::fs::MetadataExt;
+            let lock = std::fs::File::open("alive.lock")?;
+            lock.try_lock()?;
+            anyhow::ensure!(lock.metadata()?.nlink() == 1, "reservation gone");
+            let boot: shim::Boot = serde_json::from_reader(std::io::stdin())?;
+            shim::serve(boot).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

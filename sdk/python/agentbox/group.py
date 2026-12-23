@@ -1,0 +1,181 @@
+"""Group owns durable resources. Agent handles are unique to one lease."""
+
+import base64
+import re
+from dataclasses import dataclass
+from typing import Sequence
+
+from .transport import AgentBoxError, Client, Completed, Execution, request_key
+
+
+def memory_mib(value: str | int) -> int:
+    if type(value) is int and value > 0:
+        return value
+    if isinstance(value, str) and (m := re.fullmatch(r"([1-9][0-9]*)(MiB|GiB)", value)):
+        return int(m[1]) * (1024 if m[2] == "GiB" else 1)
+    raise ValueError("expected a positive integer MiB value or a MiB/GiB string")
+
+
+def profile(
+    *,
+    image: str,
+    isolation="microvm",
+    sharing="exclusive",
+    reuse="none",
+    vcpus=1,
+    guest_memory="512MiB",
+    network="none",
+) -> dict:
+    return dict(
+        image=image,
+        isolation=isolation,
+        sharing=sharing,
+        reuse=reuse,
+        vcpus=vcpus,
+        guest_memory_mib=memory_mib(guest_memory),
+        network=network,
+    )
+
+
+@dataclass(frozen=True)
+class ReclaimReport:
+    reset_verified: int
+    destroyed: int
+
+
+class Group:
+    def __init__(self, client: Client, config: dict):
+        self._client = client
+        self.id = config["id"]
+        self.name = config["name"]
+        self.version = config["version"]
+
+    @classmethod
+    async def create(
+        cls,
+        *,
+        name: str,
+        cpu: int,
+        memory: str | int,
+        request_id: str | None = None,
+        client: Client | None = None,
+    ):
+        client = client or Client.from_env()
+        return cls(
+            client,
+            await client.request(
+                "create", name=name, cpu=cpu, memory_mib=memory_mib(memory), request_id=request_id
+            ),
+        )
+
+    @classmethod
+    async def open(cls, group_id: str, *, client: Client | None = None):
+        client = client or Client.from_env()
+        return cls(client, await client.request("open", group=group_id))
+
+    async def _request(self, op, **kwargs):
+        return await self._client.request(op, group=self.id, **kwargs)
+
+    async def stats(self) -> dict:
+        return await self._request("stats")
+
+    async def resize(self, *, cpu=None, memory=None, version=None, request_id=None) -> dict:
+        response = await self._request(
+            "resize",
+            cpu=cpu,
+            version=self.version if version is None else version,
+            memory_mib=memory_mib(memory) if memory is not None else None,
+            request_id=request_id,
+        )
+        self.version = max(self.version, response["version"])
+        return response
+
+    async def delete(self, *, force: bool = False, request_id=None) -> None:
+        await self._request("delete", force=force, request_id=request_id)
+
+    async def put(self, key: str, data: bytes, *, request_id=None) -> None:
+        await self._request(
+            "put", key=key, data=base64.b64encode(data).decode("ascii"), request_id=request_id
+        )
+
+    async def get(self, key: str) -> bytes:
+        value = await self._request("get", key=key)
+        return base64.b64decode(value["data"], validate=True)
+
+    async def prewarm(self, *, count: int, request_id=None, **spec) -> dict:
+        return await self._request(
+            "prewarm", profile=profile(**spec), count=count, request_id=request_id
+        )
+
+    async def spawn_many(
+        self,
+        names: Sequence[str],
+        *,
+        warm="prefer",
+        lease_s=120,
+        timeout_s=60,
+        request_id=None,
+        **spec,
+    ) -> list["Agent"]:
+        if isinstance(names, str):
+            raise TypeError("names must be a sequence of roles")
+        batch = request_key(request_id)
+        response = await self._request(
+            "spawn",
+            names=list(names),
+            profile=profile(**spec),
+            warm=warm,
+            lease_s=lease_s,
+            timeout_s=timeout_s,
+            request_id=batch,
+        )
+        return [Agent(self, a["id"], a["name"], a["expires_ms"], batch) for a in response["agents"]]
+
+    async def spawn(self, name: str, **kwargs) -> "Agent":
+        return (await self.spawn_many([name], **kwargs))[0]
+
+    async def agents(self) -> list["Agent"]:
+        result = await self._request("agents")
+        return [
+            Agent(self, a["id"], a["name"], a["expires_ms"], a.get("batch"))
+            for a in result["agents"]
+        ]
+
+    async def agent(self, agent_id: str) -> "Agent":
+        for agent in await self.agents():
+            if agent.id == agent_id:
+                return agent
+        raise AgentBoxError("StaleLease", "agent no longer leased")
+
+    async def wait_reclaimed(self, batch_id: str, timeout_s=120) -> ReclaimReport:
+        result = await self._request("reclaimed", batch=batch_id, timeout_s=timeout_s)
+        return ReclaimReport(**result)
+
+
+@dataclass(frozen=True)
+class Agent:
+    group: Group
+    id: str
+    name: str
+    expires_ms: int
+    batch_id: str | None
+
+    async def exec(self, argv: Sequence[str], *, timeout_s=60, request_id=None) -> Execution:
+        if isinstance(argv, (str, bytes)):
+            raise TypeError("argv must be a sequence of strings")
+        cmd = dict(
+            op="exec", group=self.group.id, agent=self.id, argv=list(argv), timeout_s=timeout_s
+        )
+        reply, reader, writer = await self.group._client._begin(cmd, request_key(request_id))
+        return Execution(reply["execution"], reader, writer)
+
+    async def run(
+        self, argv: Sequence[str], *, stdin=b"", timeout_s=60, request_id=None
+    ) -> Completed:
+        execution = await self.exec(argv, timeout_s=timeout_s, request_id=request_id)
+        await execution.write(stdin)
+        await execution.close_stdin()
+        return await execution.collect()
+
+    async def stop(self, *, request_id=None) -> None:
+        await self.group._request("stop", agent=self.id, request_id=request_id)

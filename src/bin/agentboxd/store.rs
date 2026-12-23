@@ -1,0 +1,702 @@
+//! The ledger is the sole allocator. Its synchronous critical sections contain
+//! only local SQLite operations, never VM calls or client I/O.
+use super::{now_ms, vm::Proof};
+use agentbox::protocol::{Command, Error, Response, id};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{path::Path, sync::Mutex, time::Duration};
+
+pub struct Store(Mutex<Connection>);
+
+#[derive(Clone)]
+pub struct Key {
+    owner: String,
+    scope: String,
+    pub id: String,
+    fingerprint: String,
+    admitting: bool,
+}
+
+impl Key {
+    pub fn new(owner: &str, command: &Command, key: &str) -> Result<Self> {
+        let encoded = serde_json::to_vec(command)?;
+        Ok(Self {
+            owner: owner.into(),
+            scope: command.scope().into(),
+            admitting: matches!(command, Command::Spawn { .. }),
+            id: key.into(),
+            fingerprint: hex::encode(Sha256::digest(encoded)),
+        })
+    }
+    pub fn resumable(&self, db: &Connection) -> Result<Option<Response>> {
+        match self.cached(db) {
+            Ok(None) => {
+                self.begin(db)?;
+                Ok(None)
+            }
+            Err(e)
+                if e.downcast_ref::<Error>()
+                    .is_some_and(|e| e.code == "OutcomeUnknown") =>
+            {
+                Ok(None)
+            }
+            other => other,
+        }
+    }
+    pub fn cached(&self, db: &Connection) -> Result<Option<Response>> {
+        let row = db
+            .query_row(
+                "SELECT fingerprint,reply FROM requests WHERE owner=? AND scope=? AND key=?",
+                params![self.owner, self.scope, self.id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?;
+        match row {
+            None => Ok(None),
+            Some((hash, _)) if hash != self.fingerprint => {
+                Err(Error::conflict("request ID already used with different parameters").into())
+            }
+            Some((_, Some(response))) => Ok(Some(serde_json::from_str(&response)?)),
+            Some((_, None)) => Err(Error::unknown().into()),
+        }
+    }
+    pub fn begin(&self, db: &Connection) -> Result<()> {
+        db.execute(
+            "INSERT INTO requests(owner,scope,key,fingerprint,admitting,created_ms) VALUES(?,?,?,?,?,?)",
+            params![self.owner, self.scope, self.id, self.fingerprint, self.admitting, now_ms()],
+        )?;
+        Ok(())
+    }
+    pub fn finish(&self, db: &Connection, response: &Response) -> Result<()> {
+        ensure!(db.execute("UPDATE requests SET reply=? WHERE owner=? AND scope=? AND key=? AND fingerprint=? AND reply IS NULL",
+            params![serde_json::to_string(response)?,self.owner,self.scope,self.id,self.fingerprint])?==1,
+            "operation not pending");
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Slot {
+    pub id: String,
+    pub state: String,
+    pub agent: Option<String>,
+    pub group: Option<String>,
+    pub generation: u64,
+    pub proof: Option<Proof>,
+    pub reusable: bool,
+    pub policy: String,
+    pub reserved_mib: u64,
+    pub changed_ms: i64,
+    pub cpu_start: Option<u64>,
+    pub pool_start: Option<u64>,
+}
+impl Slot {
+    fn read(r: &Row<'_>) -> rusqlite::Result<Self> {
+        let proof = r
+            .get::<_, Option<String>>("proof")?
+            .map(|v| serde_json::from_str(&v))
+            .transpose()
+            .map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+        Ok(Self {
+            id: r.get("id")?,
+            state: r.get("state")?,
+            agent: r.get("agent")?,
+            group: r.get("charged_to")?,
+            generation: r.get("generation")?,
+            proof,
+            reusable: r.get("reusable")?,
+            policy: r.get("policy")?,
+            reserved_mib: r.get("reserved_mib")?,
+            changed_ms: r.get("changed_ms")?,
+            cpu_start: r.get("cpu_start")?,
+            pool_start: r.get("pool_start")?,
+        })
+    }
+}
+
+pub fn slot(db: &Connection, id: &str) -> Result<Slot> {
+    Ok(db.query_row("SELECT * FROM slots WHERE id=?", [id], Slot::read)?)
+}
+pub fn slots(db: &Connection) -> Result<Vec<Slot>> {
+    let mut stmt = db.prepare("SELECT * FROM slots ORDER BY changed_ms,id")?;
+    Ok(stmt
+        .query_map([], Slot::read)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+pub fn find_lease(db: &Connection, group: &str, agent: &str) -> Result<Slot> {
+    db.query_row(
+        "SELECT * FROM slots WHERE agent=? AND charged_to=? AND state='leased'",
+        params![agent, group],
+        Slot::read,
+    )
+    .optional()?
+    .ok_or_else(|| Error::stale().into())
+}
+pub fn audit(db: &Connection, kind: &str, details: Value) -> Result<()> {
+    db.execute(
+        "INSERT INTO audit(ts_ms,kind,details) VALUES(?,?,?)",
+        params![now_ms(), kind, details.to_string()],
+    )?;
+    Ok(())
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(2))?;
+        let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        ensure!(version <= 1, "unsupported ledger version {version}");
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;")?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        Ok(Self(Mutex::new(db)))
+    }
+    pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let db = self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("ledger lock poisoned"))?;
+        f(&db)
+    }
+    pub fn write<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let mut db = self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("ledger lock poisoned"))?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let answer = f(&tx)?;
+        tx.commit()?;
+        Ok(answer)
+    }
+    pub fn local(
+        &self,
+        key: &Key,
+        f: impl FnOnce(&Connection) -> Result<Value>,
+    ) -> Result<Response> {
+        self.write(|db| {
+            if let Some(previous) = key.cached(db)? {
+                return Ok(previous);
+            }
+            key.begin(db)?;
+            let answer = Response::Ok(f(db)?);
+            key.finish(db, &answer)?;
+            Ok(answer)
+        })
+    }
+}
+
+fn group_row(row: &Row<'_>) -> rusqlite::Result<Value> {
+    Ok(
+        json!({"id":row.get::<_,String>("id")?,"name":row.get::<_,String>("name")?,
+        "cpu":row.get::<_,u32>("cpu")?,"memory_mib":row.get::<_,u64>("memory_mib")?,
+        "version":row.get::<_,u64>("version")?,"state":row.get::<_,String>("state")?}),
+    )
+}
+pub fn group(db: &Connection, owner: &str, gid: &str, require_open: bool) -> Result<Value> {
+    let record = db
+        .query_row(
+            "SELECT * FROM groups WHERE id=? AND owner=? AND state!='deleted'",
+            params![gid, owner],
+            group_row,
+        )
+        .optional()?
+        .ok_or_else(Error::not_found)?;
+    if require_open && record["state"] != "open" {
+        return Err(Error::conflict("group is being deleted").into());
+    }
+    Ok(record)
+}
+pub fn groups(db: &Connection, owner: &str) -> Result<Value> {
+    let mut stmt = db.prepare(
+        "SELECT * FROM groups WHERE owner=? AND state!='deleted' ORDER BY created_ms LIMIT 1024",
+    )?;
+    let rows: Vec<Value> = stmt
+        .query_map([owner], group_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(json!({"groups":rows}))
+}
+pub fn agents(db: &Connection, gid: &str) -> Result<Value> {
+    let mut stmt = db.prepare(
+        "SELECT id,name,phase,expires_ms,batch FROM agents WHERE gid=? AND phase='leased' ORDER BY rowid",
+    )?;
+    let rows:Vec<Value>=stmt.query_map([gid],|row|Ok(json!({"id":row.get::<_,String>(0)?,
+        "name":row.get::<_,String>(1)?,"phase":row.get::<_,String>(2)?,"expires_ms":row.get::<_,i64>(3)?,"batch":row.get::<_,String>(4)?})))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(json!({"agents":rows}))
+}
+pub fn create(
+    db: &Connection,
+    owner: &str,
+    name: &str,
+    cpu: u32,
+    memory_mib: u64,
+) -> Result<Value> {
+    let gid = id();
+    let total: u64 = db.query_row(
+        "SELECT COUNT(*) FROM groups WHERE owner=? AND state!='deleted'",
+        [owner],
+        |r| r.get(0),
+    )?;
+    if total >= 256 {
+        return Err(Error::capacity().into());
+    }
+    let created=db.execute("INSERT INTO groups(id,owner,name,cpu,memory_mib,created_ms) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+        params![gid,owner,name,cpu,memory_mib,now_ms()])?;
+    if created != 1 {
+        return Err(Error::conflict("group name already exists").into());
+    }
+    audit(
+        db,
+        "create",
+        json!({"owner":owner,"group":gid,"cpu":cpu,"memory_mib":memory_mib}),
+    )?;
+    group(db, owner, &gid, true)
+}
+
+pub fn resize(
+    db: &Connection,
+    owner: &str,
+    gid: &str,
+    version: u64,
+    cpu: Option<u32>,
+    memory: Option<u64>,
+) -> Result<Value> {
+    let current = group(db, owner, gid, true)?;
+    if current["version"] != version {
+        return Err(Error::conflict("stale configuration version").into());
+    }
+    let cpu = cpu
+        .map(u64::from)
+        .unwrap_or(current["cpu"].as_u64().unwrap());
+    let memory = memory.unwrap_or(current["memory_mib"].as_u64().unwrap());
+    let (assigned, reserved) = usage(db, gid)?;
+    if assigned > cpu || reserved > memory {
+        return Err(Error::capacity().into());
+    }
+    db.execute(
+        "UPDATE groups SET cpu=?,memory_mib=?,version=version+1 WHERE id=?",
+        params![cpu, memory, gid],
+    )?;
+    audit(
+        db,
+        "resize",
+        json!({"group":gid,"cpu":cpu,"memory_mib":memory,"version":version+1}),
+    )?;
+    group(db, owner, gid, true)
+}
+pub fn usage(db: &Connection, gid: &str) -> Result<(u64, u64)> {
+    Ok(db.query_row(
+        "SELECT count(*),COALESCE(sum(reserved_mib),0) FROM slots WHERE charged_to=?",
+        [gid],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?)
+}
+pub fn artifact(db: &Connection, gid: &str, name: &str) -> Result<Vec<u8>> {
+    db.query_row(
+        "SELECT body FROM artifacts WHERE gid=? AND name=?",
+        params![gid, name],
+        |r| r.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| Error::not_found().into())
+}
+pub fn put(db: &Connection, gid: &str, name: &str, body: &[u8]) -> Result<Value> {
+    let (n, used): (usize, usize) = db.query_row(
+        "SELECT COUNT(*),COALESCE(SUM(length(body)),0) FROM artifacts WHERE gid=? AND name!=?",
+        params![gid, name],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if used + body.len() > 8 * 1024 * 1024 || n >= 512 {
+        return Err(Error::capacity().into());
+    }
+    db.execute("INSERT INTO artifacts(gid,name,body) VALUES(?,?,?) ON CONFLICT(gid,name) DO UPDATE SET body=excluded.body",
+        params![gid,name,body])?;
+    Ok(json!({"bytes":body.len()}))
+}
+pub fn report(db: &Connection, gid: &str, batch: &str) -> Result<Option<Value>> {
+    let (n, reset, destroyed): (u32, u32, u32) = db.query_row(
+        "SELECT COUNT(*),COALESCE(sum(phase='reset_verified'),0),COALESCE(sum(phase='destroyed'),0)
+         FROM agents WHERE gid=? AND batch=?",
+        params![gid, batch],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if n == 0 {
+        return Err(Error::not_found().into());
+    }
+    Ok((n == reset + destroyed).then(|| json!({"reset_verified":reset,"destroyed":destroyed})))
+}
+
+pub fn add_slot(db: &Connection, reusable: bool, policy: &str, reserved_mib: u64) -> Result<Slot> {
+    let sid = id();
+    db.execute("INSERT INTO slots(id,state,reusable,reserved_mib,policy,changed_ms) VALUES(?,'preparing',?,?,?,?)",
+        params![sid,reusable,reserved_mib,policy,now_ms()])?;
+    audit(
+        db,
+        "reserve",
+        json!({"slot":sid,"reserved_mib":reserved_mib,"reusable":reusable}),
+    )?;
+    slot(db, &sid)
+}
+
+pub fn ready(db: &Connection, sid: &str, proof: &Proof) -> Result<()> {
+    let old = slot(db, sid)?;
+    let is_reset = old.state == "resetting";
+    ensure!(
+        proof.baseline_sha256.is_some() == old.reusable
+            && proof.vm_pid > 1
+            && !proof.guest_identity.is_empty()
+            && !proof.boot_id.is_empty()
+            && !proof.verification.is_empty(),
+        "incomplete verification"
+    );
+    ensure!(
+        old.group.is_none(),
+        "charged instance cannot enter the pool"
+    );
+    if is_reset {
+        let before = old.proof.context("reset without proof")?;
+        ensure!(
+            old.reusable
+                && before.boot_id == proof.boot_id
+                && before.guest_identity != proof.guest_identity
+                && before.vm_pid == proof.vm_pid
+                && proof.generation == old.generation + 1
+                && proof.verification != before.verification,
+            "reset evidence mismatch"
+        );
+        ensure!(
+            db.execute(
+                "UPDATE agents SET phase='reset_verified' WHERE id=? AND phase='resetting'",
+                [&old.agent]
+            )? == 1,
+            "lease mismatch"
+        );
+    } else {
+        ensure!(
+            old.state == "preparing" && old.generation == 0 && proof.generation == 0,
+            "unexpected initial proof"
+        );
+    }
+    db.execute(
+        "UPDATE slots SET state='ready',proof=?,generation=?,agent=NULL,changed_ms=? WHERE id=?",
+        params![
+            serde_json::to_string(proof)?,
+            proof.generation,
+            now_ms(),
+            sid
+        ],
+    )?;
+    audit(
+        db,
+        if is_reset { "reset_ok" } else { "prepared" },
+        json!({"slot":sid,"agent":old.agent,"proof":proof}),
+    )
+}
+
+#[derive(Debug, Clone)]
+pub struct Assignment {
+    pub slot: Slot,
+    pub agent: String,
+    pub name: String,
+}
+
+pub fn check_budget(
+    db: &Connection,
+    owner: &str,
+    gid: &str,
+    names: &[String],
+    mib: u64,
+) -> Result<()> {
+    let g = group(db, owner, gid, true)?;
+    let (assigned, reserved) = usage(db, gid)?;
+    let n = names.len() as u64;
+    if reserved + n * mib > g["memory_mib"].as_u64().unwrap()
+        || assigned + n > g["cpu"].as_u64().unwrap()
+    {
+        return Err(Error::capacity().into());
+    }
+    for name in names {
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE gid=? AND name=? AND phase IN ('binding','leased','draining'))",
+            params![gid,name],|r|r.get::<_,bool>(0))?{
+            return Err(Error::conflict("agent name already in use").into())
+        }
+    }
+    Ok(())
+}
+pub fn freezing(db: &Connection, gid: &str) -> Result<u64> {
+    Ok(db.query_row(
+        "SELECT COUNT(*) FROM agents WHERE gid=? AND closed_ms>?",
+        params![gid, now_ms() - 100],
+        |r| r.get(0),
+    )?)
+}
+
+/// Called inside the same write transaction that authorizes and checks the batch.
+pub fn bind(
+    db: &Connection,
+    gid: &str,
+    batch: &str,
+    names: &[String],
+    candidates: &[(Slot, Option<u64>)],
+) -> Result<Vec<Assignment>> {
+    ensure!(names.len() == candidates.len(), "partial admission");
+    let mut bindings = Vec::new();
+    for (name, (s, cpu_start)) in names.iter().zip(candidates) {
+        let agent = id();
+        db.execute(
+            "INSERT INTO agents(id,gid,name,batch,phase) VALUES(?,?,?,?,'binding')",
+            params![agent, gid, name, batch],
+        )?;
+        let changed = db.execute(
+            "UPDATE slots SET state='binding',agent=?,charged_to=?,cpu_start=?,changed_ms=?
+          WHERE id=? AND state='ready' AND generation=? AND charged_to IS NULL AND agent IS NULL",
+            params![agent, gid, cpu_start, now_ms(), s.id, s.generation],
+        )?;
+        ensure!(changed == 1, "lost candidate");
+        pool_usage(db, s, *cpu_start)?;
+        audit(
+            db,
+            "bind",
+            json!({"group":gid,"batch":batch,"slot":s.id,"generation":s.generation,
+            "agent":agent,"cpu_start":cpu_start,"reserved_mib":s.reserved_mib}),
+        )?;
+        bindings.push(Assignment {
+            slot: s.clone(),
+            agent,
+            name: name.clone(),
+        });
+    }
+    Ok(bindings)
+}
+pub fn activate(
+    db: &Connection,
+    key: &Key,
+    gid: &str,
+    bindings: &[Assignment],
+    expires: i64,
+) -> Result<Response> {
+    group(db, &key.owner, gid, true)?;
+    let mut result = Vec::new();
+    for b in bindings {
+        ensure!(db.execute("UPDATE slots SET state='leased',changed_ms=? WHERE id=? AND state='binding' AND agent=? AND charged_to=?",
+            params![now_ms(),b.slot.id,b.agent,gid])?==1,"batch no longer binding");
+        db.execute(
+            "UPDATE agents SET phase='leased',expires_ms=? WHERE id=?",
+            params![expires, b.agent],
+        )?;
+        result.push(json!({"id":b.agent,"name":b.name,"batch":key.id,"expires_ms":expires}));
+    }
+    audit(
+        db,
+        "leased",
+        json!({"group":gid,"batch":key.id,"agents":result}),
+    )?;
+    let response = Response::Ok(json!({"agents":result}));
+    key.finish(db, &response)?;
+    Ok(response)
+}
+pub fn draining(db: &Connection, s: &Slot) -> Result<()> {
+    ensure!(db.execute("UPDATE slots SET state='draining',changed_ms=? WHERE id=? AND agent=? AND state IN ('binding','leased')",
+        params![now_ms(),s.id,s.agent])?==1,"stale release");
+    db.execute("UPDATE agents SET phase='draining' WHERE id=?", [&s.agent])?;
+    audit(
+        db,
+        "draining",
+        json!({"slot":s.id,"group":s.group,"agent":s.agent}),
+    )
+}
+
+fn settle(db: &Connection, s: &Slot, cpu: Option<u64>) -> Result<()> {
+    if let Some(gid) = &s.group {
+        let delta = s.cpu_start.zip(cpu).and_then(|(a, b)| b.checked_sub(a));
+        db.execute(
+            "UPDATE groups SET cpu_us=cpu_us+?,complete=complete AND ? WHERE id=?",
+            params![delta.unwrap_or_default(), delta.is_some(), gid],
+        )?;
+        db.execute(
+            "UPDATE agents SET closed_ms=? WHERE id=?",
+            params![now_ms(), s.agent],
+        )?;
+        audit(
+            db,
+            "revoked",
+            json!({"group":gid,"slot":s.id,"agent":s.agent,"cpu_us":delta,"cpu_end":cpu}),
+        )?;
+    }
+    Ok(())
+}
+pub fn revoked(db: &Connection, s: &Slot, cpu: Option<u64>) -> Result<()> {
+    ensure!(db.execute("UPDATE slots SET state='resetting',charged_to=NULL,cpu_start=NULL,pool_start=?,changed_ms=? WHERE id=? AND agent=?
+        AND state='draining' AND charged_to=?",params![cpu,now_ms(),s.id,s.agent,s.group])?==1,"invalid revoke");
+    settle(db, s, cpu)?;
+    db.execute("UPDATE agents SET phase='resetting' WHERE id=?", [&s.agent])?;
+    Ok(())
+}
+
+pub fn retire(db: &Connection, sid: &str) -> Result<()> {
+    let s = slot(db, sid)?;
+    if s.state != "retiring" {
+        db.execute(
+            "UPDATE slots SET state='retiring',changed_ms=? WHERE id=?",
+            params![now_ms(), sid],
+        )?;
+        if s.group.is_some() {
+            db.execute("UPDATE agents SET phase='draining' WHERE id=?", [&s.agent])?;
+        }
+        audit(
+            db,
+            "retiring",
+            json!({"slot":sid,"agent":s.agent,"group":s.group,"from":s.state}),
+        )?;
+    }
+    Ok(())
+}
+pub fn destroyed(db: &Connection, sid: &str, cpu: Option<u64>) -> Result<()> {
+    let s = slot(db, sid)?;
+    ensure!(s.state == "retiring", "teardown without retirement");
+    if s.group.is_none() {
+        pool_usage(db, &s, cpu)?;
+    }
+    settle(db, &s, cpu)?;
+    db.execute("DELETE FROM slots WHERE id=?", [sid])?;
+    db.execute("UPDATE agents SET phase='destroyed' WHERE id=?", [&s.agent])?;
+    audit(
+        db,
+        "destroyed",
+        json!({"slot":sid,"group":s.group,"agent":s.agent,"reserved_mib":s.reserved_mib}),
+    )
+}
+
+pub fn expires(db: &Connection, agent: &str) -> Result<i64> {
+    Ok(
+        db.query_row("SELECT expires_ms FROM agents WHERE id=?", [agent], |r| {
+            r.get(0)
+        })?,
+    )
+}
+
+pub fn current(db: &Connection, gid: &str, agent: &str) -> Result<Slot> {
+    let slot = find_lease(db, gid, agent)?;
+    if expires(db, agent)? <= now_ms() {
+        return Err(Error::stale().into());
+    }
+    Ok(slot)
+}
+
+pub fn stop_target(db: &Connection, owner: &str, gid: &str, agent: &str) -> Result<Option<Slot>> {
+    group(db, owner, gid, false)?;
+    let phase = db
+        .query_row(
+            "SELECT phase FROM agents WHERE id=? AND gid=?",
+            params![agent, gid],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .ok_or_else(Error::stale)?;
+    match phase.as_str() {
+        "leased" => Ok(Some(find_lease(db, gid, agent)?)),
+        "draining" | "binding" => Err(pending().into()),
+        _ => Ok(None),
+    }
+}
+pub fn pending() -> Error {
+    Error::new("CleanupPending", "release has not been confirmed")
+}
+
+pub fn start_delete(db: &Connection, owner: &str, gid: &str, force: bool) -> Result<()> {
+    let g = group(db, owner, gid, false)?;
+    if !force && usage(db, gid)?.0 > 0 {
+        return Err(Error::conflict("group has live agents").into());
+    }
+    if g["state"] == "open" {
+        db.execute("UPDATE groups SET state='deleting' WHERE id=?", [gid])?;
+        audit(db, "deleting", json!({"group":gid}))?;
+    }
+    Ok(())
+}
+
+pub fn finish_deletes(db: &Connection) -> Result<()> {
+    let mut stmt = db.prepare(
+        "SELECT id FROM groups WHERE state='deleting' AND NOT EXISTS
+        (SELECT 1 FROM slots WHERE charged_to=groups.id)",
+    )?;
+    let ids = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for gid in ids {
+        db.execute("DELETE FROM artifacts WHERE gid=?", [&gid])?;
+        db.execute("UPDATE groups SET state='deleted' WHERE id=?", [&gid])?;
+        audit(db, "deleted", json!({"group":gid}))?;
+    }
+    Ok(())
+}
+
+pub fn deleted(db: &Connection, owner: &str, gid: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM groups WHERE id=? AND owner=? AND state='deleted')",
+        params![gid, owner],
+        |r| r.get(0),
+    )?)
+}
+pub fn is_deleting(db: &Connection, gid: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT state='deleting' FROM groups WHERE id=?",
+        [gid],
+        |r| r.get(0),
+    )?)
+}
+
+pub fn print_audit(state: &Path, after: u64) -> Result<()> {
+    use std::io::Write;
+    let conn = Connection::open_with_flags(
+        state.join("ledger.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let mut stmt =
+        conn.prepare("SELECT seq,ts_ms,kind,details FROM audit WHERE seq>? ORDER BY seq")?;
+    let mut rows = stmt.query([after])?;
+    let mut out = std::io::stdout().lock();
+    while let Some(row) = rows.next()? {
+        let details: Value = serde_json::from_str(&row.get::<_, String>(3)?)?;
+        writeln!(
+            out,
+            "{}",
+            json!({"seq":row.get::<_,u64>(0)?,"ts_ms":row.get::<_,i64>(1)?,
+            "kind":row.get::<_,String>(2)?,"details":details})
+        )?;
+    }
+    Ok(())
+}
+
+fn pool_usage(db: &Connection, s: &Slot, cpu: Option<u64>) -> Result<()> {
+    let delta = s.pool_start.zip(cpu).and_then(|(a, b)| b.checked_sub(a));
+    audit(
+        db,
+        "pool_cpu",
+        json!({"slot":s.id,"cpu_start":s.pool_start,"cpu_end":cpu,"cpu_us":delta}),
+    )
+}
+
+/// An active batch and its success receipt are committed together. A previous
+/// writer without a receipt could not have authorized any user execution.
+pub fn fail_interrupted_admissions(db: &Connection) -> Result<()> {
+    let response = Response::Error(Error::new(
+        "IsolationUnavailable",
+        "uncommitted batch interrupted by restart",
+    ));
+    let count = db.execute(
+        "UPDATE requests SET reply=? WHERE admitting=1 AND reply IS NULL",
+        [serde_json::to_string(&response)?],
+    )?;
+    if count > 0 {
+        audit(db, "interrupted_admissions", json!({"count":count}))?;
+    }
+    Ok(())
+}

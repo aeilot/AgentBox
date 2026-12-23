@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/usr/bin
+mount -t devtmpfs -o nosuid,noexec devtmpfs /dev
+mount -t proc -o nosuid,noexec,nodev,hidepid=2 proc /proc
+mount -t sysfs -o nosuid,noexec,nodev,ro sysfs /sys
+mount -t tmpfs -o nosuid,nodev,size=48m,mode=1777 tmpfs /tmp
+mount -t tmpfs -o nosuid,nodev,size=128m,mode=0700 tmpfs /workspace
+chown 65534:65534 /workspace
+exec /usr/bin/python3 -IBS /agentbox/guest.py

@@ -1,0 +1,75 @@
+CREATE TABLE IF NOT EXISTS groups (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    name TEXT NOT NULL,
+    cpu INTEGER NOT NULL CHECK(cpu>0),
+    memory_mib INTEGER NOT NULL CHECK(memory_mib>0),
+    version INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','deleting','deleted')),
+    cpu_us INTEGER NOT NULL DEFAULT 0,
+    peak_bytes INTEGER NOT NULL DEFAULT 0,
+    complete INTEGER NOT NULL DEFAULT 1,
+    created_ms INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS group_names ON groups(owner, name) WHERE state <> 'deleted';
+CREATE TABLE IF NOT EXISTS artifacts (
+    gid TEXT NOT NULL REFERENCES groups(id),
+    name TEXT NOT NULL,
+    body BLOB NOT NULL,
+    PRIMARY KEY(gid, name)
+) STRICT;
+CREATE TABLE IF NOT EXISTS agents (
+    id TEXT PRIMARY KEY,
+    gid TEXT NOT NULL REFERENCES groups(id),
+    name TEXT NOT NULL,
+    batch TEXT NOT NULL,
+    phase TEXT NOT NULL CHECK(phase IN ('binding','leased','draining','resetting','reset_verified','destroyed')),
+    expires_ms INTEGER NOT NULL DEFAULT 0,
+    closed_ms INTEGER
+) STRICT;
+CREATE INDEX IF NOT EXISTS by_batch ON agents(gid, batch);
+CREATE UNIQUE INDEX IF NOT EXISTS live_name ON agents(gid,name)
+    WHERE phase IN ('binding','leased','draining');
+-- One row per physical reservation, retained until teardown is proven. charged_to
+-- changes at revoke confirmation. agent remains set until the reset report is final.
+CREATE TABLE IF NOT EXISTS slots (
+    id TEXT PRIMARY KEY,
+    state TEXT NOT NULL CHECK(state IN ('preparing','ready','binding','leased','draining','resetting','retiring')),
+    charged_to TEXT REFERENCES groups(id),
+    agent TEXT UNIQUE REFERENCES agents(id),
+    reusable INTEGER NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 0,
+    proof TEXT,
+    cpu_start INTEGER,
+    pool_start INTEGER DEFAULT 0,
+    reserved_mib INTEGER NOT NULL,
+    policy TEXT NOT NULL,
+    changed_ms INTEGER NOT NULL,
+    CHECK (charged_to IS NULL OR agent IS NOT NULL),
+    CHECK (state NOT IN ('binding','leased','draining') OR charged_to IS NOT NULL),
+    CHECK (state NOT IN ('ready','preparing') OR (agent IS NULL AND charged_to IS NULL))
+) STRICT;
+CREATE INDEX IF NOT EXISTS slots_group ON slots(charged_to);
+CREATE TABLE IF NOT EXISTS requests (
+    owner TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    key TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    admitting INTEGER NOT NULL CHECK (admitting IN (0,1)),
+    reply TEXT,
+    created_ms INTEGER NOT NULL,
+    PRIMARY KEY(owner,scope,key)
+) STRICT;
+CREATE TABLE IF NOT EXISTS audit (
+    seq INTEGER PRIMARY KEY,
+    ts_ms INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    details TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS supervisor (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    cgroup TEXT NOT NULL,
+    boot TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS live_agent ON agents(gid, phase, closed_ms);
+PRAGMA user_version = 1;

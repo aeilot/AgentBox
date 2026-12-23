@@ -1,0 +1,196 @@
+"""Pure Python contract tests. Integration suites in this directory cover real guest execution."""
+
+import asyncio
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python"))
+
+from agentbox import AgentBoxError, Execution  # noqa: E402
+from agentbox.group import memory_mib  # noqa: E402
+from agentbox.orchestration import _frames, _source, bind  # noqa: E402
+from agentbox.transport import MAX_FRAME, encode_frame, receive  # noqa: E402
+
+
+class Writer:
+    def __init__(self):
+        self.data = bytearray()
+        self.closed = False
+
+    def write(self, data):
+        self.data.extend(data)
+
+    def close(self):
+        self.closed = True
+
+    def is_closing(self):
+        return self.closed
+
+    async def drain(self):
+        pass
+
+    async def wait_closed(self):
+        pass
+
+
+class Transport(unittest.IsolatedAsyncioTestCase):
+    def test_memory(self):
+        for value in [0, -5, "512MB", "1.5GiB", False]:
+            with self.assertRaises(ValueError):
+                memory_mib(value)
+        self.assertEqual(memory_mib("2GiB"), 2048)
+        self.assertEqual(memory_mib(512), 512)
+
+    async def test_frame_limit_and_missing_newline(self):
+        with self.assertRaises(AgentBoxError):
+            encode_frame({"bad": "z" * MAX_FRAME})
+        reader = asyncio.StreamReader()
+        reader.feed_data(b'{"ok":{}}')
+        reader.feed_eof()
+        with self.assertRaises(AgentBoxError) as error:
+            await receive(reader)
+        self.assertEqual(error.exception.code, "OutcomeUnknown")
+
+    async def test_concurrent_collection_and_stream_closure(self):
+        reader, writer = asyncio.StreamReader(), Writer()
+        stream = Execution("test", reader, writer)
+        await stream.write(b"a\x00")
+        await stream.close_stdin()
+        self.assertEqual(writer.data, b'{"op":"stdin","data":"YQA="}\n{"op":"eof"}\n')
+        with self.assertRaises(AgentBoxError):
+            await stream.write(b"late")
+        for frame in (
+            dict(event="stdout", data="AP8="),
+            dict(event="stderr", data="YQ=="),
+            dict(event="exit", code=19),
+        ):
+            reader.feed_data(encode_frame(frame))
+        reader.feed_eof()
+        result = await stream.collect()
+        self.assertEqual((result.stdout, result.stderr, result.code), (b"\0\xff", b"a", 19))
+        self.assertTrue(writer.closed)
+
+    async def test_incomplete_output(self):
+        for data in [
+            b"",
+            b'{"event":"stdout","data":"YQ=="}\n',
+            b'{"event":"stdout","data":"???"}\n',
+        ]:
+            reader = asyncio.StreamReader()
+            reader.feed_data(data)
+            reader.feed_eof()
+            stream = Execution("test", reader, Writer())
+            with self.assertRaises(AgentBoxError) as error:
+                await stream.wait()
+            self.assertEqual(error.exception.code, "OutcomeUnknown")
+            with self.assertRaises(AgentBoxError):
+                await stream.stdout.read()
+
+
+async def blocks(parts):
+    for part in parts:
+        yield part
+
+
+class Routing(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.agents = [
+            SimpleNamespace(
+                group=SimpleNamespace(id="a"),
+                id=name,
+                batch_id="batch",
+                name=name,
+                stop=AsyncMock(),
+            )
+            for name in ("coder", "reviewer", "tester")
+        ]
+        self.p = bind(
+            self.agents,
+            requests={("coder", "reviewer"), ("reviewer", "tester")},
+            events={("coder", "done"): ("reviewer", "tester")},
+        )
+        for role in self.p.roles:
+            role._ready.set()
+            role._handler = True
+            role._send = AsyncMock()
+        self.coder, self.reviewer, self.tester = self.p.roles
+
+    async def test_fragments_and_malformed_frames(self):
+        frames = [f async for f in _frames(blocks([b'{"ki', b'nd":"ready"}\n']))]
+        self.assertEqual(frames, [{"kind": "ready"}])
+        for line in [
+            b'{"kind":"ready"}',
+            b'{"kind":"bad","kind":"ready"}\n',
+            b'{"kind":"publish","data":NaN}\n',
+            b"a" * 131073,
+            b"[]\n",
+        ]:
+            with self.assertRaises(ValueError):
+                _ = [f async for f in _frames(blocks([line]))]
+
+    def test_batch_and_closure(self):
+        self.agents[-1].batch_id = "other"
+        with self.assertRaises(ValueError):
+            bind(self.agents, requests=set(), events={})
+        captured = 42
+
+        def handler():
+            return captured
+
+        with self.assertRaises(TypeError):
+            _source(handler)
+
+    async def test_no_guest_selected_sender_or_route(self):
+        async with self.p:
+            with self.assertRaises(PermissionError):
+                await self.p.route(self.coder, dict(kind="request", target="tester", data={}))
+            with self.assertRaises(PermissionError):
+                await self.p.route(self.reviewer, dict(kind="publish", name="done", data={}))
+            with self.assertRaises(ValueError):
+                await self.p.route(
+                    self.coder, dict(kind="request", target="reviewer", sender="other", data={})
+                )
+            await self.p.route(self.coder, dict(kind="request", target="reviewer", data={}))
+            request = self.reviewer._send.await_args.kwargs
+            self.assertEqual(request["sender"], "coder")
+            reply = dict(kind="response", id=request["id"], data={"ok": True})
+            with self.assertRaises(PermissionError):
+                await self.p.route(self.tester, reply)
+            await self.p.route(self.reviewer, reply)
+            with self.assertRaises(PermissionError):
+                await self.p.route(self.reviewer, reply)
+            await self.p.route(self.coder, dict(kind="publish", name="done", data={"ok": True}))
+            self.assertEqual(await self.p.outcome("coder", "done"), {"ok": True})
+            with self.assertRaises(PermissionError):
+                await self.p.route(self.coder, dict(kind="publish", name="done", data={}))
+        for agent in self.agents:
+            agent.stop.assert_awaited_once()
+
+    async def test_timeout_and_cancel_cleanup(self):
+        self.p._timeout = 0.01
+        with self.assertRaises(TimeoutError):
+            async with self.p:
+                await self.p.route(self.coder, dict(kind="request", target="reviewer", data={}))
+                await self.p.outcome("coder", "done", timeout_s=1)
+        for agent in self.agents:
+            agent.stop.assert_awaited_once()
+
+    async def test_cancellation_revokes_every_role(self):
+        async def action():
+            async with self.p:
+                await asyncio.Event().wait()
+
+        pending = asyncio.create_task(action())
+        await asyncio.sleep(0)
+        pending.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await pending
+        for agent in self.agents:
+            agent.stop.assert_awaited_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,343 @@
+//! One request per connection. Exec keeps that connection for framed binary I/O.
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::fmt;
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
+
+pub const VERSION: u8 = 1;
+pub const MAX_FRAME: usize = 256 * 1024;
+pub const MAX_CHUNK: usize = 16384;
+pub const MAX_ARTIFACT: usize = 128 * 1024;
+pub const MAX_COMMAND: usize = 64 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Error {
+    pub code: String,
+    pub message: String,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    pub fn new(code: &str, msg: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: msg.into(),
+        }
+    }
+    pub fn invalid(msg: impl Into<String>) -> Self {
+        Self::new("InvalidInput", msg)
+    }
+    pub fn internal() -> Self {
+        Self::new("Internal", "internal operation failed")
+    }
+    pub fn unknown() -> Self {
+        Self::new(
+            "OutcomeUnknown",
+            "request outcome unavailable, reconcile before retrying",
+        )
+    }
+    pub fn stale() -> Self {
+        Self::new("StaleLease", "lease is no longer active")
+    }
+    pub fn denied() -> Self {
+        Self::new("PermissionDenied", "access denied")
+    }
+    pub fn not_found() -> Self {
+        Self::new("NotFound", "resource not found")
+    }
+    pub fn capacity() -> Self {
+        Self::new("CapacityExceeded", "resource limit exceeded")
+    }
+    pub fn conflict(msg: impl Into<String>) -> Self {
+        Self::new("Conflict", msg)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+impl std::error::Error for Error {}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Reuse {
+    #[default]
+    None,
+    Global,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Warm {
+    #[default]
+    Prefer,
+    Required,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    pub image: String,
+    pub isolation: String,
+    pub sharing: String,
+    pub network: String,
+    pub vcpus: u32,
+    pub guest_memory_mib: u32,
+    #[serde(default)]
+    pub reuse: Reuse,
+}
+
+impl Profile {
+    pub fn microvm(image: impl Into<String>) -> Self {
+        Self {
+            image: image.into(),
+            isolation: "microvm".into(),
+            sharing: "exclusive".into(),
+            network: "none".into(),
+            vcpus: 1,
+            guest_memory_mib: 512,
+            reuse: Reuse::None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub v: u8,
+    pub token: String,
+    pub id: Option<String>,
+    pub command: Command,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Info,
+    Create {
+        name: String,
+        cpu: u32,
+        memory_mib: u64,
+    },
+    Open {
+        group: String,
+    },
+    Groups,
+    Stats {
+        group: String,
+    },
+    Agents {
+        group: String,
+    },
+    Resize {
+        group: String,
+        version: u64,
+        cpu: Option<u32>,
+        memory_mib: Option<u64>,
+    },
+    Delete {
+        group: String,
+        #[serde(default)]
+        force: bool,
+    },
+    Prewarm {
+        group: String,
+        profile: Profile,
+        count: u32,
+    },
+    Spawn {
+        group: String,
+        profile: Profile,
+        names: Vec<String>,
+        warm: Warm,
+        lease_s: u32,
+        timeout_s: u32,
+    },
+    Stop {
+        group: String,
+        agent: String,
+    },
+    Reclaimed {
+        group: String,
+        batch: String,
+        timeout_s: u32,
+    },
+    Exec {
+        group: String,
+        agent: String,
+        argv: Vec<String>,
+        timeout_s: u32,
+    },
+    Put {
+        group: String,
+        key: String,
+        data: String,
+    },
+    Get {
+        group: String,
+        key: String,
+    },
+}
+
+impl Command {
+    pub fn readonly(&self) -> bool {
+        matches!(
+            self,
+            Self::Info
+                | Self::Groups
+                | Self::Open { .. }
+                | Self::Stats { .. }
+                | Self::Agents { .. }
+                | Self::Reclaimed { .. }
+                | Self::Get { .. }
+        )
+    }
+    pub fn scope(&self) -> &str {
+        match self {
+            Self::Create { .. } | Self::Groups | Self::Info => "",
+            Self::Delete { group, .. }
+            | Self::Resize { group, .. }
+            | Self::Prewarm { group, .. }
+            | Self::Spawn { group, .. }
+            | Self::Open { group }
+            | Self::Stats { group }
+            | Self::Agents { group }
+            | Self::Reclaimed { group, .. }
+            | Self::Get { group, .. }
+            | Self::Put { group, .. } => group,
+            Self::Stop { agent, .. } | Self::Exec { agent, .. } => agent,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Response {
+    Ok(Value),
+    Error(Error),
+}
+
+impl Response {
+    pub fn result(self) -> Result<Value> {
+        match self {
+            Self::Ok(value) => Ok(value),
+            Self::Error(error) => Err(error),
+        }
+    }
+}
+
+impl From<Result<Value>> for Response {
+    fn from(result: Result<Value>) -> Self {
+        match result {
+            Ok(value) => Self::Ok(value),
+            Err(error) => Self::Error(error),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Input {
+    Stdin { data: String },
+    Eof,
+    Cancel,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Event {
+    Stdout { data: String },
+    Stderr { data: String },
+    Exit { code: i32 },
+    Failed { error: Error },
+}
+
+/// The buffer lives outside the future so cancellation in select! preserves partial frames.
+#[derive(Default)]
+pub struct Decoder {
+    partial: Vec<u8>,
+}
+
+impl Decoder {
+    pub async fn receive<T: DeserializeOwned>(
+        &mut self,
+        reader: &mut (impl AsyncBufRead + Unpin),
+    ) -> Result<T> {
+        loop {
+            let buf = reader.fill_buf().await.map_err(|_| Error::unknown())?;
+            if buf.is_empty() {
+                return Err(Error::unknown());
+            }
+            let end = buf.iter().position(|&c| c == b'\n');
+            let n = end.unwrap_or(buf.len());
+            if self.partial.len() + n > MAX_FRAME {
+                return Err(Error::invalid("frame too large"));
+            }
+            self.partial.extend_from_slice(&buf[..n]);
+            reader.consume(n + usize::from(end.is_some()));
+            if end.is_some() {
+                let value = serde_json::from_slice(&self.partial)
+                    .map_err(|_| Error::invalid("invalid protocol frame"));
+                self.partial.clear();
+                return value;
+            }
+        }
+    }
+}
+pub async fn send<W: AsyncWrite + Unpin, T: Serialize>(writer: &mut W, message: &T) -> Result<()> {
+    let mut frame = serde_json::to_vec(message).map_err(|_| Error::internal())?;
+    if frame.len() > MAX_FRAME {
+        return Err(Error::invalid("frame too large"));
+    }
+    frame.push(b'\n');
+    writer.write_all(&frame).await.map_err(|_| Error::unknown())
+}
+
+pub fn id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{BufReader, duplex};
+    #[tokio::test]
+    async fn bounded_and_cancellation_safe() {
+        let (mut tx, rx) = duplex(256);
+        let mut reader = BufReader::new(rx);
+        let mut decoder = Decoder::default();
+        tx.write_all(b"{\"v\":").await.unwrap();
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(10),
+                decoder.receive::<Value>(&mut reader)
+            )
+            .await
+            .is_err()
+        );
+        tx.write_all(b"1}\n2\n").await.unwrap();
+        assert_eq!(decoder.receive::<Value>(&mut reader).await.unwrap()["v"], 1);
+        assert_eq!(decoder.receive::<i32>(&mut reader).await.unwrap(), 2);
+        let data = vec![b'x'; MAX_FRAME + 1];
+        assert_eq!(
+            decoder
+                .receive::<Value>(&mut data.as_slice())
+                .await
+                .unwrap_err()
+                .code,
+            "InvalidInput"
+        );
+    }
+    #[test]
+    fn no_unknown_fields() {
+        assert!(
+            serde_json::from_str::<Command>(
+                r#"{"op":"exec","group":"g","agent":"a","argv":["id"],"timeout_s":10,"host":true}"#
+            )
+            .is_err()
+        );
+    }
+}

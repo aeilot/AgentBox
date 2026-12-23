@@ -1,0 +1,152 @@
+"""Dedicated temporary service for real-VM integration tests. No production state is used."""
+
+import argparse
+import json
+import os
+import platform
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SDK = ROOT / "sdk/python"
+sys.path.insert(0, str(SDK))
+from agentbox import AgentBoxError, Client, Group  # noqa: E402
+
+__all__ = ["AgentBoxError", "Client", "Group", "Host", "ROOT", "options"]
+
+
+def options():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--arch", default={"arm64": "aarch64"}.get(platform.machine(), platform.machine())
+    )
+    parser.add_argument("--daemon", type=Path, default=ROOT / "target/debug/agentboxd")
+    parser.add_argument("--accel", choices=["kvm", "hvf", "tcg"], default="kvm")
+    parser.add_argument("--dev", action="store_true")
+    parser.add_argument("--cgroup-root", type=Path)
+    parser.add_argument("--image-dir", type=Path)
+    parser.add_argument("--pipeline", type=Path, default=ROOT / "examples/ai_pipeline.py")
+    parser.add_argument("--rounds", type=int, default=20, help="only for soak.py")
+    return parser.parse_args()
+
+
+class Host:
+    def __init__(self, args, slots=3, pool=True):
+        self.temp = tempfile.TemporaryDirectory(dir="/tmp", prefix="abx-")
+        self.root = Path(self.temp.name)
+        self.db = self.root / "s"
+        self.socket = self.root / "api"
+        self.daemon = args.daemon
+        self.image_dir = args.image_dir or ROOT / ".build" / args.arch
+        self.digest = (self.image_dir / "digest").read_text().strip()
+        self.proc = None
+        self.args = [
+            self.daemon,
+            "serve",
+            "--state-dir",
+            self.db,
+            "--socket",
+            self.socket,
+            "--arch",
+            args.arch,
+            "--image-dir",
+            self.image_dir,
+            "--image-digest",
+            self.digest,
+            "--accel",
+            args.accel,
+            "--max-slots",
+            str(slots),
+            "--host-memory-mib",
+            str(slots * 768),
+        ]
+        if args.cgroup_root:
+            self.args += ["--cgroup-root", args.cgroup_root]
+        if args.dev:
+            self.args += ["--dev"]
+        if pool:
+            self.args += ["--allow-snapshot-reuse"]
+        self.profile = dict(
+            image=self.digest,
+            reuse="global",
+            isolation="microvm",
+            sharing="exclusive",
+            guest_memory="512MiB",
+            network="none",
+            vcpus=1,
+        )
+
+    def provision(self, name, allow=True):
+        subprocess.run(
+            [
+                self.daemon,
+                "provision",
+                "--state-dir",
+                self.db,
+                "--principal",
+                name,
+                "--out",
+                self.root / name,
+            ]
+            + (["--global"] if allow else []),
+            check=True,
+        )
+        return self.client(name)
+
+    def client(self, name):
+        return Client(self.socket, (self.root / name).read_text().strip())
+
+    def env(self, name):
+        return {
+            **os.environ,
+            "AGENTBOX_TOKEN_FILE": str(self.root / name),
+            "AGENTBOX_SOCKET": str(self.socket),
+            "PYTHONPATH": str(SDK),
+            "AGENTBOX_IMAGE_DIGEST": self.digest,
+            "AGENTBOX_GROUP_MEMORY": "2304MiB",
+        }
+
+    def start(self):
+        self.proc = subprocess.Popen(self.args)
+        until = time.monotonic() + 30
+        while time.monotonic() < until and self.proc.poll() is None:
+            with socket.socket(socket.AF_UNIX) as sock:
+                try:
+                    sock.connect(str(self.socket))
+                    return
+                except (FileNotFoundError, ConnectionRefusedError):
+                    time.sleep(0.03)
+        raise RuntimeError(f"server unavailable ({self.proc.poll()})")
+
+    def crash(self):
+        self.proc.send_signal(signal.SIGKILL)
+        self.proc.wait(10)
+
+    def inspect(self):
+        return json.loads(subprocess.check_output([self.daemon, "inspect", "--state-dir", self.db]))
+
+    def audit(self):
+        data = subprocess.check_output([self.daemon, "audit", "--state-dir", self.db])
+        return [json.loads(row) for row in data.splitlines()]
+
+    def __enter__(self):
+        try:
+            self.start()
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            if self.proc.wait(30) != 0 and exc is None:
+                raise AssertionError("daemon did not finish cleanup")
+        if self.db.exists() and any((self.db / "slots").glob("*")):
+            raise AssertionError("unconfirmed slot teardown")
+        self.temp.cleanup()

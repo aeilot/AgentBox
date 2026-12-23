@@ -1,0 +1,252 @@
+//! Reconciliation and VM lifecycle. Never hold a ledger transaction over an await.
+use crate::{
+    config::Config,
+    host, now_ms,
+    shim::Control,
+    store::{self, Slot, Store},
+};
+use anyhow::{Result, ensure};
+use rusqlite::OptionalExtension;
+use serde_json::json;
+use std::{fs, sync::Arc, time::Duration};
+use tokio::{
+    sync::Notify,
+    task::JoinSet,
+    time::{sleep, timeout},
+};
+
+pub struct Runtime {
+    pub cfg: Config,
+    pub db: Store,
+    pub changed: Notify,
+    pub queue: super::admission::Queue,
+}
+
+impl Runtime {
+    pub fn open(cfg: Config) -> Result<Arc<Self>> {
+        let db = Store::open(&cfg.state.join("ledger.sqlite"))?;
+        let root = cfg
+            .cgroup
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let boot = host::boot_id()?;
+        db.write(|db| {
+            store::fail_interrupted_admissions(db)?;
+            let previous = db
+                .query_row("SELECT cgroup,boot FROM supervisor", [], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .optional()?;
+            if let Some((old, old_boot)) = previous {
+                let slots = store::slots(db)?;
+                ensure!(
+                    old == root || slots.is_empty(),
+                    "cannot change cgroup root with outstanding reservations"
+                );
+                if old_boot != boot {
+                    for slot in slots {
+                        store::retire(db, &slot.id)?;
+                    }
+                }
+            }
+            db.execute(
+                "INSERT OR REPLACE INTO supervisor VALUES(1,?,?)",
+                [&root, &boot],
+            )?;
+            store::audit(
+                db,
+                "start",
+                json!({"boot":boot,"policy":cfg.policy,"image":cfg.image.digest,
+                "hardened":cfg.image.hardened,"capacity":cfg.slots,"slot_mib":cfg.slot_mib}),
+            )
+        })?;
+        Ok(Arc::new(Self {
+            cfg,
+            db,
+            changed: Notify::new(),
+            queue: Default::default(),
+        }))
+    }
+
+    /// Compare the entire handover identity. An old watchdog cannot invalidate
+    /// an instance that was revoked, verified and leased again during its RPC.
+    pub fn retire_if_current(&self, old: &Slot, why: &str) -> Result<()> {
+        self.db.write(|db| {
+            let Ok(now) = store::slot(db, &old.id) else {
+                return Ok(());
+            };
+            if now.state == old.state && now.agent == old.agent && now.generation == old.generation
+            {
+                store::audit(
+                    db,
+                    "quarantine",
+                    json!({"slot":old.id,"generation":old.generation,"reason":why}),
+                )?;
+                store::retire(db, &old.id)?;
+            }
+            Ok(())
+        })?;
+        self.changed.notify_waiters();
+        Ok(())
+    }
+
+    pub fn prepare(self: &Arc<Self>, slot: Slot) {
+        let runtime = Arc::clone(self);
+        tokio::spawn(async move {
+            let start = async {
+                let proof = timeout(Duration::from_secs(55), runtime.cfg.boot(&slot)).await??;
+                runtime.db.write(|db| store::ready(db, &slot.id, &proof))
+            }
+            .await;
+            if let Err(error) = start {
+                let log = fs::read_to_string(runtime.cfg.slot_dir(&slot).join("worker.log"))
+                    .unwrap_or_default();
+                eprintln!(
+                    "slot {} boot: {error:#} {}",
+                    slot.id,
+                    log.chars().take(1000).collect::<String>()
+                );
+                if let Err(e) = runtime.retire_if_current(&slot, "boot_failed") {
+                    eprintln!("boot cleanup: {e:#}");
+                }
+            }
+            runtime.changed.notify_waiters();
+        });
+    }
+
+    pub fn release(self: &Arc<Self>, slot: Slot) {
+        let runtime = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Err(e) = runtime.drain(&slot).await {
+                eprintln!("drain {}: {e:#}", slot.id);
+                if let Err(e) = runtime.retire_if_current(&slot, "drain_unconfirmed") {
+                    eprintln!("drain cleanup: {e:#}");
+                }
+            }
+        });
+    }
+
+    async fn drain(&self, slot: &Slot) -> Result<()> {
+        let agent = slot
+            .agent
+            .clone()
+            .ok_or_else(agentbox::protocol::Error::stale)?;
+        let s = self
+            .cfg
+            .rpc(
+                slot,
+                Control::Drain {
+                    lease: agent.clone(),
+                },
+            )
+            .await?;
+        self.cfg
+            .validate_status(slot, &s, "drained", Some(&agent))?;
+        ensure!(s.until_ms.is_none(), "retained lease cutoff");
+        let cpu = self.cfg.cpu(slot)?;
+        let resetting = self.db.write(|db| {
+            store::revoked(db, slot, cpu)?;
+            store::slot(db, &slot.id)
+        })?;
+        self.changed.notify_waiters();
+        if !slot.reusable || !self.cfg.pool {
+            return self.retire_if_current(&resetting, "single_use");
+        }
+        let result = async {
+            let mut s = self
+                .cfg
+                .rpc(
+                    slot,
+                    Control::Reset {
+                        generation: slot.generation,
+                    },
+                )
+                .await?;
+            ensure!(
+                s.phase == "ready" && s.lease.is_none() && s.until_ms.is_none(),
+                "incomplete reset"
+            );
+            self.cfg.check_members(&resetting, &s)?;
+            // A second, independent query must still report this verified generation.
+            let proof = s.proof;
+            s = self.cfg.rpc(slot, Control::Status).await?;
+            ensure!(
+                s.proof == proof && s.phase == "ready" && s.lease.is_none(),
+                "reset report changed"
+            );
+            self.db.write(|db| store::ready(db, &slot.id, &proof))
+        }
+        .await;
+        if let Err(e) = result {
+            eprintln!("reset {}: {e:#}", slot.id);
+            self.retire_if_current(&resetting, "reset_failed")?;
+        }
+        self.changed.notify_waiters();
+        Ok(())
+    }
+
+    async fn validate_live(&self, slot: &Slot) -> Result<()> {
+        let due = self.db.read(|db| match &slot.agent {
+            Some(agent) => Ok(Some(store::expires(db, agent)?)),
+            None => Ok(None),
+        })?;
+        ensure!(due.is_none_or(|ms| ms > now_ms()), "lease deadline");
+        let s = self.cfg.rpc(slot, Control::Status).await?;
+        self.cfg
+            .validate_status(slot, &s, &slot.state, slot.agent.as_deref())?;
+        ensure!(due == s.until_ms, "lease deadline mismatch");
+        Ok(())
+    }
+    async fn inspect(&self, slot: Slot, startup: bool) -> Result<()> {
+        let age_ms = now_ms().saturating_sub(slot.changed_ms);
+        match slot.state.as_str() {
+            "retiring" => {
+                let cpu = self.cfg.teardown(&slot).await?;
+                self.db.write(|db| store::destroyed(db, &slot.id, cpu))?;
+                self.changed.notify_waiters();
+            }
+            "ready" | "leased" => {
+                let deleting = if let Some(g) = slot.group.as_ref() {
+                    self.db.read(|db| store::is_deleting(db, g))?
+                } else {
+                    false
+                };
+                if deleting {
+                    self.retire_if_current(&slot, "delete_in_progress")?;
+                } else if self.validate_live(&slot).await.is_err() {
+                    self.retire_if_current(&slot, "reconciliation")?;
+                }
+            }
+            _ if startup || age_ms > 75000 => {
+                self.retire_if_current(&slot, "incomplete_transition")?
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+    pub async fn reconcile(self: &Arc<Self>, startup: bool) -> Result<()> {
+        let mut workers = JoinSet::new();
+        for slot in self.db.read(store::slots)? {
+            let runtime = Arc::clone(self);
+            workers.spawn(async move { runtime.inspect(slot, startup).await });
+        }
+        while let Some(result) = workers.join_next().await {
+            if let Err(e) = result? {
+                eprintln!("reconciliation: {e:#}");
+            }
+        }
+        self.db.write(store::finish_deletes)?;
+        self.sample_active()?;
+        self.changed.notify_waiters();
+        Ok(())
+    }
+    pub async fn supervise(self: Arc<Self>) {
+        loop {
+            if let Err(e) = self.reconcile(false).await {
+                eprintln!("supervision: {e:#}");
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+    }
+}

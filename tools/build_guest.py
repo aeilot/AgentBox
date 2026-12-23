@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Build a diskless Linux guest without executing package scripts or needing root."""
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+import platform
+import stat
+import struct
+import subprocess
+import tarfile
+import tempfile
+import zlib
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
+GUEST = ROOT / "guest"
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def fetch(cache, release, arch, name, checksum, offline=False, repository="main"):
+    cache.mkdir(parents=True, exist_ok=True)
+    target = cache / name
+    if not target.exists():
+        if offline:
+            raise SystemExit(f"Missing cached package {target}")
+        url = f"https://dl-cdn.alpinelinux.org/alpine/{release}/{repository}/{arch}/{name}"
+        with tempfile.NamedTemporaryFile(dir=cache) as tmp:
+            subprocess.run(
+                [
+                    "curl",
+                    "-fsSL",
+                    "--proto",
+                    "=https",
+                    "--retry",
+                    "3",
+                    "--max-time",
+                    "180",
+                    "-o",
+                    tmp.name,
+                    url,
+                ],
+                check=True,
+            )
+            data = tmp.read()
+            if digest(data) != checksum:
+                raise SystemExit(f"Unexpected package digest for {name}")
+            target.write_bytes(data)
+    data = target.read_bytes()
+    if digest(data) != checksum:
+        raise SystemExit(f"Cache verification failed for {target}")
+    return data
+
+
+class Archive:
+    """Assemble newc entries in memory. Symlinks are never followed on the host."""
+
+    def __init__(self):
+        self.entries = {}
+
+    def add(self, path, data=b"", mode=stat.S_IFREG | 0o644):
+        name = PurePosixPath(path)
+        if name.is_absolute() or ".." in name.parts or not name.parts:
+            raise ValueError(f"invalid archive name {path}")
+        for parent in name.parents:
+            if parent.parts:
+                self.entries.setdefault(str(parent), (stat.S_IFDIR | 0o755, b""))
+        self.entries[str(name)] = (mode, data)
+
+    def symlink(self, path, dest):
+        self.add(path, dest.encode(), stat.S_IFLNK | 0o777)
+
+    def add_apk(self, data, include):
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            for item in archive:
+                if not include(item.name):
+                    continue
+                if item.issym():
+                    self.symlink(item.name, item.linkname)
+                elif item.isfile() or item.islnk():
+                    self.add(
+                        item.name,
+                        archive.extractfile(item).read(),
+                        stat.S_IFREG | (item.mode & 0o755),
+                    )
+
+    def pack(self):
+        output = io.BytesIO()
+        items = sorted(self.entries.items()) + [("TRAILER!!!", (0, b""))]
+        for ino, (name, (mode, data)) in enumerate(items, 1):
+            name = name.encode() + b"\0"
+            fields = (ino, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name), 0)
+            output.write(b"070701" + b"".join(f"{n:08x}".encode() for n in fields))
+            for part in (name, data):
+                output.write(part)
+                output.write(bytes(-output.tell() % 4))
+        compressed = io.BytesIO()
+        with gzip.GzipFile(fileobj=compressed, mode="wb", mtime=0, compresslevel=6) as gz:
+            gz.write(output.getvalue())
+        return compressed.getvalue()
+
+
+def kernel_image(apk, arch):
+    with tarfile.open(fileobj=io.BytesIO(apk), mode="r:gz") as archive:
+        image = archive.extractfile("boot/vmlinuz-virt").read()
+    if arch == "aarch64":
+        # Linux EFI zboot embeds the raw arm64 Image as a compressed payload.
+        if image[4:8] == b"zimg" and image[24:28] == b"gzip":
+            offset, length = struct.unpack_from("<II", image, 8)
+            image = zlib.decompress(image[offset : offset + length], 31)
+        if image[56:60] != b"ARM\x64":
+            raise ValueError("unsupported ARM kernel")
+    elif image[514:518] != b"HdrS":
+        raise ValueError("invalid x86 bzImage")
+    return image
+
+
+def base_guest(arch, cache, offline=False):
+    lock = json.loads((GUEST / "packages.lock.json").read_text())
+    fs = Archive()
+    for pkg, checksum in lock[arch].items():
+        data = fetch(cache, lock["release"], arch, pkg, checksum, offline)
+        if pkg.startswith("linux-virt-"):
+            kernel = kernel_image(data, arch)
+            continue
+        fs.add_apk(
+            data,
+            lambda path: (
+                path.startswith(
+                    ("lib/", "usr/lib/", "usr/bin/python", "bin/busybox", "etc/terminfo/")
+                )
+                and "__pycache__" not in path
+                and not path.endswith((".a", ".pyc"))
+            ),
+        )
+    for directory in ["dev", "sys", "proc", "run", "tmp", "workspace"]:
+        fs.add(directory, mode=stat.S_IFDIR | 0o755)
+    for applet in (
+        "ash sh cat chmod cp date dd echo env false grep head id kill ln ls "
+        "mkdir mv od printf ps pwd rm sed sha256sum sleep sort stat tail tar "
+        "test touch tr true uname wc whoami yes mount chown"
+    ).split():
+        fs.symlink("bin/" + applet, "busybox")
+    fs.add(
+        "etc/passwd",
+        b"root:x:0:0:root:/root:/bin/sh\nagent:x:65534:65534:agent:/workspace:/bin/sh\n",
+    )
+    fs.add("etc/group", b"root:x:0:\nagent:x:65534:\n")
+    return fs, kernel
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--arch",
+        choices=["aarch64", "x86_64"],
+        default={"arm64": "aarch64"}.get(platform.machine(), platform.machine()),
+    )
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--cache", type=Path, default=ROOT / ".build/downloads")
+    parser.add_argument("--offline", action="store_true")
+    args = parser.parse_args()
+    out = args.output or ROOT / ".build" / args.arch
+    out.mkdir(parents=True, exist_ok=True)
+    fs, kernel = base_guest(args.arch, args.cache / args.arch, args.offline)
+    fs.add("init", (GUEST / "init").read_bytes(), stat.S_IFREG | 0o755)
+    fs.add("agentbox/guest.py", (GUEST / "guest.py").read_bytes())
+    fs.add("agentbox/agentbox_guest.py", (GUEST / "agentbox_guest.py").read_bytes())
+    initrd = fs.pack()
+    image_id = "sha256:" + digest((digest(kernel) + ":" + digest(initrd)).encode())
+    artifacts = {"kernel": kernel, "initrd.gz": initrd, "digest": (image_id + "\n").encode()}
+    for name, data in artifacts.items():
+        with tempfile.NamedTemporaryFile(dir=out, delete=False) as tmp:
+            tmp.write(data)
+        os.replace(tmp.name, out / name)
+    print(image_id)
+
+
+if __name__ == "__main__":
+    main()

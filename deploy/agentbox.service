@@ -1,0 +1,48 @@
+[Unit]
+Description=AgentBox local microVM runtime
+After=local-fs.target
+ConditionPathExists=/dev/kvm
+
+[Service]
+Type=exec
+User=agentbox
+Group=agentbox-clients
+SupplementaryGroups=kvm
+Delegate=cpu memory pids
+DelegateSubgroup=control
+StateDirectory=agentbox
+StateDirectoryMode=0700
+RuntimeDirectory=agentbox
+RuntimeDirectoryMode=0750
+UMask=0077
+Environment=AGENTBOX_POOL_FLAG=
+EnvironmentFile=/etc/agentbox/host.env
+ExecStart=/usr/bin/python3 -I /usr/local/lib/agentbox/delegated.py service /usr/local/bin/agentboxd serve --state-dir /var/lib/agentbox --socket /run/agentbox/api.sock --image-dir /opt/agentbox/guest --image-digest ${AGENTBOX_IMAGE_DIGEST} --max-slots 3 --host-memory-mib 2304 $AGENTBOX_POOL_FLAG
+KillMode=mixed
+TimeoutStopSec=45s
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+LimitCORE=0
+LimitNOFILE=4096
+TasksMax=1024
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,167 @@
+--- a/examples/python/07_advanced/ai_pipeline/host.py
++++ b/examples/python/07_advanced/ai_pipeline/host.py
+@@ -1,8 +1,12 @@
+ #!/usr/bin/env python3
+ """
+-AI Agent Pipeline Example
+-
+-Demonstrates multi-box orchestration with an AI agent pipeline pattern:
++BoxLite AI Pipeline adapted to the AgentBox Group SDK.
++
++Adapted from boxlite-ai/boxlite at 911b12897b92ffbc34fd0d07bc355cc743e23652.
++The host lifecycle, routing module and result checks were changed for AgentBox.
++See third_party/boxlite/LICENSE and third_party/boxlite/NOTICE (Apache-2.0).
++
++Each caller runs one Group with three exclusive microVM leases.
+   Coder -> Reviewer -> Tester
+ 
+ Three agents work together in isolated VMs:
+@@ -12,19 +16,20 @@
+ 
+ Key demonstration points:
+ - Ray-style decorator API (no code strings!)
+-- Cloudpickle serialization (closures work)
++- Self-contained synchronous handlers sent to the guest as source
+ - Pipeline pattern (code flows through multiple stages)
+ - Nested messaging (reviewer calls tester, then responds to coder)
+ - Pub/Sub events (pipeline_complete broadcast to all agents)
+ 
+-Run with:
+-    python examples/python/ai_pipeline/host.py
++See docs/ai-pipeline.md for provisioning and trial settings.
+ """
+ 
+ import asyncio
+ import logging
+-
+-from boxlite.orchestration import BoxRuntime
++import os
++
++from agentbox import Group
++from agentbox.orchestration import bind
+ 
+ # Enable logging to see message routing
+ logging.basicConfig(
+@@ -34,20 +39,59 @@
+ )
+ 
+ 
++NAMES = ("coder", "reviewer", "tester")
++
++
+ async def main():
+-    print("=" * 70)
+-    print("  AI Agent Pipeline Demo")
+-    print("  Coder -> Reviewer -> Tester")
+-    print("=" * 70)
+-    print()
+-
+-    async with BoxRuntime() as runtime:
+-        print("[host] Creating agent boxes...")
+-        coder = await runtime.create_box(name="coder", memory_mib=512)
+-        reviewer = await runtime.create_box(name="reviewer", memory_mib=512)
+-        tester = await runtime.create_box(name="tester", memory_mib=512)
+-        print(f"[host] Created: {runtime.list_boxes()}")
+-        print()
++    # One stable ID per independent invocation, retained across transport retries.
++    run_id = os.environ["AGENTBOX_RUN_ID"]
++    side = os.environ["AGENTBOX_TRIAL_SIDE"]
++    if side not in ("A", "B"):
++        raise ValueError("AGENTBOX_TRIAL_SIDE must be A or B")
++    batch_id = f"{run_id}/batch"
++    profile = dict(
++        image=os.environ["AGENTBOX_IMAGE_DIGEST"],
++        isolation="microvm",
++        sharing="exclusive",
++        reuse="global",
++        vcpus=1,
++        guest_memory="512MiB",
++        network="none",
++    )
++    group = await Group.create(
++        name=f"ai-pipeline-{run_id}",
++        cpu=3,
++        memory=os.environ["AGENTBOX_GROUP_MEMORY"],
++        request_id=f"{run_id}/group",
++    )
++    try:
++        if side == "A":
++            # This hint neither reserves capacity nor confirms readiness.
++            await group.prewarm(count=3, request_id=f"{run_id}/warm", **profile)
++        result = await run_round(group, profile, batch_id)
++        report = await group.wait_reclaimed(batch_id, timeout_s=120)
++        if report.reset_verified != len(NAMES) or report.destroyed != 0:
++            raise RuntimeError("Expected a verified reset for each lease in this batch")
++        if result["status"] != "success":
++            raise RuntimeError("AI Pipeline failed")
++        print(f"[host] Pipeline succeeded, {report.reset_verified} resets verified")
++    finally:
++        await group.delete(force=True, request_id=f"{run_id}/delete")
++
++
++async def run_round(group, profile, batch_id):
++    agents = await group.spawn_many(
++        names=NAMES, warm="required", timeout_s=60, lease_s=120,
++        request_id=batch_id, **profile,
++    )
++    # Local routing only. Exiting this scope revokes all three leases.
++    async with bind(
++        agents,
++        requests={("coder", "reviewer"), ("reviewer", "tester")},
++        events={("coder", "pipeline_complete"): ("reviewer", "tester")},
++        request_timeout_s=30,
++    ) as pipeline:
++        coder, reviewer, tester = pipeline.roles
+ 
+         # ====================================================================
+         # REVIEWER: Reviews code quality and forwards to tester
+@@ -55,7 +99,7 @@
+         @reviewer.on_message
+         def handle_review(sender, data):
+             import sys
+-            from boxlite_runtime import send_message
++            from agentbox_guest import send_message
+ 
+             action = data.get("action")
+             if action == "review":
+@@ -148,7 +192,7 @@
+         @coder.task
+         def coder_main():
+             import sys
+-            from boxlite_runtime import send_message, publish_event
++            from agentbox_guest import send_message, publish_event
+ 
+             print("[coder] Starting code generation agent...", file=sys.stderr)
+ 
+@@ -209,8 +253,7 @@
+         await reviewer.run()
+         await tester.run()
+ 
+-        # Give receivers time to initialize
+-        await asyncio.sleep(0.5)
++        await pipeline.wait_ready(reviewer, tester, timeout_s=30)
+ 
+         print("[host] Starting coder agent (initiates pipeline)...")
+         print()
+@@ -220,14 +263,13 @@
+         print()
+         print(f"[host] Coder finished with exit code: {exit_code}")
+ 
+-        print("[host] Stopping receiver agents...")
+-        await reviewer.stop()
+-        await tester.stop()
+-
+-        print()
+-        print("=" * 70)
+-        print("  Demo Complete!")
+-        print("=" * 70)
++        if exit_code != 0:
++            raise RuntimeError(f"coder exited with {exit_code}")
++        # Read the recorded event even when it arrived before wait() returned.
++        outcome = await pipeline.outcome("coder", "pipeline_complete", timeout_s=30)
++        if outcome["status"] not in ("success", "failed"):
++            raise ValueError("Invalid pipeline outcome")
++        return outcome
+ 
+ 
+ if __name__ == "__main__":

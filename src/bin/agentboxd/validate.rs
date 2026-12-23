@@ -1,0 +1,152 @@
+use super::config::{Config, Identity};
+use agentbox::protocol::{self as wire, Command::*, Error, Reuse, Warm};
+use std::collections::HashSet;
+
+fn check(valid: bool, field: &str) -> wire::Result<()> {
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!("invalid {field}")))
+    }
+}
+pub fn label(s: &str) -> wire::Result<()> {
+    check(
+        !s.is_empty()
+            && s.len() <= 96
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c)),
+        "name",
+    )
+}
+fn handle(s: &str) -> wire::Result<()> {
+    check(
+        s.len() == 32 && s.bytes().all(|c| c.is_ascii_hexdigit()),
+        "handle",
+    )
+}
+fn key(s: &str) -> wire::Result<()> {
+    check(
+        !s.is_empty() && s.len() <= 128 && s.bytes().all(|c| c.is_ascii_graphic()),
+        "request ID",
+    )
+}
+fn budget(cpu: u32, memory: u64) -> wire::Result<()> {
+    check(
+        (1..=4096).contains(&cpu) && (1..=16_777_216).contains(&memory),
+        "budget",
+    )
+}
+
+pub fn request(cfg: &Config, identity: &Identity, r: &wire::Request) -> wire::Result<()> {
+    check(r.v == wire::VERSION, "protocol version")?;
+    if !r.command.readonly() {
+        key(r.id.as_deref().unwrap_or_default())?;
+    }
+    if !matches!(r.command, Create { .. } | Info | Groups) {
+        handle(r.command.scope())?;
+    }
+    match &r.command {
+        Create {
+            name,
+            cpu,
+            memory_mib,
+        } => {
+            label(name)?;
+            budget(*cpu, *memory_mib)?;
+        }
+        Resize {
+            cpu,
+            memory_mib,
+            version,
+            ..
+        } => {
+            check(
+                (cpu.is_some() || memory_mib.is_some())
+                    && *version > 0
+                    && *version < i64::MAX as u64,
+                "resize",
+            )?;
+            budget(cpu.unwrap_or(1), memory_mib.unwrap_or(1))?;
+        }
+        Spawn {
+            profile,
+            names,
+            warm,
+            lease_s,
+            timeout_s,
+            ..
+        } => {
+            validate_profile(cfg, identity, profile, *warm)?;
+            check(
+                !names.is_empty()
+                    && names.len() <= 16
+                    && names.iter().collect::<HashSet<_>>().len() == names.len(),
+                "batch",
+            )?;
+            for name in names {
+                label(name)?;
+            }
+            check(
+                (1..=3600).contains(lease_s) && (1..=300).contains(timeout_s),
+                "lease/timeout",
+            )?;
+        }
+        Prewarm { profile, count, .. } => {
+            validate_profile(cfg, identity, profile, Warm::Required)?;
+            check((1..=16).contains(count), "prewarm count")?;
+        }
+        Stop { group, .. } => handle(group)?,
+        Exec {
+            group,
+            argv,
+            timeout_s,
+            ..
+        } => {
+            handle(group)?;
+            check((1..=3600).contains(timeout_s), "timeout")?;
+            check(
+                !argv.is_empty()
+                    && argv.len() <= 256
+                    && !argv[0].is_empty()
+                    && !argv.iter().any(|s| s.contains('\0'))
+                    && serde_json::to_vec(argv).is_ok_and(|v| v.len() <= wire::MAX_COMMAND),
+                "argv",
+            )?;
+        }
+        Reclaimed {
+            batch, timeout_s, ..
+        } => {
+            key(batch)?;
+            check(*timeout_s <= 300, "timeout")?;
+        }
+        Put { key: name, .. } | Get { key: name, .. } => label(name)?,
+        _ => (),
+    }
+    Ok(())
+}
+fn validate_profile(
+    cfg: &Config,
+    identity: &Identity,
+    profile: &wire::Profile,
+    warm: Warm,
+) -> wire::Result<()> {
+    if profile.isolation != "microvm"
+        || profile.sharing != "exclusive"
+        || profile.vcpus != 1
+        || profile.network != "none"
+        || profile.guest_memory_mib != 512
+        || profile.image != cfg.image.digest
+    {
+        return Err(Error::new(
+            "IsolationUnavailable",
+            "unsupported profile or image",
+        ));
+    }
+    match profile.reuse {
+        Reuse::Global if !identity.global || !cfg.pool => Err(Error::denied()),
+        Reuse::None if warm == Warm::Required => {
+            Err(Error::invalid("warm pool requires explicit global reuse"))
+        }
+        _ => Ok(()),
+    }
+}

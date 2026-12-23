@@ -1,0 +1,433 @@
+//! The only VMM adapter. No caller-controlled QEMU arguments, disks or host mounts.
+use agentbox::protocol::{Decoder, id, send};
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::BufReader,
+    net::UnixStream,
+    process::{Child, Command},
+    time::{sleep, timeout},
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Image {
+    pub arch: String,
+    pub dir: PathBuf,
+    pub digest: String,
+    pub qemu: PathBuf,
+    pub qemu_img: PathBuf,
+    pub accel: String,
+    pub hardened: bool,
+}
+pub fn checksum(file: &Path) -> Result<String> {
+    let mut hash = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(file)?, &mut hash)?;
+    Ok(hex::encode(hash.finalize()))
+}
+pub fn image_id(dir: &Path) -> Result<String> {
+    let kernel = checksum(&dir.join("kernel"))?;
+    let initrd = checksum(&dir.join("initrd.gz"))?;
+    Ok(format!(
+        "sha256:{:x}",
+        Sha256::digest(format!("{kernel}:{initrd}"))
+    ))
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Proof {
+    pub vm_pid: u32,
+    pub boot_id: String,
+    pub generation: u64,
+    pub verification: String,
+    pub guest_identity: String,
+    pub baseline_sha256: Option<String>,
+}
+
+pub struct Vm {
+    child: Child,
+    qmp: BufReader<UnixStream>,
+    pub guest: BufReader<UnixStream>,
+    pub decoder: Decoder,
+    pub proof: Proof,
+    last_sample: String,
+}
+
+async fn connect(sock: &str, child: &mut Child) -> Result<UnixStream> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            bail!("QEMU exited during boot ({status})")
+        }
+        match UnixStream::connect(sock).await {
+            Ok(s) => return Ok(s),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                sleep(Duration::from_millis(15)).await;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+fn launch(image: &Image, reusable: bool) -> Result<Child> {
+    let arm = image.arch == "aarch64";
+    let mut machine = String::from(if arm { "virt,gic-version=3" } else { "microvm" });
+    if cfg!(target_os = "linux") {
+        machine.push_str(",mem-merge=off,dump-guest-core=off");
+    }
+    let mut cmd = Command::new(&image.qemu);
+    cmd.env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true)
+        .args([
+            "-nodefaults",
+            "-pidfile",
+            "vmm.pid",
+            "-no-user-config",
+            "-display",
+            "none",
+            "-monitor",
+            "none",
+            "-no-reboot",
+            "-nic",
+            "none",
+            "-serial",
+            "null",
+            "-m",
+            "512M",
+            "-smp",
+            "1",
+            "-machine",
+            &machine,
+            "-accel",
+            &image.accel,
+            "-cpu",
+            if image.accel == "tcg" { "max" } else { "host" },
+            "-append",
+            "panic=-1 quiet",
+            "-qmp",
+            "unix:qmp.sock,server=on,wait=off",
+            "-chardev",
+            "socket,id=rpc,path=guest.sock,server=on,wait=on",
+            "-device",
+            if arm {
+                "virtio-serial-pci"
+            } else {
+                "virtio-serial-device"
+            },
+            "-device",
+            "virtserialport,chardev=rpc,name=org.agentbox.rpc",
+        ])
+        .arg("-kernel")
+        .arg(image.dir.join("kernel"))
+        .arg("-initrd")
+        .arg(image.dir.join("initrd.gz"));
+    if reusable {
+        // An unconnected block node stores the trusted baseline. No guest-accessible disk.
+        cmd.args([
+            "-blockdev",
+            "driver=qcow2,node-name=state,file.driver=file,file.filename=baseline.qcow2",
+        ]);
+    }
+    if image.hardened {
+        cmd.args([
+            "-sandbox",
+            "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+        ]);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let parent = std::process::id();
+        let filter = image.hardened.then(super::linux::vmm_filter).transpose()?;
+        // SAFETY: only async-signal-safe syscalls between fork and exec. The parent
+        // check closes the race between fork and installing the death signal.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::getppid() as u32 != parent {
+                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                }
+                if let Some(program) = &filter {
+                    // The kernel copies this classic BPF array before returning.
+                    let filter = libc::sock_fprog {
+                        len: program.len() as u16,
+                        filter: program.as_ptr().cast_mut().cast(),
+                    };
+                    if libc::syscall(libc::SYS_seccomp, libc::SECCOMP_SET_MODE_FILTER, 0, &filter)
+                        != 0
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+    Ok(cmd.spawn()?)
+}
+
+impl Vm {
+    pub async fn boot(image: &Image, reusable: bool) -> Result<Self> {
+        ensure!(
+            image_id(&image.dir)? == image.digest,
+            "image changed on disk"
+        );
+        if reusable {
+            let status = Command::new(&image.qemu_img)
+                .env_clear()
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .kill_on_drop(true)
+                .args(["create", "-q", "-f", "qcow2", "baseline.qcow2", "16M"])
+                .status()
+                .await?;
+            ensure!(status.success(), "qemu-img failed: {status}");
+        }
+        let mut child = launch(image, reusable)?;
+        let vm_pid = child.id().context("missing VMM pid")?;
+        let guest = BufReader::new(connect("guest.sock", &mut child).await?);
+        let qmp = BufReader::new(connect("qmp.sock", &mut child).await?);
+        let mut vm = Self {
+            child,
+            qmp,
+            guest,
+            decoder: Decoder::default(),
+            last_sample: String::new(),
+            proof: Proof {
+                vm_pid,
+                boot_id: id(),
+                generation: 0,
+                verification: String::new(),
+                guest_identity: String::new(),
+                baseline_sha256: None,
+            },
+        };
+        let greeting: Value = Decoder::default().receive(&mut vm.qmp).await?;
+        ensure!(greeting["QMP"].is_object(), "missing QMP greeting");
+        vm.qmp("qmp_capabilities", json!({})).await?;
+        if image.accel == "kvm" {
+            ensure!(
+                vm.qmp("query-kvm", json!({})).await?["enabled"] == true,
+                "KVM unavailable"
+            );
+        }
+        let ready: Value = vm.decoder.receive(&mut vm.guest).await?;
+        ensure!(
+            ready["event"] == "ready" && ready["version"] == 1,
+            "invalid guest handshake"
+        );
+        vm.verify().await?;
+        vm.pause().await?;
+        if reusable {
+            vm.snapshot("save").await?;
+            vm.detach_state().await?;
+            vm.proof.baseline_sha256 = Some(checksum(Path::new("baseline.qcow2"))?);
+        }
+        Ok(vm)
+    }
+
+    async fn qmp(&mut self, name: &str, args: Value) -> Result<Value> {
+        let req = id();
+        send(
+            self.qmp.get_mut(),
+            &json!({"execute":name,"arguments":args,"id":req}),
+        )
+        .await?;
+        loop {
+            let msg: Value = Decoder::default().receive(&mut self.qmp).await?;
+            if msg.get("event").is_some() {
+                continue;
+            }
+            ensure!(msg["id"] == req, "unexpected QMP reply");
+            if let Some(error) = msg.get("error") {
+                bail!("{name} failed: {error}")
+            }
+            return msg.get("return").cloned().context("missing QMP return");
+        }
+    }
+
+    pub async fn pause(&mut self) -> Result<()> {
+        self.qmp("stop", json!({})).await?;
+        let status = self.qmp("query-status", json!({})).await?;
+        ensure!(
+            status["status"] == "paused" && status["running"] == false,
+            "VM not paused"
+        );
+        Ok(())
+    }
+    pub async fn resume(&mut self) -> Result<()> {
+        self.qmp("cont", json!({})).await?;
+        ensure!(
+            self.qmp("query-status", json!({})).await?["running"] == true,
+            "VM not running"
+        );
+        Ok(())
+    }
+
+    async fn snapshot(&mut self, action: &str) -> Result<()> {
+        let job = format!("abx-{action}");
+        self.qmp(
+            &format!("snapshot-{action}"),
+            json!({
+                "job-id":job,"tag":"clean","vmstate":"state","devices":["state"]
+            }),
+        )
+        .await?;
+        loop {
+            let jobs = self.qmp("query-jobs", json!({})).await?;
+            let found = jobs
+                .as_array()
+                .and_then(|list| list.iter().find(|v| v["id"] == job))
+                .context("missing snapshot job")?;
+            if found["status"] == "concluded" {
+                ensure!(
+                    found.get("error").is_none(),
+                    "snapshot failed: {}",
+                    found["error"]
+                );
+                self.qmp("job-dismiss", json!({"id":job})).await?;
+                return Ok(());
+            }
+            sleep(Duration::from_millis(15)).await;
+        }
+    }
+
+    // No state node is left open while the lease is active. This also
+    // flushes the qcow2 metadata before taking the integrity measurement.
+    async fn detach_state(&mut self) -> Result<()> {
+        self.qmp("blockdev-del", json!({"node-name":"state"}))
+            .await?;
+        let nodes = self
+            .qmp("query-named-block-nodes", json!({"flat":true}))
+            .await?;
+        ensure!(
+            nodes.as_array().is_some_and(|nodes| nodes.is_empty()),
+            "unexpected live block device"
+        );
+        Ok(())
+    }
+
+    fn quiet_channel(&self) -> Result<()> {
+        ensure!(self.guest.buffer().is_empty(), "unconsumed guest frame");
+        let mut byte = [0; 1];
+        ensure!(
+            matches!(self.guest.get_ref().try_read(&mut byte),Err(e) if e.kind()==io::ErrorKind::WouldBlock),
+            "residual data or closed channel"
+        );
+        Ok(())
+    }
+
+    async fn verify(&mut self) -> Result<()> {
+        let challenge = id();
+        let mut seed = [0u8; 64];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut seed)?;
+        send(
+            self.guest.get_mut(),
+            &json!({"op":"verify","challenge":challenge,"seed":STANDARD.encode(seed)}),
+        )
+        .await?;
+        let result: Value = self.decoder.receive(&mut self.guest).await?;
+        ensure!(
+            result["event"] == "verified"
+                && result["challenge"] == challenge
+                && result["fresh"] == true
+                && result["clean"] == true,
+            "guest baseline check failed"
+        );
+        let sample = result["sample"].as_str().context("missing random sample")?;
+        ensure!(
+            sample != self.last_sample && STANDARD.decode(sample)?.len() == 32,
+            "random state not refreshed"
+        );
+        self.last_sample = sample.into();
+        let identity = result["identity"]
+            .as_str()
+            .context("missing guest identity")?;
+        ensure!(
+            identity.len() == 32
+                && identity.bytes().all(|c| c.is_ascii_hexdigit())
+                && identity != self.proof.guest_identity,
+            "guest identity not renewed"
+        );
+        self.proof.guest_identity = identity.into();
+        self.proof.verification = challenge;
+        Ok(())
+    }
+
+    pub async fn reset(&mut self) -> Result<()> {
+        self.quiet_channel()?;
+        let baseline = Path::new("baseline.qcow2");
+        ensure!(
+            Some(checksum(baseline)?) == self.proof.baseline_sha256,
+            "baseline changed during lease"
+        );
+        self.qmp(
+            "blockdev-add",
+            json!({"node-name":"state","driver":"qcow2",
+            "file":{"driver":"file","filename":"baseline.qcow2"}}),
+        )
+        .await?;
+        self.snapshot("load").await?;
+        self.detach_state().await?;
+        self.resume().await?;
+        self.verify().await?;
+        self.pause().await?;
+        self.quiet_channel()?;
+        // A successful snapshot-load can update qcow2 metadata. Measure the
+        // next sealed interval only while paused, after the load and handshake.
+        self.proof.baseline_sha256 = Some(checksum(baseline)?);
+        self.proof.generation = self
+            .proof
+            .generation
+            .checked_add(1)
+            .context("generation overflow")?;
+        Ok(())
+    }
+
+    pub fn alive(&mut self) -> Result<bool> {
+        Ok(self.child.try_wait()?.is_none())
+    }
+
+    pub async fn destroy(&mut self) -> Result<()> {
+        if self.alive()? {
+            let _ = timeout(Duration::from_secs(1), self.qmp("quit", json!({}))).await;
+            if timeout(Duration::from_secs(2), self.child.wait())
+                .await
+                .is_err()
+            {
+                self.child.kill().await?;
+            }
+        }
+        self.child.wait().await?;
+        Ok(())
+    }
+}
+
+/// Only for a private development VM after the shim lifetime lock is acquired.
+pub async fn quit_orphan(dir: &Path) -> Result<()> {
+    let mut io = BufReader::new(UnixStream::connect(dir.join("qmp.sock")).await?);
+    let mut decoder = Decoder::default();
+    let greeting: Value = decoder.receive(&mut io).await?;
+    ensure!(greeting["QMP"].is_object(), "invalid QMP");
+    send(io.get_mut(), &json!({"execute":"qmp_capabilities"})).await?;
+    let response: Value = decoder.receive(&mut io).await?;
+    ensure!(response.get("return").is_some(), "QMP not ready");
+    send(io.get_mut(), &json!({"execute":"quit"})).await?;
+    Ok(())
+}

@@ -1,0 +1,47 @@
+[package]
+name = "agentbox"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+description = "Group-first local execution runtime for isolated Linux agents"
+
+[features]
+default = ["daemon"]
+daemon = [
+    "dep:anyhow", "dep:clap", "dep:hex", "dep:libc", "dep:nix", "dep:rusqlite",
+    "dep:sha2", "dep:landlock", "dep:seccompiler", "tokio/signal", "tokio/sync", "tokio/process",
+]
+
+[[bin]]
+name = "agentboxd"
+path = "src/bin/agentboxd/main.rs"
+required-features = ["daemon"]
+
+[dependencies]
+anyhow = { version = "1.0", optional = true }
+base64 = "0.22"
+clap = { optional = true, version = "4.6", features = ["derive"] }
+hex = { version = "0.4", optional = true }
+libc = { version = "0.2", optional = true }
+nix = { optional = true, version = "0.31", features = ["socket", "uio", "signal", "fs", "process", "user"] }
+rusqlite = { optional = true, version = "0.39", features = ["bundled", "fallible_uint"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = { version = "0.10", optional = true }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = { version = "0.4.7", optional = true }
+seccompiler = { version = "0.5.0", optional = true }
+
+[profile.dev.package.sha2]
+opt-level = 3

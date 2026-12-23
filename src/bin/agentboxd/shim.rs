@@ -1,0 +1,428 @@
+//! One private controller per VM. A daemon crash does not close the active client stream.
+use super::{
+    transfer,
+    vm::{Image, Proof, Vm},
+};
+use agentbox::protocol::{self as wire, Decoder, Error, Event, Input, Response, send};
+use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{path::Path, time::Duration};
+use tokio::{
+    io::BufReader,
+    net::{UnixListener, UnixStream},
+    time::{Instant, interval, timeout},
+};
+
+const IO_LIMIT: Duration = Duration::from_secs(3);
+const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize)]
+pub struct Boot {
+    pub image: Image,
+    pub reusable: bool,
+    pub slot: String,
+    pub idle_s: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Control {
+    Status,
+    Bind {
+        lease: String,
+        generation: u64,
+    },
+    Activate {
+        lease: String,
+        until_ms: i64,
+    },
+    Run {
+        lease: String,
+        argv: Vec<String>,
+        timeout_s: u32,
+        execution: String,
+    },
+    Drain {
+        lease: String,
+    },
+    Reset {
+        generation: u64,
+    },
+    Destroy,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Status {
+    pub slot: String,
+    pub phase: String,
+    pub shim_pid: u32,
+    pub until_ms: Option<i64>,
+    pub lease: Option<String>,
+    pub proof: Proof,
+}
+
+pub async fn call(dir: &Path, action: Control, client: Option<&UnixStream>) -> Result<Status> {
+    let mut connection = UnixStream::connect(dir.join("shim.sock")).await?;
+    transfer::pass(&connection, client).await?;
+    send(&mut connection, &action).await?;
+    let response: Status = Decoder::default()
+        .receive(&mut BufReader::new(connection))
+        .await?;
+    Ok(response)
+}
+
+struct Session {
+    stream: Option<BufReader<UnixStream>>,
+    decoder: Decoder,
+    deadline: Instant,
+    cancelling: bool,
+    output: usize,
+    input_closed: bool,
+    in_flight: usize,
+    cutoff: Instant,
+}
+
+impl Session {
+    async fn input(&mut self) -> wire::Result<Input> {
+        // Credits are returned only after the guest wrote or discarded bytes.
+        // A client that writes ahead eventually blocks on its socket.
+        if self.input_closed || self.in_flight > 128 * 1024 - wire::MAX_CHUNK {
+            return std::future::pending().await;
+        }
+        match &mut self.stream {
+            Some(io) => self.decoder.receive(io).await,
+            None => std::future::pending().await,
+        }
+    }
+    async fn emit(&mut self, event: &Event) {
+        if let Some(io) = &mut self.stream
+            && !matches!(
+                timeout(
+                    IO_LIMIT.min(self.cutoff.saturating_duration_since(Instant::now())),
+                    send(io.get_mut(), event)
+                )
+                .await,
+                Ok(Ok(()))
+            )
+        {
+            self.stream = None;
+        }
+    }
+}
+
+struct Worker {
+    boot: Boot,
+    vm: Vm,
+    guard: crate::guard::Guard,
+    phase: &'static str,
+    lease: Option<String>,
+    cutoff: Instant,
+    wall_deadline: Option<i64>,
+    session: Option<Session>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
+enum Credit {
+    Consumed { size: usize },
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum GuestFrame {
+    Credit(Credit),
+    Output(Event),
+}
+
+enum Next {
+    Request(UnixStream),
+    Guest(wire::Result<GuestFrame>),
+    Client(wire::Result<Input>),
+    Tick,
+}
+
+impl Worker {
+    fn status(&self) -> Status {
+        Status {
+            slot: self.boot.slot.clone(),
+            phase: self.phase.into(),
+            shim_pid: std::process::id(),
+            until_ms: self.wall_deadline,
+            lease: self.lease.clone(),
+            proof: self.vm.proof.clone(),
+        }
+    }
+    fn active(&self, lease: &str) -> bool {
+        self.lease.as_deref() == Some(lease) && self.phase == "leased" && !self.expired()
+    }
+    fn expired(&self) -> bool {
+        Instant::now() >= self.cutoff || self.wall_deadline.is_some_and(|d| super::now_ms() >= d)
+    }
+    async fn handle(&mut self, mut socket: UnixStream) -> Result<bool> {
+        // An interrupted daemon request before the commit frame has no effect.
+        let Ok(client) = transfer::take(&socket).await else {
+            return Ok(true);
+        };
+        let Ok(action) = Decoder::default()
+            .receive::<Control>(&mut BufReader::new(&mut socket))
+            .await
+        else {
+            return Ok(true);
+        };
+        ensure!(
+            client.is_some() == matches!(action, Control::Run { .. }),
+            "unexpected descriptor"
+        );
+        match action {
+            Control::Status => (),
+            Control::Bind { lease, generation }
+                if self.phase == "ready" && self.vm.proof.generation == generation =>
+            {
+                self.lease = Some(lease);
+                self.phase = "bound";
+                self.cutoff = Instant::now() + Duration::from_secs(30);
+            }
+            Control::Activate { lease, until_ms }
+                if self.phase == "bound" && self.lease.as_ref() == Some(&lease) =>
+            {
+                let left = until_ms - super::now_ms();
+                ensure!(left > 0, "expired before activation");
+                self.cutoff = Instant::now() + Duration::from_millis(left as u64);
+                self.wall_deadline = Some(until_ms);
+                self.guard.cutoff(until_ms).await?;
+                self.vm.resume().await?;
+                self.phase = "leased";
+            }
+            Control::Run {
+                lease,
+                argv,
+                timeout_s,
+                execution,
+            } => {
+                let mut stream = client.context("missing exec stream")?;
+                if !self.active(&lease) {
+                    let _ = send(&mut stream, &Response::Error(Error::stale())).await;
+                } else if self.session.is_some() {
+                    let _ = send(
+                        &mut stream,
+                        &Response::Error(Error::new("Busy", "agent already has an active command")),
+                    )
+                    .await;
+                } else {
+                    send(self.vm.guest.get_mut(), &json!({"op":"exec","argv":argv})).await?;
+                    let acknowledged =
+                        send(&mut stream, &Response::Ok(json!({"execution":execution})))
+                            .await
+                            .is_ok();
+                    self.session = Some(Session {
+                        stream: acknowledged.then(|| BufReader::new(stream)),
+                        decoder: Decoder::default(),
+                        deadline: Instant::now() + Duration::from_secs(timeout_s as u64),
+                        cancelling: false,
+                        output: 0,
+                        input_closed: false,
+                        in_flight: 0,
+                        cutoff: self.cutoff,
+                    });
+                    if !acknowledged {
+                        self.guest_input(Input::Eof).await?;
+                    }
+                }
+            }
+            Control::Drain { lease } if self.lease.as_ref() == Some(&lease) => {
+                if let Some(mut session) = self.session.take() {
+                    session
+                        .emit(&Event::Failed {
+                            error: Error::stale(),
+                        })
+                        .await;
+                    // There might be queued bytes on virtio. Destroy rather than reusing it.
+                    return Ok(false);
+                }
+                if self.phase == "leased" {
+                    self.vm.pause().await?;
+                    self.guard.cutoff(0).await?;
+                }
+                self.phase = "drained";
+                self.wall_deadline = None;
+                self.cutoff = Instant::now() + Duration::from_secs(30);
+            }
+            Control::Reset { generation }
+                if self.boot.reusable
+                    && self.phase == "drained"
+                    && self.vm.proof.generation == generation =>
+            {
+                self.vm.reset().await?;
+                self.lease = None;
+                self.phase = "ready";
+                self.cutoff = Instant::now() + Duration::from_secs(self.boot.idle_s as u64);
+            }
+            Control::Destroy => return Ok(false),
+            _ => (),
+        }
+        // If the control plane died after the operation, a reconnect can still query it.
+        let _ = send(&mut socket, &self.status()).await;
+        Ok(true)
+    }
+
+    async fn guest_input(&mut self, input: Input) -> Result<()> {
+        let budget = IO_LIMIT.min(self.cutoff.saturating_duration_since(Instant::now()));
+        timeout(budget, send(self.vm.guest.get_mut(), &input)).await??;
+        Ok(())
+    }
+
+    async fn loop_until_exit(&mut self, listener: UnixListener) -> Result<()> {
+        let mut watchdog = interval(Duration::from_millis(100));
+        loop {
+            let incoming = tokio::select! {
+                _=tokio::time::sleep_until(self.cutoff)=>break,
+                _=self.guard.lost()=>break,
+                _=watchdog.tick()=>Next::Tick,
+                conn=listener.accept()=>Next::Request(conn?.0),
+                msg=self.vm.decoder.receive(&mut self.vm.guest),if self.session.is_some()=>Next::Guest(msg),
+                input=async{self.session.as_mut().unwrap().input().await},if self.session.is_some()=>Next::Client(input),
+            };
+            if self.expired() || !self.vm.alive()? {
+                break;
+            }
+            match incoming {
+                Next::Request(socket) => {
+                    let limit = Duration::from_secs(15)
+                        .min(self.cutoff.saturating_duration_since(Instant::now()));
+                    if !timeout(limit, self.handle(socket)).await?? {
+                        break;
+                    }
+                }
+                Next::Guest(msg) => {
+                    let session = self.session.as_mut().unwrap();
+                    let event = match msg? {
+                        GuestFrame::Credit(Credit::Consumed { size }) => {
+                            session.in_flight = session
+                                .in_flight
+                                .checked_sub(size)
+                                .context("invalid stdin credit")?;
+                            continue;
+                        }
+                        GuestFrame::Output(event) => event,
+                    };
+                    match &event {
+                        Event::Stdout { data } | Event::Stderr { data } => {
+                            let len = STANDARD.decode(data)?.len();
+                            ensure!(len <= wire::MAX_CHUNK, "invalid guest data size");
+                            session.output += len;
+                            if session.output > MAX_OUTPUT {
+                                session
+                                    .emit(&Event::Failed {
+                                        error: Error::new(
+                                            "OutputLimit",
+                                            "command output exceeded limit",
+                                        ),
+                                    })
+                                    .await;
+                                break;
+                            }
+                        }
+                        Event::Failed { .. } => anyhow::bail!("unexpected guest event"),
+                        Event::Exit { .. } => (),
+                    }
+                    let had_stream = session.stream.is_some();
+                    session.emit(&event).await;
+                    if matches!(event, Event::Exit { .. }) {
+                        self.session = None;
+                    } else if had_stream && session.stream.is_none() {
+                        self.guest_input(Input::Eof).await?;
+                    }
+                }
+                Next::Client(input) => {
+                    let session = self.session.as_mut().unwrap();
+                    let input = match input {
+                        Ok(Input::Stdin { data }) => {
+                            let size = STANDARD.decode(&data).ok().map(|v| v.len());
+                            if let Some(n) = size
+                                && n <= wire::MAX_CHUNK
+                            {
+                                if n == 0 {
+                                    continue;
+                                }
+                                session.in_flight += n;
+                                Input::Stdin { data }
+                            } else {
+                                session.input_closed = true;
+                                session
+                                    .emit(&Event::Failed {
+                                        error: Error::invalid("invalid stdin chunk"),
+                                    })
+                                    .await;
+                                session.stream = None;
+                                Input::Eof
+                            }
+                        }
+                        Ok(other) => other,
+                        Err(error) => {
+                            // A transport half-close ends stdin. Keep delivering output.
+                            session.input_closed = true;
+                            if error.code != "OutcomeUnknown" {
+                                session.emit(&Event::Failed { error }).await;
+                                session.stream = None;
+                            }
+                            Input::Eof
+                        }
+                    };
+                    if matches!(input, Input::Cancel) {
+                        let session = self.session.as_mut().unwrap();
+                        if session.cancelling {
+                            continue;
+                        }
+                        session.cancelling = true;
+                        session.deadline = Instant::now() + IO_LIMIT;
+                    }
+                    self.guest_input(input).await?;
+                }
+                Next::Tick => {
+                    if let Some(session) = &mut self.session
+                        && Instant::now() >= session.deadline
+                    {
+                        if session.cancelling {
+                            break;
+                        }
+                        session.cancelling = true;
+                        session.deadline = Instant::now() + IO_LIMIT;
+                        self.guest_input(Input::Cancel).await?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub async fn serve(boot: Boot) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if boot.image.hardened {
+        crate::linux::confine(&boot.image)?;
+    }
+    let vm = timeout(
+        Duration::from_secs(50),
+        Vm::boot(&boot.image, boot.reusable),
+    )
+    .await??;
+    let mut worker = Worker {
+        guard: crate::guard::Guard::inherited(boot.image.hardened)?,
+        cutoff: Instant::now() + Duration::from_secs(boot.idle_s as u64),
+        phase: "ready",
+        lease: None,
+        wall_deadline: None,
+        session: None,
+        boot,
+        vm,
+    };
+    let listener = UnixListener::bind("shim.sock")?;
+    let result = worker.loop_until_exit(listener).await;
+    worker.vm.destroy().await?;
+    if worker.wall_deadline.is_some() {
+        // Confirmed child exit also ends the need for an armed watchdog.
+        let _ = timeout(IO_LIMIT, worker.guard.cutoff(0)).await;
+    }
+    result
+}

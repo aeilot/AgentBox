@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1032" viewBox="0 0 1280 1032" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">AgentBox · Host-level Global Warm Sandbox Pool</title>
+  <desc id="desc">两组持有各自的预算、身份和持久数据。宿主 Daemon 按租约分配全局池里的三台独占 MicroVM。每台 VM 始终在自己的 cgroup 内。A 完成撤权后，宿主池接管额度并重置验证。B 获得新的独占租约。任何不确定实例均隔离，禁止转租。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#3b536f"/></marker>
+    <marker id="stream" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#087866"/></marker>
+    <style>
+      text{font-family:"Helvetica Neue","PingFang SC","Hiragino Sans GB","Noto Sans CJK SC",sans-serif;fill:#142d48}
+      .label{font-size:16px;font-weight:600;letter-spacing:1.2px;fill:#506782}
+      .heading{font-size:25px;font-weight:650}
+      .body{font-size:19px;fill:#405775}
+      .sub{font-size:17px;fill:#455d79}
+      .card{fill:#fff;stroke:#c1cedd;stroke-width:1.5}
+      .control{stroke:#3b536f;stroke-width:2.3;fill:none;marker-end:url(#arrow)}
+      .stream{stroke:#087866;stroke-width:2.3;stroke-dasharray:6 4;fill:none;marker-start:url(#stream);marker-end:url(#stream)}
+      .green{fill:#076959;font-size:18px;font-weight:600}
+      .role{font-size:23px;font-weight:600;fill:#fff;font-family:Menlo,Consolas,monospace}
+      .limit{font-size:18px;fill:#d6e8fb}
+      .step{font-size:20px;font-weight:600}
+      .paid{font-size:17px}
+    </style>
+  </defs>
+  <rect width="1280" height="1032" rx="19" fill="#f5f8fc"/>
+  <text x="44" y="58" font-size="33" font-weight="700">Host-level Global Warm Sandbox Pool</text>
+  <text x="1236" y="54" class="label" text-anchor="end">AGENTBOX  /  AI PIPELINE</text>
+  <text x="44" y="94" class="body">同一宿主机上，两组先后租用三台独占 MicroVM。每次交接都要撤权、重置并验证。</text>
+
+  <g>
+    <rect x="44" y="128" width="334" height="148" rx="12" class="card"/>
+    <path d="M60 130H362" stroke="#305cb0" stroke-width="4" stroke-linecap="round"/>
+    <text x="67" y="168" class="heading" style="fill:#234f9b">Group A</text>
+    <text x="353" y="166" class="label" text-anchor="end">第一轮</text>
+    <text x="67" y="202" class="body">独立身份、预算与持久数据 A</text>
+    <text x="67" y="245" class="sub">Group SDK  ·  应用消息路由</text>
+    <rect x="475" y="128" width="330" height="148" rx="12" fill="#162f4d"/>
+    <text x="640" y="168" class="heading" text-anchor="middle" style="fill:#fff">Host Daemon</text>
+    <text x="640" y="203" class="limit" text-anchor="middle">全局准入  ·  租约  ·  重置验证</text>
+    <path d="M502 219H778" stroke="#48617e"/>
+    <text x="640" y="251" class="limit" text-anchor="middle">SQLite 账本与故障恢复</text>
+    <rect x="902" y="128" width="334" height="148" rx="12" class="card"/>
+    <path d="M918 130H1220" stroke="#7654ac" stroke-width="4" stroke-linecap="round"/>
+    <text x="925" y="168" class="heading" style="fill:#65479e">Group B</text>
+    <text x="1211" y="166" class="label" text-anchor="end">第二轮</text>
+    <text x="925" y="202" class="body">独立身份、预算与持久数据 B</text>
+    <text x="925" y="245" class="sub">Group SDK  ·  应用消息路由</text>
+    <path d="M378 205H472" class="control"/>
+    <path d="M902 205H808" class="control"/>
+    <text x="426" y="191" text-anchor="middle" class="sub">申请</text>
+    <text x="853" y="191" text-anchor="middle" class="sub">申请</text>
+    <path d="M211 279V347" class="stream"/>
+    <path d="M1069 279V347" class="stream"/>
+    <text x="229" y="320" class="green">仅 A 租期内</text>
+    <text x="1051" y="320" text-anchor="end" class="green">仅 B 租期内</text>
+    <path d="M640 276V347" class="control"/>
+    <text x="656" y="320" class="sub">整批发租</text>
+  </g>
+
+  <rect x="44" y="350" width="1192" height="312" rx="16" fill="#e5f3ef" stroke="#83b9ac" stroke-width="1.6"/>
+  <text x="70" y="394" class="heading">宿主全局池</text>
+  <text x="229" y="394" class="green">MicroVM  ·  实验性跨组复用</text>
+  <text x="1210" y="393" text-anchor="end" class="green">执行面独立于 Daemon，按租约开放数据通道</text>
+  <g transform="translate(70 420)">
+    <rect width="364" height="168" rx="11" class="card"/>
+    <text x="19" y="33" font-size="19" font-weight="600">Sandbox 01</text>
+    <text x="346" y="33" class="sub" text-anchor="end">固定 cgroup 01</text>
+    <text x="19" y="64" class="sub">shim  +  QEMU  ·  预留 768 MiB</text>
+    <rect x="13" y="82" width="338" height="73" rx="8" fill="#1a3a55"/>
+    <text x="32" y="128" class="role">coder</text>
+    <text x="332" y="126" class="limit" text-anchor="end">独立内核 · 512 MiB</text>
+  </g>
+  <g transform="translate(458 420)">
+    <rect width="364" height="168" rx="11" class="card"/>
+    <text x="19" y="33" font-size="19" font-weight="600">Sandbox 02</text>
+    <text x="346" y="33" class="sub" text-anchor="end">固定 cgroup 02</text>
+    <text x="19" y="64" class="sub">shim  +  QEMU  ·  预留 768 MiB</text>
+    <rect x="13" y="82" width="338" height="73" rx="8" fill="#1a3a55"/>
+    <text x="32" y="128" class="role">reviewer</text>
+    <text x="332" y="126" class="limit" text-anchor="end">独立内核 · 512 MiB</text>
+  </g>
+  <g transform="translate(846 420)">
+    <rect width="364" height="168" rx="11" class="card"/>
+    <text x="19" y="33" font-size="19" font-weight="600">Sandbox 03</text>
+    <text x="346" y="33" class="sub" text-anchor="end">固定 cgroup 03</text>
+    <text x="19" y="64" class="sub">shim  +  QEMU  ·  预留 768 MiB</text>
+    <rect x="13" y="82" width="338" height="73" rx="8" fill="#1a3a55"/>
+    <text x="32" y="128" class="role">tester</text>
+    <text x="332" y="126" class="limit" text-anchor="end">独立内核 · 512 MiB</text>
+  </g>
+  <text x="70" y="633" font-size="20" font-weight="600">Linux  /  cgroup v2</text>
+  <text x="1210" y="633" class="body" text-anchor="end">每台按固定叶节点限额，宿主按实例预留一次，Group 按租约占用额度</text>
+
+  <text x="44" y="722" class="heading">跨组交接与额度归属</text>
+  <text x="1236" y="721" text-anchor="end" class="sub">同一批实例的时间线  →</text>
+  <g text-anchor="middle">
+    <rect x="44" y="752" width="204" height="106" rx="10" fill="#dfeafc"/>
+    <text x="146" y="794" class="step">A 独占运行</text>
+    <text x="146" y="831" class="paid" style="fill:#234f9b">Group A 占额</text>
+    <rect x="291" y="752" width="204" height="106" rx="10" fill="#dfeafc"/>
+    <text x="393" y="794" class="step">撤权并排空 I/O</text>
+    <text x="393" y="831" class="paid" style="fill:#234f9b">仍由 A 占额</text>
+    <rect x="538" y="752" width="204" height="106" rx="10" fill="#d4eee6"/>
+    <text x="640" y="794" class="step">恢复可信基线</text>
+    <text x="640" y="831" class="paid" style="fill:#076959">宿主池接管</text>
+    <rect x="785" y="752" width="204" height="106" rx="10" fill="#d4eee6"/>
+    <text x="887" y="794" class="step">验证后回池</text>
+    <text x="887" y="831" class="paid" style="fill:#076959">宿主池占额</text>
+    <rect x="1032" y="752" width="204" height="106" rx="10" fill="#ece5fc"/>
+    <text x="1134" y="794" class="step">B 领取新租约</text>
+    <text x="1134" y="831" class="paid" style="fill:#65479e">Group B 占额</text>
+    <path d="M248 805H287" class="control"/>
+    <path d="M495 805H534" class="control"/>
+    <path d="M742 805H781" class="control"/>
+    <path d="M989 805H1028" class="control"/>
+    <path d="M393 858V886H887V858 M640 858V907" fill="none" stroke="#ad5139" stroke-width="2.2"/>
+    <circle cx="640" cy="908" r="4" fill="#ad5139"/>
+    <rect x="186" y="921" width="908" height="76" rx="10" fill="#fff2e9" stroke="#ebc8b1"/>
+    <text x="640" y="952" font-size="19" font-weight="600" style="fill:#913b26">撤权、重置或验证失败  →  隔离并销毁，禁止转租</text>
+    <text x="640" y="980" class="sub">撤权未确认时保留原组占额。实例释放前，宿主始终保留容量。</text>
+  </g>
+</svg>
