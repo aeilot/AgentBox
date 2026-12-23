@@ -66,6 +66,39 @@ WHEN NEW.phase <> 'leased' BEGIN
 END;
 CREATE UNIQUE INDEX IF NOT EXISTS live_name ON agents(gid,name)
     WHERE phase IN ('binding','leased','draining');
+-- Each private shared environment has one physical lease in agents. Logical
+-- members reuse a lane only after the shim has fenced its previous serial.
+CREATE TABLE IF NOT EXISTS shared_members (
+    serial INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT UNIQUE NOT NULL,
+    gid TEXT NOT NULL REFERENCES groups(id),
+    lease TEXT NOT NULL REFERENCES agents(id),
+    credential BLOB NOT NULL CHECK(length(credential)=32),
+    name TEXT NOT NULL,
+    batch TEXT NOT NULL,
+    lane INTEGER NOT NULL CHECK(lane BETWEEN 0 AND 7),
+    closing_ms INTEGER,
+    closed_ms INTEGER,
+    terminal INTEGER NOT NULL DEFAULT 0 CHECK(terminal IN (0,1))
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS live_member ON shared_members(gid,name) WHERE closed_ms IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS live_lane ON shared_members(lease,lane) WHERE closed_ms IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS last_member ON shared_members(lease) WHERE terminal=1;
+CREATE INDEX IF NOT EXISTS member_batch ON shared_members(gid,batch);
+CREATE INDEX IF NOT EXISTS member_lease ON shared_members(lease);
+-- Attribute a physical teardown to exactly one batch, including expiration,
+-- forced deletion and recovery. In-flight members wait for actual destruction.
+CREATE TRIGGER IF NOT EXISTS draining_members AFTER UPDATE OF phase ON agents
+WHEN OLD.phase='leased' AND NEW.phase<>'leased' AND OLD.name=':shared' BEGIN
+    UPDATE shared_members SET terminal=1 WHERE serial=(
+        SELECT max(serial) FROM shared_members WHERE lease=OLD.id AND closed_ms IS NULL
+    );
+END;
+CREATE TRIGGER IF NOT EXISTS destroyed_members AFTER UPDATE OF phase ON agents
+WHEN NEW.phase='destroyed' AND OLD.name=':shared' BEGIN
+    UPDATE shared_members SET closed_ms=NEW.closed_ms
+        WHERE lease=OLD.id AND closed_ms IS NULL;
+END;
 -- A durable workspace is optional. A live writer excludes offline import or clone.
 -- Each Group has at most one staged image in addition to its published image.
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -152,4 +185,4 @@ CREATE INDEX IF NOT EXISTS live_agent ON agents(gid, phase, closed_ms);
 CREATE INDEX IF NOT EXISTS recent_close ON agents(gid, closed_ms) WHERE closed_ms IS NOT NULL;
 CREATE INDEX IF NOT EXISTS pending_admissions ON requests(admitting) WHERE admitting=1 AND reply IS NULL;
 CREATE INDEX IF NOT EXISTS unfinished ON agents(gid) WHERE phase NOT IN ('reset_verified','destroyed');
-PRAGMA user_version = 4;
+PRAGMA user_version = 5;

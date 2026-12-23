@@ -106,7 +106,7 @@ asyncio.run(main())
         rejected = await asyncio.to_thread(
             subprocess.run, [old.daemon, *host.args[1:]], capture_output=True, timeout=20
         )
-        assert rejected.returncode != 0 and b"unsupported ledger version 4" in rejected.stderr
+        assert rejected.returncode != 0 and b"unsupported ledger version 5" in rejected.stderr
         assert host.inspect()["artifact_bytes"] == 5
         restored = Host(old, slots=1, pool=False)
         backup(

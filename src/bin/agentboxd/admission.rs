@@ -120,6 +120,7 @@ pub struct Batch<'a> {
     pub names: &'a [String],
     pub machine: &'a Machine,
     pub retention: Option<crate::session::Intent<'a>>,
+    pub shared: Option<&'a [String]>,
     pub pooled: bool,
     pub warm: Warm,
     pub timeout_s: u32,
@@ -127,6 +128,7 @@ pub struct Batch<'a> {
 }
 
 enum Decision {
+    Joined(Response),
     Launch(Vec<Slot>),
     Bind(Vec<Assignment>),
     Wait,
@@ -407,6 +409,13 @@ impl Runtime {
                 return Err(Error::denied().into());
             }
             let count = b.names.len();
+            if let Some(names) = b.shared {
+                match crate::shared::existing(db, b, names)? {
+                    crate::shared::Existing::Joined(reply) => return Ok(Decision::Joined(reply)),
+                    crate::shared::Existing::Pending => return Ok(Decision::Wait),
+                    crate::shared::Existing::Absent => store::check_names(db, b.group, names)?,
+                }
+            }
             if !self.group_room(db, b, true)? {
                 return Ok(Decision::Wait);
             }
@@ -518,6 +527,7 @@ impl Runtime {
                         lease: a.agent.clone(),
                         until_ms: expires,
                         credential,
+                        shared: b.shared.is_some(),
                     },
                 )
                 .await?;
@@ -531,7 +541,10 @@ impl Runtime {
                 store::pool_epoch(db)?;
             }
             ensure!(expires > now_ms(), "expired before commit");
-            let reply = store::activate(db, b.key, b.group, bindings, expires)?;
+            let sharing = b
+                .shared
+                .map(|names| crate::shared::Join { names, credential });
+            let reply = store::activate(db, b.key, b.group, bindings, expires, sharing)?;
             if let Some(intent) = &b.retention {
                 ensure!(bindings.len() == 1 && !b.pooled, "invalid retained lease");
                 intent.register(db, b.group, &bindings[0].agent)?;
@@ -558,6 +571,7 @@ impl Runtime {
             self.authorize_batch(b)?;
             let changed = self.changed.notified();
             match self.choose(b, &ticket, epoch)? {
+                Decision::Joined(reply) => return Ok(reply),
                 Decision::Wait => (),
                 Decision::Launch(slots) => {
                     for slot in slots {
@@ -605,7 +619,11 @@ impl Runtime {
             if let Some(cached) = b.key.cached(db)? {
                 return Ok(Some(cached));
             }
-            self.group_room(db, &b, false)?;
+            if b.shared.is_none() {
+                self.group_room(db, &b, false)?;
+            } else {
+                store::group(db, b.owner, b.group, true)?;
+            }
             if b.pooled {
                 epoch = store::pool_epoch(db)?;
             }

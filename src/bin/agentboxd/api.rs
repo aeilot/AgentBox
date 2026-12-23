@@ -17,7 +17,11 @@ use tokio::{
 };
 
 impl Runtime {
-    async fn until<T>(&self, secs: u32, mut read: impl FnMut() -> Result<Option<T>>) -> Result<T> {
+    pub(crate) async fn until<T>(
+        &self,
+        secs: u32,
+        mut read: impl FnMut() -> Result<Option<T>>,
+    ) -> Result<T> {
         let end = Instant::now() + Duration::from_secs(secs.into());
         loop {
             let changed = self.changed.notified();
@@ -137,12 +141,18 @@ impl Runtime {
     ) -> Result<Option<Response>> {
         crate::validate::request(&self.cfg, &who, &r, &context)?;
         let owner = &who.principal;
-        let key = &Key::with_context(
-            owner,
-            &r.command,
-            r.id.as_deref().unwrap_or_default(),
-            &context,
-        )?;
+        let id = r.id.as_deref().unwrap_or_default();
+        let key = &match &r.command {
+            // A replay is subject to the original member credential too.
+            Spawn { group, profile, .. } if profile.sharing == "shared" => Key::group(
+                owner,
+                group,
+                id,
+                &(&r.command, crate::config::credential_id(&r.token)?),
+            )?
+            .admission(),
+            _ => Key::with_context(owner, &r.command, id, &context)?,
+        };
         let db = &self.db;
         // A low watermark must not strand an active lease, consume additional
         // request IDs, or suppress a reply that is already durable.
@@ -162,7 +172,8 @@ impl Runtime {
                     && !db.read(store::pool_gate)?.blocked;
                 Response::Ok(json!({
                     "version": wire::VERSION,
-                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1, "profiles": 1, "retained_sessions": 1, "jobs": 1, "network":1, "workspace_archive":1},
+                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1, "profiles": 1, "retained_sessions": 1, "jobs": 1, "network":1, "workspace_archive":1, "shared":1, "auto":1},
+                    "shared_members":shim::LANES,
                     "workspace_limits": {"tree_bytes":agentbox::tree::MAX_TREE, "chunk_bytes":wire::MAX_ARTIFACT},
                     "runtime_version": env!("CARGO_PKG_VERSION"),
                     "artifact_limits": {
@@ -222,14 +233,20 @@ impl Runtime {
                 lease_s,
                 timeout_s,
             } => {
+                let anchor = [crate::shared::ANCHOR.to_owned()];
+                let shared = (profile.sharing == "shared").then_some(names.as_slice());
+                if shared.is_some() && names.len() > shim::LANES {
+                    return Err(Error::capacity().into());
+                }
                 self.admit(Batch {
                     owner,
                     token: &r.token,
                     group: &group,
                     key,
-                    names: &names,
+                    names: if shared.is_some() { &anchor } else { &names },
                     machine: self.cfg.catalog.select(&profile)?,
                     retention: None,
+                    shared,
                     pooled: profile.reuse != Reuse::None,
                     warm,
                     lease_s,
@@ -237,7 +254,13 @@ impl Runtime {
                 })
                 .await?
             }
-            Stop { group, agent } => self.stop(owner, &group, &agent, key).await?,
+            Stop { group, agent } => match self
+                .stop_member(owner, &group, &agent, &r.token, key)
+                .await?
+            {
+                Some(reply) => reply,
+                None => self.stop(owner, &group, &agent, key).await?,
+            },
             Reclaimed {
                 group,
                 batch,
@@ -281,9 +304,9 @@ impl Runtime {
                 timeout_s,
             } => {
                 let execution = wire::id();
-                let s = db.write(|db| {
+                let (s, member) = db.write(|db| {
                     store::group(db, owner, &group, true)?;
-                    let lease = crate::session::resolve(db, &group, &agent)?;
+                    let (lease, member) = crate::shared::resolve(db, &group, &agent, &r.token)?;
                     let slot = store::current(db, &group, &lease)?;
                     if !context.is_empty() && self.cfg.catalog.for_slot(&slot).is_none() {
                         return Err(Error::new(
@@ -301,15 +324,20 @@ impl Runtime {
                     }
                     // A stream cannot be replayed. Persist its consumed key before handoff.
                     key.begin(db)?;
-                    store::audit(
-                        db,
-                        "exec",
-                        json!({"agent":lease,"execution":execution,"group":group}),
-                    )?;
-                    Ok(slot)
+                    let mut details = json!({"agent":lease,"execution":execution,"group":group});
+                    if member.is_some() {
+                        details["member"] = json!(agent);
+                    }
+                    store::audit(db, "exec", details)?;
+                    Ok((slot, member))
                 })?;
                 let action = Control::Run {
-                    lease: agent,
+                    member,
+                    lease: if member.is_some() {
+                        s.agent.clone().ok_or_else(Error::stale)?
+                    } else {
+                        agent
+                    },
                     argv,
                     context,
                     timeout_s,

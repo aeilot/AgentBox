@@ -258,7 +258,7 @@ impl Worker {
             let busy = if service {
                 self.jobs.service.as_ref().is_some_and(Job::running)
             } else {
-                self.session.is_some() || self.jobs.foreground_running()
+                self.streams.running() || self.jobs.foreground_running()
             };
             if busy {
                 return Ok(Response::Error(Error::new("Busy", "job slot in use")));

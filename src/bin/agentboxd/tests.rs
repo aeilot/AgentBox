@@ -33,7 +33,7 @@ fn migrate_live_v1_inventory_once() -> Result<()> {
     for _ in 0..2 {
         Store::open(&path)?.read(|db| {
             let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            assert_eq!(version, 4);
+            assert_eq!(version, 5);
             let old = slot(db, "old")?;
             assert!(old.pooled && old.reusable);
             assert_eq!(old.policy, "previous");
@@ -274,7 +274,7 @@ fn stale_proofs_and_replayed_release_do_not_change_the_new_payer() -> Result<()>
             &["coder".into()],
             &[(s.clone(), Some(45))],
         )?;
-        activate(db, &key, &gid, &bindings, now_ms() + 60000)?;
+        activate(db, &key, &gid, &bindings, now_ms() + 60000, None)?;
         draining(db, &slot(db, &s.id)?)?;
         let old = slot(db, &s.id)?;
         revoked(db, &old, Some(173))?;
@@ -484,7 +484,7 @@ fn full_ledger_rolls_back_revocation_and_keeps_the_reservation() -> Result<()> {
             &["coder".into()],
             &[(s.clone(), Some(12))],
         )?;
-        activate(db, &key, &gid, &batch, now_ms() + 60000)?;
+        activate(db, &key, &gid, &batch, now_ms() + 60000, None)?;
         draining(db, &slot(db, &s.id)?)?;
         Ok((gid, slot(db, &s.id)?))
     })?;

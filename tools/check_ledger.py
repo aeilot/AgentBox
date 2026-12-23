@@ -9,7 +9,7 @@ import sqlite3
 import sys
 from collections import Counter
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -43,6 +43,11 @@ class Slot:
     batch: str | None = None
     previous: str | None = None
     cpu: int | None = 0
+    members: dict = field(default_factory=dict)
+
+    def close_members(self):
+        if self.members:
+            max(self.members.values(), key=lambda r: r["serial"])["terminal"] = True
 
     @property
     def generation(self):
@@ -55,8 +60,8 @@ class Slot:
         require(self.state == ("preparing" if initial else "resetting"), "unexpected proof")
         require(self.group is None and self.agent == event["agent"], "unsettled handover")
         proof = event["proof"]
-        for field in ("guest_identity", "boot_id", "verification"):
-            require(re.fullmatch("[0-9a-f]{32}", proof[field]), "invalid proof identity")
+        for key in ("guest_identity", "boot_id", "verification"):
+            require(re.fullmatch("[0-9a-f]{32}", proof[key]), "invalid proof identity")
         require(natural(proof["vm_pid"]) and proof["vm_pid"] > 1, "invalid VMM")
         require(natural(proof["generation"]), "invalid generation")
         digest = proof["baseline_sha256"]
@@ -85,6 +90,7 @@ class Replay:
         self.budgets = {}
         self.workspaces = {}
         self.workspace_digests = {}
+        self.members = {}
         self.cpu = Counter()
         self.incomplete = set()
         self.pool_cpu = self.unknown = self.transfers = self.resets = 0
@@ -164,6 +170,45 @@ class Replay:
                 self.transfers += 1
             s.state, s.previous = "leased", s.group
 
+    def membership(self, kind, data):
+        lease, group, member = data["agent"], data["group"], data["member"]
+        matches = [s for s in self.live.values() if s.agent == lease and s.group == group]
+        require(len(matches) == 1, "member without physical lease")
+        s = matches[0]
+        require(s.state == "leased" and not s.retained and not s.pooled, "invalid shared lease")
+        if kind == "member_join":
+            require(
+                member not in self.members and re.fullmatch("[0-9a-f]{32}", member),
+                "invalid member ID",
+            )
+            require(
+                natural(data["lane"]) and data["lane"] < 8 and natural(data["serial"]),
+                "invalid lane",
+            )
+            require(all(r["lane"] != data["lane"] for r in s.members.values()), "duplicate lane")
+            row = dict(
+                lease=lease,
+                gid=group,
+                batch=data["batch"],
+                lane=data["lane"],
+                serial=data["serial"],
+                closing=False,
+                closed=False,
+                terminal=False,
+            )
+            self.members[member] = s.members[member] = row
+            return
+        require(member in s.members, "unknown shared member")
+        row = s.members[member]
+        if kind == "member_fence":
+            require(not row["closing"], "duplicate member fence")
+            row["closing"] = True
+        else:
+            require(row["closing"], "member released before fence")
+            row["closed"] = True
+            del s.members[member]
+            require(s.members, "last member released without physical teardown")
+
     def record(self, seq, kind, data):
         require(seq == self.seq + 1, "missing audit event")
         self.seq = seq
@@ -210,6 +255,8 @@ class Replay:
             self.reserve(data)
         elif kind == "leased":
             self.activate(data)
+        elif kind in {"member_join", "member_fence", "member_left"}:
+            self.membership(kind, data)
         elif kind in {"session_open", "session_resume", "session_park"}:
             matches = [
                 s
@@ -217,7 +264,7 @@ class Replay:
                 if s.state == "leased" and s.agent == data["agent"] and s.group == data["group"]
             ]
             require(
-                len(matches) == 1 and not matches[0].pooled,
+                len(matches) == 1 and not matches[0].pooled and not matches[0].members,
                 "retention requires an exclusive private lease",
             )
             session = matches[0]
@@ -268,6 +315,14 @@ class Replay:
                     and not s.parked
                     and s.agent == data["agent"]
                     and s.group == data["group"]
+                    and (
+                        (not s.members and "member" not in data)
+                        or (
+                            kind == "exec"
+                            and data.get("member") in s.members
+                            and not s.members[data["member"]]["closing"]
+                        )
+                    )
                     for s in self.live.values()
                 ),
                 "execution outside lease",
@@ -311,6 +366,7 @@ class Replay:
             s.owner(data)
             require(s.state in ("binding", "leased"), "invalid drain")
             s.state = "draining"
+            s.close_members()
         elif kind == "revoked":
             s.owner(data)
             require(s.state in ("draining", "retiring") and s.group, "invalid revocation")
@@ -328,9 +384,12 @@ class Replay:
             s.owner(data)
             require(s.state != "retiring" and data["from"] == s.state, "invalid retirement")
             s.state = "retiring"
+            s.close_members()
         elif kind == "destroyed":
             s.owner(data)
             require(s.state == "retiring" and s.size == data["reserved_mib"], "invalid teardown")
+            for row in s.members.values():
+                row["closed"] = True
             del self.live[key]
         else:
             raise InvalidLedger("unknown slot event")
@@ -387,6 +446,17 @@ class Replay:
                 for r in db.execute("SELECT * FROM retained")
             }
         require(actual == retained, "retained inventory mismatch")
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 5:
+            n = 0
+            for row in db.execute(
+                "SELECT id,gid,lease,batch,lane,serial,closing_ms IS NOT NULL AS closing,"
+                "closed_ms IS NOT NULL AS closed,terminal FROM shared_members"
+            ):
+                entry = dict(row)
+                member = entry.pop("id")
+                require(self.members.get(member) == entry, "shared membership mismatch")
+                n += 1
+            require(n == len(self.members), "missing shared member")
         staged = 0
         if db.execute("PRAGMA user_version").fetchone()[0] >= 4:
             observed = {}
@@ -452,7 +522,7 @@ def replay(path):
         db.row_factory = sqlite3.Row
         db.executescript("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        require(version in (2, 3, 4), "requires ledger version 2, 3 or 4")
+        require(version in (2, 3, 4, 5), "requires ledger version 2, 3, 4 or 5")
         if version >= 3:
             total = db.execute("SELECT bytes FROM artifact_usage WHERE singleton=1").fetchone()
             used = db.execute("SELECT coalesce(sum(length(body)),0) FROM artifacts").fetchone()[0]

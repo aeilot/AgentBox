@@ -15,6 +15,7 @@ mod network;
 mod runtime;
 mod server;
 mod session;
+mod shared;
 mod shim;
 mod stats;
 mod store;

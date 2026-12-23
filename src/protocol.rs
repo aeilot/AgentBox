@@ -94,6 +94,14 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Join the Group's private microVM under the original credential.
+    pub fn shared(image: impl Into<String>) -> Self {
+        Self {
+            sharing: "shared".into(),
+            ..Self::microvm(image)
+        }
+    }
+
     pub fn microvm(image: impl Into<String>) -> Self {
         Self {
             image: image.into(),

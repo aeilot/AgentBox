@@ -19,7 +19,8 @@ MAX_FRAME = 256 * 1024
 MAX_INPUT = 512 * 1024
 CHUNK = 8192
 UID = 65534
-PROTOCOL = 6
+PROTOCOL = 7
+SHARED_LANES = 8
 HANDSHAKE_POLL_MS = 20
 BASE_ENV = {
     "PATH": "/usr/bin:/bin",
@@ -101,6 +102,7 @@ class Supervisor:
         self.events = selectors.DefaultSelector() if parent is None else parent.events
         self.job = "/run/jobs/foreground" if parent is None else "/run/jobs/service"
         self.service = None
+        self.members = {}
         self.terminal = None
         self.buffer = bytearray()
         self.proc = None
@@ -320,7 +322,14 @@ class Supervisor:
                 or set(msg) != {"op", "epoch", "nonce"}
             ):
                 raise ValueError("invalid quiesce request")
-            if self.proc or self.pending or self.output or self.buffer or self.service:
+            if (
+                self.proc
+                or self.pending
+                or self.output
+                or self.buffer
+                or self.service
+                or self.members
+            ):
                 raise ValueError("guest still busy")
             # This incarnation accepts no more work, even if pause fails.
             self.quiesced = True
@@ -333,6 +342,33 @@ class Supervisor:
             raise ValueError("stale generation")
         execution = msg["execution"]
         body = msg["body"]
+        if body["op"] == "exec" and "lane" in body:
+            # Trusted peers share the filesystem and uid. Each command still
+            # gets its own child cgroup, input credit and output stream.
+            lane = body["lane"]
+            if (
+                type(lane) is not int
+                or not 0 <= lane < SHARED_LANES
+                or self.job != "/run/jobs/foreground"
+                or self.service
+                or self.proc
+                or (lane in self.members and self.members[lane].proc)
+            ):
+                raise ValueError("unexpected shared command")
+            self.fresh = False
+            peer = Supervisor(self)
+            peer.epoch = self.epoch
+            peer.job = f"/run/jobs/member-{lane}"
+            os.makedirs(peer.job, exist_ok=True)
+            self.members[lane] = peer
+            peer.handle(msg | {"body": {k: v for k, v in body.items() if k != "lane"}})
+            return
+        if self.members:
+            for peer in self.members.values():
+                if peer.execution == execution:
+                    peer.handle(msg)
+                    return
+            raise ValueError("unknown shared command")
         if body["op"] == "exec" and body.get("service"):
             if self.job != "/run/jobs/foreground" or (self.service and self.service.proc):
                 raise ValueError("unexpected service")
@@ -423,12 +459,14 @@ class Supervisor:
                 break
             if pid == 0:
                 break
-            for job in (self, self.service):
+            for job in (self, self.service, *self.members.values()):
                 if job and job.proc and job.proc.pid == pid:
                     job.proc.returncode = os.waitstatus_to_exitcode(status)
         self.reap()
         if self.service:
             self.service.reap()
+        for peer in self.members.values():
+            peer.reap()
 
     def on_pipe(self, key, stream):
         if key.fileobj.closed:
@@ -466,7 +504,11 @@ class Supervisor:
         self.handshake()
         self.events.register(self.channel, selectors.EVENT_READ, "control")
         while True:
-            active = self.proc or (self.service and self.service.proc)
+            active = (
+                self.proc
+                or (self.service and self.service.proc)
+                or any(peer.proc for peer in self.members.values())
+            )
             for key, _ in self.events.select(timeout=0.03 if active else None):
                 if key.data == "control":
                     self.control()

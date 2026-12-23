@@ -1,10 +1,10 @@
 {
   "aarch64": {
-    "browser": "sha256:228e7a788047f3f5c96886cf11a80d45b1428c62ce70e6991bfeb378cff06b73",
-    "desktop": "sha256:ba5c1cb6f7b2cd619d0e58df0300497e57a6978fb778640a61a7b28874331ac4"
+    "browser": "sha256:6dd4da561ba56c13b465243b558a3f0b7a07b37f0c32de681e17fddffd5ee79b",
+    "desktop": "sha256:4a5d80c9db84fe3db18d4a3bf02c4de935ad7cc3deb49ae7f7891e064bf69960"
   },
   "x86_64": {
-    "browser": "sha256:87706aae44a578ae67ac120aa16e89b67e85567e9b5e41fe296e8c8cd7255813",
-    "desktop": "sha256:a6c705d46a39b478ffaef5dcb27eacf2e6c1c9aab1622808dc3ff21db9144acf"
+    "browser": "sha256:03d6ab8da5222cbb3975a2fb45ac48893eeb46bca8690b29c6e350b90ff87310",
+    "desktop": "sha256:f72061bdf8b1d39107cb6abacde9a8aa437da1e1d475e7f8f08471d50cfdfa9f"
   }
 }

@@ -20,6 +20,7 @@ def main():
         "profiles",
         "oci",
         "sessions",
+        "shared",
         "jobs",
         "network",
         "remote",

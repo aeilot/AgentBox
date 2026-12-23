@@ -37,6 +37,8 @@ impl Intent<'_> {
 
 /// Only for caller-supplied handles. Internal settlement always uses the Agent ID.
 pub fn resolve(db: &Connection, gid: &str, handle: &str) -> Result<String> {
+    // Internal accounting handles never authorize member execution.
+    ensure!(!crate::shared::internal(db, gid, handle)?, Error::stale());
     let row = db
         .query_row(
             "SELECT agent,handle=?1 AND parked_ms IS NULL AND switching_ms IS NULL
@@ -189,7 +191,9 @@ impl Runtime {
                     Error::invalid("invalid session duration")
                 );
                 ensure!(
-                    profile.reuse == Reuse::None && profile.network == "none",
+                    profile.reuse == Reuse::None
+                        && profile.network == "none"
+                        && profile.sharing == "exclusive",
                     Error::invalid("sessions need private offline leases")
                 );
                 validate::validate_profile(&self.cfg, who, profile, Warm::Prefer)?;
@@ -240,6 +244,7 @@ impl Runtime {
                         warm: Warm::Prefer,
                         lease_s: *lease_s,
                         timeout_s: *timeout_s,
+                        shared: None,
                         retention: Some(Intent {
                             thread_key: &thread_key,
                             idle_s: *idle_s,

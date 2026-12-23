@@ -176,7 +176,9 @@ pub fn validate_profile(
     profile: &wire::Profile,
     warm: Warm,
 ) -> wire::Result<()> {
-    if profile.isolation != "microvm" || profile.sharing != "exclusive" {
+    if !matches!(profile.isolation.as_str(), "microvm" | "auto")
+        || !matches!(profile.sharing.as_str(), "exclusive" | "shared")
+    {
         return Err(Error::new(
             "IsolationUnavailable",
             "unsupported profile or image",
@@ -185,6 +187,16 @@ pub fn validate_profile(
     let machine = cfg.catalog.select(profile)?;
     if !machine.permitted(identity) {
         return Err(Error::denied());
+    }
+    if profile.sharing == "shared"
+        && (profile.reuse != Reuse::None
+            || profile.network != "none"
+            || machine.image.tools.is_some())
+    {
+        return Err(Error::new(
+            "IsolationUnavailable",
+            "shared members require a private offline microVM",
+        ));
     }
     if (profile.network != "none" || machine.image.tools.is_some()) && profile.reuse != Reuse::None
     {

@@ -159,6 +159,7 @@ impl Runtime {
         validate::handle(agent)?;
         let (slot, policy) = self.db.read(|db| {
             store::group(db, &who.principal, group, true)?;
+            ensure!(!crate::shared::internal(db, group, agent)?, Error::stale());
             let slot = store::current(db, group, agent)?;
             let policy = self
                 .cfg

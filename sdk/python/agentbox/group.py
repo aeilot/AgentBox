@@ -79,12 +79,16 @@ def profile(
     *,
     image: str,
     isolation="microvm",
-    sharing="exclusive",
+    sharing=None,
     reuse="none",
     vcpus=1,
     guest_memory="512MiB",
     network="none",
 ) -> dict:
+    if isolation == "shared" and sharing in (None, "shared"):
+        isolation, sharing = "microvm", "shared"
+    if sharing is None:
+        sharing = "exclusive"
     return dict(
         image=image,
         isolation=isolation,
@@ -198,6 +202,8 @@ class Group:
         self, name: str, *, auto_save: bool = False, source=None, expected_version=None, **kwargs
     ) -> AsyncIterator[Workspace]:
         """Start a private checkout in its own lease. Save explicitly by default."""
+        if kwargs.get("sharing") == "shared" or kwargs.get("isolation") == "shared":
+            raise AgentBoxError("IsolationUnavailable", "project checkout requires exclusive use")
         require_capability(await self._client.info(), "workspace")
         async with self.lease(name, **kwargs) as agent:
             project = await Workspace.checkout(
@@ -263,6 +269,8 @@ class Group:
         if isinstance(names, str):
             raise TypeError("names must be a sequence of roles")
         batch = request_key(request_id)
+        if "image" not in spec:
+            spec["image"] = (await self._client.info())["image"]
         response = await self._request(
             "spawn",
             names=list(names),
@@ -272,7 +280,10 @@ class Group:
             timeout_s=timeout_s,
             request_id=batch,
         )
-        return [Agent(self, a["id"], a["name"], a["expires_ms"], batch) for a in response["agents"]]
+        return [
+            Agent(self, a["id"], a["name"], a["expires_ms"], batch, a.get("sharing", "exclusive"))
+            for a in response["agents"]
+        ]
 
     def browser(self, name: str, **options):
         """Start an exclusive, operator-approved Chromium guest."""
@@ -329,7 +340,14 @@ class Group:
     async def agents(self) -> list["Agent"]:
         result = await self._request("agents")
         return [
-            Agent(self, a["id"], a["name"], a["expires_ms"], a.get("batch"))
+            Agent(
+                self,
+                a["id"],
+                a["name"],
+                a["expires_ms"],
+                a.get("batch"),
+                a.get("sharing", "exclusive"),
+            )
             for a in result["agents"]
         ]
 
@@ -351,6 +369,7 @@ class Agent:
     name: str
     expires_ms: int
     batch_id: str | None
+    sharing: str = "exclusive"
 
     async def _tree(self, op: str, path: str, data=b"", *, request_id=None) -> bytes:
         require_capability(await self.group._client.info(), "file_tree")

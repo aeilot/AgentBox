@@ -235,7 +235,7 @@ impl Store {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 4, "unsupported ledger version {version}");
+        ensure!(version <= 5, "unsupported ledger version {version}");
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;")?;
         let migration = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if version == 1 {
@@ -331,12 +331,13 @@ pub fn agents(db: &Connection, gid: &str) -> Result<Value> {
     let mut stmt = db.prepare(
         "SELECT coalesce(r.handle,a.id),a.name,a.phase,a.expires_ms,a.batch
          FROM agents a LEFT JOIN retained r ON r.agent=a.id
-         WHERE a.gid=? AND a.phase='leased' AND r.parked_ms IS NULL
+         WHERE a.gid=? AND a.phase='leased' AND a.name<>':shared' AND r.parked_ms IS NULL
            AND r.switching_ms IS NULL ORDER BY a.rowid",
     )?;
-    let rows:Vec<Value>=stmt.query_map([gid],|row|Ok(json!({"id":row.get::<_,String>(0)?,
+    let mut rows:Vec<Value>=stmt.query_map([gid],|row|Ok(json!({"id":row.get::<_,String>(0)?,
         "name":row.get::<_,String>(1)?,"phase":row.get::<_,String>(2)?,"expires_ms":row.get::<_,i64>(3)?,"batch":row.get::<_,String>(4)?})))?
         .collect::<rusqlite::Result<_>>()?;
+    crate::shared::list(db, gid, &mut rows)?;
     Ok(json!({"agents":rows}))
 }
 pub fn create(
@@ -407,6 +408,9 @@ pub fn usage(db: &Connection, gid: &str) -> Result<(u64, u64)> {
     )?)
 }
 pub fn report(db: &Connection, gid: &str, batch: &str) -> Result<Option<Value>> {
+    if let Some(members) = crate::shared::report(db, gid, batch)? {
+        return Ok(members);
+    }
     let (n, reset, destroyed): (u32, u32, u32) = db.query_row(
         "SELECT COUNT(*),COALESCE(sum(phase='reset_verified'),0),COALESCE(sum(phase='destroyed'),0)
          FROM agents WHERE gid=? AND batch=?",
@@ -527,8 +531,13 @@ pub fn check_budget(
     {
         return Err(Error::capacity().into());
     }
+    check_names(db, gid, names)
+}
+
+pub fn check_names(db: &Connection, gid: &str, names: &[String]) -> Result<()> {
     for name in names {
-        if db.query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE gid=? AND name=? AND phase IN ('binding','leased','draining'))",
+        if db.query_row("SELECT EXISTS(SELECT 1 FROM agents WHERE gid=?1 AND name=?2 AND phase IN ('binding','leased','draining'))
+           OR EXISTS(SELECT 1 FROM shared_members WHERE gid=?1 AND name=?2 AND closed_ms IS NULL)",
             params![gid,name],|r|r.get::<_,bool>(0))?{
             return Err(Error::conflict("agent name already in use").into())
         }
@@ -586,6 +595,7 @@ pub fn activate(
     gid: &str,
     bindings: &[Assignment],
     expires: i64,
+    sharing: Option<crate::shared::Join<'_>>,
 ) -> Result<Response> {
     group(db, &key.owner, gid, true)?;
     let mut result = Vec::new();
@@ -603,6 +613,13 @@ pub fn activate(
         "leased",
         json!({"group":gid,"batch":key.id,"agents":result}),
     )?;
+    if let Some(join) = sharing {
+        ensure!(
+            bindings.len() == 1 && !bindings[0].slot.pooled,
+            "invalid sharing assignment"
+        );
+        result = join.attach(db, gid, &key.id, &bindings[0].agent, expires)?;
+    }
     let response = Response::Ok(json!({"agents":result}));
     key.finish(db, &response)?;
     Ok(response)

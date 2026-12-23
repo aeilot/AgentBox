@@ -325,6 +325,7 @@ impl Runtime {
         let mut workers = JoinSet::new();
         let slots = self.db.write(|db| {
             crate::session::reap(db, startup)?;
+            crate::shared::reap(db, startup)?;
             let mut inventory = store::slots(db)?;
             let paused = !self.cfg.pool_enabled();
             let draining = config::pool_draining(&self.cfg.state) || store::pool_gate(db)?.blocked;

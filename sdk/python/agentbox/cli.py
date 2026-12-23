@@ -146,6 +146,7 @@ def parser() -> argparse.ArgumentParser:
         default="none",
         help="private VM, never-leased pool VM, or accept host policy",
     )
+    run.add_argument("--isolation", choices=("microvm", "auto", "shared"), default="microvm")
     run.add_argument("--warm", choices=("prefer", "required"), default="prefer")
     run.add_argument(
         "--allow-dev",
@@ -195,6 +196,7 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
     try:
         spec = dict(
             image=shape["image"],
+            isolation=args.isolation,
             vcpus=args.vcpus,
             guest_memory=args.guest_memory,
             network=args.network,
@@ -316,6 +318,12 @@ def main() -> int:
             root.error("invalid command or admission timeout")
         if args.reuse == "none" and args.warm == "required":
             root.error("required inventory needs --reuse fresh or --reuse global")
+        if args.isolation == "shared" and (
+            not args.group or args.workspace or args.reuse != "none" or args.network != "none"
+        ):
+            root.error(
+                "shared execution needs an existing Group and private offline profile without checkout"
+            )
     if args.command == "resize" and args.cpu is None and args.memory is None:
         root.error("resize needs --cpu or --memory")
     if args.command == "resize" and args.request_id is not None and args.version is None:

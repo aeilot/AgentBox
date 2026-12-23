@@ -19,8 +19,11 @@ const IO_LIMIT: Duration = Duration::from_secs(3);
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 mod bridge;
 mod journal;
+mod streams;
 use bridge::Bridge;
 use journal::Jobs;
+use streams::Streams;
+pub use streams::{LANES, Member};
 
 #[derive(Serialize, Deserialize)]
 pub struct Boot {
@@ -49,6 +52,12 @@ pub enum Control {
         lease: String,
         until_ms: i64,
         credential: [u8; 32],
+        #[serde(default)]
+        shared: bool,
+    },
+    CloseMember {
+        lease: String,
+        member: Member,
     },
     Rotate {
         lease: String,
@@ -62,6 +71,8 @@ pub enum Control {
     },
     Run {
         lease: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        member: Option<Member>,
         argv: Vec<String>,
         context: wire::ExecOptions,
         timeout_s: u32,
@@ -139,6 +150,7 @@ pub async fn call(dir: &Path, action: Control, client: Option<&UnixStream>) -> R
 }
 
 struct Session {
+    serial: i64,
     execution: String,
     stream: Option<BufReader<UnixStream>>,
     decoder: Decoder,
@@ -203,7 +215,7 @@ struct Worker {
     handle: Option<String>,
     cutoff: Instant,
     wall_deadline: Option<i64>,
-    session: Option<Session>,
+    streams: Streams,
     jobs: Jobs,
     bridge: Option<Bridge>,
 }
@@ -234,7 +246,7 @@ struct Envelope {
 enum Next {
     Request(UnixStream),
     Guest(wire::Result<Envelope>),
-    Client(wire::Result<Input>),
+    Client(usize, wire::Result<Input>),
     Tick,
 }
 
@@ -282,7 +294,7 @@ impl Worker {
                 fresh,
             } => {
                 let mut status = self.status();
-                let result = if !self.active(&lease) || self.boot.pooled {
+                let result = if !self.active(&lease) || self.boot.pooled || self.streams.shared {
                     Response::Error(Error::stale())
                 } else {
                     self.job_action(action, fresh).await?
@@ -302,7 +314,16 @@ impl Worker {
                 lease,
                 until_ms,
                 credential,
+                shared,
             } if self.phase == "bound" && self.lease.as_ref() == Some(&lease) => {
+                ensure!(
+                    !shared
+                        || (!self.boot.pooled
+                            && self.boot.image.network.is_none()
+                            && self.boot.image.tools.is_none()),
+                    "incompatible shared lease"
+                );
+                self.streams.shared = shared;
                 let left = until_ms - super::now_ms();
                 ensure!(left > 0, "expired before activation");
                 self.cutoff = Instant::now() + Duration::from_millis(left as u64);
@@ -329,7 +350,8 @@ impl Worker {
                 && self.bridge.is_none()
                 && self.lease.as_ref() == Some(&lease)
                 && self.active(&previous)
-                && self.session.is_none()
+                && !self.streams.shared
+                && !self.streams.running()
                 && !self.jobs.running() =>
             {
                 self.jobs = Jobs::default();
@@ -349,28 +371,67 @@ impl Worker {
                     let _ = send(&mut stream, &Response::Error(Error::stale())).await;
                 }
             }
+            Control::CloseMember { lease, member } => {
+                let mut status = self.status();
+                let lane = member.lane;
+                let answer = if !self.active(&lease)
+                    || !self.streams.shared
+                    || lane >= LANES
+                    || member.serial <= 0
+                {
+                    Response::Error(Error::stale())
+                } else {
+                    self.streams.closed[lane] = self.streams.closed[lane].max(member.serial);
+                    let pending = self.streams.active[lane]
+                        .as_ref()
+                        .is_some_and(|s| s.serial <= member.serial);
+                    if pending {
+                        let s = self.streams.active[lane].as_mut().unwrap();
+                        if !s.cancelling {
+                            s.emit(&Event::Failed {
+                                error: Error::stale(),
+                            })
+                            .await;
+                            s.cancelling = true;
+                            s.deadline = Instant::now() + IO_LIMIT;
+                            self.guest_input(lane, Input::Cancel).await?;
+                        }
+                    }
+                    Response::Ok(json!({"closed":!pending}))
+                };
+                status.job = Some(answer);
+                let _ = send(socket, &status).await;
+                return Ok(true);
+            }
             Control::Run {
                 lease,
+                member,
                 argv,
                 context,
                 timeout_s,
                 execution,
             } => {
                 let mut stream = client.context("missing exec stream")?;
-                if !self.active(&lease) {
+                let Some(lane) = self.streams.lane(member).filter(|_| self.active(&lease)) else {
                     let _ = send(&mut stream, &Response::Error(Error::stale())).await;
-                } else if self.session.is_some() || self.jobs.foreground_running() {
+                    return Ok(true);
+                };
+                if self.streams.active[lane].is_some() || self.jobs.foreground_running() {
                     let _ = send(
                         &mut stream,
                         &Response::Error(Error::new("Busy", "agent already has an active command")),
                     )
                     .await;
                 } else {
+                    let mut body = json!({"op":"exec","argv":argv,"context":context});
+                    if member.is_some() {
+                        body["lane"] = json!(lane);
+                    }
                     send(
                         self.vm.guest.get_mut(),
                         &json!({
                             "epoch":self.vm.proof.verification, "execution":execution,
-                            "body":{"op":"exec","argv":argv,"context":context}
+                            "body":body
                         }),
                     )
                     .await?;
@@ -378,7 +439,8 @@ impl Worker {
                         send(&mut stream, &Response::Ok(json!({"execution":execution})))
                             .await
                             .is_ok();
-                    self.session = Some(Session {
+                    self.streams.active[lane] = Some(Session {
+                        serial: member.map_or(0, |m| m.serial),
                         execution,
                         stream: acknowledged.then(|| BufReader::new(stream)),
                         decoder: Decoder::default(),
@@ -390,7 +452,7 @@ impl Worker {
                         cutoff: self.cutoff,
                     });
                     if !acknowledged {
-                        self.guest_input(Input::Eof).await?;
+                        self.guest_input(lane, Input::Eof).await?;
                     }
                 }
             }
@@ -404,7 +466,7 @@ impl Worker {
                     return Ok(false);
                 }
                 self.jobs = Jobs::default();
-                if let Some(mut session) = self.session.take() {
+                for mut session in self.streams.active.iter_mut().filter_map(Option::take) {
                     session
                         .emit(&Event::Failed {
                             error: Error::stale(),
@@ -444,9 +506,11 @@ impl Worker {
         Ok(true)
     }
 
-    async fn guest_input(&mut self, input: Input) -> Result<()> {
+    async fn guest_input(&mut self, lane: usize, input: Input) -> Result<()> {
         let budget = IO_LIMIT.min(self.cutoff.saturating_duration_since(Instant::now()));
-        let session = self.session.as_ref().context("input without execution")?;
+        let session = self.streams.active[lane]
+            .as_ref()
+            .context("input without execution")?;
         let msg =
             json!({"epoch":self.vm.proof.verification, "execution":session.execution,"body":input});
         timeout(budget, send(self.vm.guest.get_mut(), &msg)).await??;
@@ -461,8 +525,8 @@ impl Worker {
                 _=self.guard.lost()=>break,
                 _=watchdog.tick()=>Next::Tick,
                 conn=listener.accept()=>Next::Request(conn?.0),
-                msg=self.vm.decoder.receive(&mut self.vm.guest),if self.session.is_some() || self.jobs.running()=>Next::Guest(msg),
-                input=async{self.session.as_mut().unwrap().input().await},if self.session.is_some()=>Next::Client(input),
+                msg=self.vm.decoder.receive(&mut self.vm.guest),if self.streams.running() || self.jobs.running()=>Next::Guest(msg),
+                (lane,input)=self.streams.read(),if self.streams.running()=>Next::Client(lane,input),
             };
             if self.expired() || !self.vm.alive()? {
                 break;
@@ -507,7 +571,11 @@ impl Worker {
                     if self.jobs.accept(&frame.execution, &frame.body)? {
                         continue;
                     }
-                    let session = self.session.as_mut().context("unknown execution")?;
+                    let lane = self
+                        .streams
+                        .locate(&frame.execution)
+                        .context("unknown execution")?;
+                    let session = self.streams.active[lane].as_mut().unwrap();
                     ensure!(
                         frame.epoch == self.vm.proof.verification
                             && frame.execution == session.execution,
@@ -522,7 +590,7 @@ impl Worker {
                                     ),
                                 })
                                 .await;
-                            self.session = None;
+                            self.streams.active[lane] = None;
                             continue;
                         }
                         GuestFrame::Control(GuestControl::Consumed { size }) => {
@@ -557,13 +625,13 @@ impl Worker {
                     let had_stream = session.stream.is_some();
                     session.emit(&event).await;
                     if matches!(event, Event::Exit { .. }) {
-                        self.session = None;
+                        self.streams.active[lane] = None;
                     } else if had_stream && session.stream.is_none() {
-                        self.guest_input(Input::Eof).await?;
+                        self.guest_input(lane, Input::Eof).await?;
                     }
                 }
-                Next::Client(input) => {
-                    let session = self.session.as_mut().unwrap();
+                Next::Client(lane, input) => {
+                    let session = self.streams.active[lane].as_mut().unwrap();
                     let input = match input {
                         Ok(Input::Stdin { data }) => {
                             let size = STANDARD.decode(&data).ok().map(|v| v.len());
@@ -598,29 +666,33 @@ impl Worker {
                         }
                     };
                     if matches!(input, Input::Cancel) {
-                        let session = self.session.as_mut().unwrap();
+                        let session = self.streams.active[lane].as_mut().unwrap();
                         if session.cancelling {
                             continue;
                         }
                         session.cancelling = true;
                         session.deadline = Instant::now() + IO_LIMIT;
                     }
-                    self.guest_input(input).await?;
+                    self.guest_input(lane, input).await?;
                 }
                 Next::Tick => {
                     if self.bridge.as_ref().is_some_and(Bridge::failed) {
                         break;
                     }
                     self.expire_jobs().await?;
-                    if let Some(session) = &mut self.session
-                        && Instant::now() >= session.deadline
-                    {
+                    for lane in 0..LANES {
+                        let Some(session) = self.streams.active[lane].as_mut() else {
+                            continue;
+                        };
+                        if Instant::now() < session.deadline {
+                            continue;
+                        }
                         if session.cancelling {
-                            break;
+                            return Ok(());
                         }
                         session.cancelling = true;
                         session.deadline = Instant::now() + IO_LIMIT;
-                        self.guest_input(Input::Cancel).await?;
+                        self.guest_input(lane, Input::Cancel).await?;
                     }
                 }
             }
@@ -655,7 +727,7 @@ pub async fn serve(boot: Boot) -> Result<()> {
         lease: None,
         handle: None,
         wall_deadline: None,
-        session: None,
+        streams: Streams::default(),
         jobs: Jobs::default(),
         bridge: None,
         boot,
