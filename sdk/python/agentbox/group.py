@@ -339,6 +339,12 @@ class Agent:
         reply, reader, writer = await self.group._client._begin(cmd, request_key(request_id))
         return Execution(reply["execution"], reader, writer)
 
+    async def run_application(self, args: Sequence[str] = (), **options) -> Completed:
+        """Run the approved OCI entrypoint. Nonempty arguments replace Cmd."""
+        if isinstance(args, (str, bytes)):
+            raise TypeError("pass application arguments as a sequence")
+        return await self.run(["/agentbox/application", *args], **options)
+
     async def run(
         self,
         argv: Sequence[str],

@@ -17,6 +17,7 @@ def main():
         "files",
         "workspaces",
         "profiles",
+        "oci",
         "pipeline",
         "lifecycle",
         "accounting",

@@ -54,13 +54,18 @@ def enter_directory(cwd):
         os.close(fd)
 
 
-def sandbox_child(cwd):
+def sandbox_child(cwd, application=False):
     # This process runs single-threaded. Drop all auxiliary groups before the uid.
     os.setgroups([])
     resource.setrlimit(resource.RLIMIT_NOFILE, (256, 256))
     resource.setrlimit(resource.RLIMIT_NPROC, (128, 128))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (64 << 20, 64 << 20))
+    if application:
+        # The builder creates this fixed root. No untrusted path is resolved
+        # before dropping credentials. The process inherits only its stdio.
+        os.chroot("/agentbox/application")
+        os.chdir("/")
     os.setgid(UID)
     os.setuid(UID)
     os.umask(0o077)
@@ -124,6 +129,16 @@ class Supervisor:
         ):
             self.send("context_rejected")
             return
+        application = argv[0] == "/agentbox/application"
+        if application:
+            try:
+                with open("/agentbox/application.json", "rb") as source:
+                    defaults = json.load(source)
+            except FileNotFoundError:
+                self.send("context_rejected")
+                return
+            argv = defaults["entrypoint"] + (argv[1:] or defaults["cmd"])
+            env = defaults["env"] | env
         try:
             self.proc = subprocess.Popen(
                 argv,
@@ -131,7 +146,7 @@ class Supervisor:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 start_new_session=True,
-                preexec_fn=lambda: sandbox_child(cwd),
+                preexec_fn=lambda: sandbox_child(cwd, application),
                 bufsize=0,
                 env=BASE_ENV | env,
             )

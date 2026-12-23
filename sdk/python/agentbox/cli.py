@@ -87,6 +87,7 @@ def parser() -> argparse.ArgumentParser:
         help="pin the trusted guest digest (default: AGENTBOX_IMAGE_DIGEST or server)",
     )
     run.add_argument("--vcpus", type=int, default=1, help="approved vCPU count")
+    run.add_argument("--application", action="store_true", help="use the bundled OCI entrypoint")
     run.add_argument("--guest-memory", default="512MiB", help="approved guest RAM, e.g. 1GiB")
     run.add_argument("--input", help="file or - for stdin, up to 16 MiB (default: empty)")
     run.add_argument("--cwd", help="existing absolute directory under /workspace in this VM")
@@ -273,6 +274,8 @@ def main() -> int:
         args.env = environment
         if args.argv[:1] == ["--"]:
             args.argv = args.argv[1:]
+        if args.application:
+            args.argv.insert(0, "/agentbox/application")
         if not args.argv or not args.argv[0]:
             root.error("run needs a command after --")
         if not (1 <= args.timeout <= 3600 and 1 <= args.queue_timeout <= 300):

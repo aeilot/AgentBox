@@ -166,7 +166,13 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--cache", type=Path, default=ROOT / ".build/downloads")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--oci-layout", type=Path, help="offline, operator-approved OCI application")
+    parser.add_argument("--oci-manifest", help="pin the platform manifest by sha256 digest")
     args = parser.parse_args()
+    if (args.oci_layout is None) != (args.oci_manifest is None):
+        parser.error("--oci-layout and --oci-manifest must be provided together")
+    if args.oci_layout and not args.output:
+        parser.error("use a separate --output directory for an application image")
     out = args.output or ROOT / ".build" / args.arch
     out.mkdir(parents=True, exist_ok=True)
     fs, kernel = base_guest(args.arch, args.cache / args.arch, args.offline)
@@ -175,6 +181,13 @@ def main():
     fs.add("agentbox/files.py", (GUEST / "files.py").read_bytes())
     fs.add("agentbox/tree.py", (ROOT / "sdk/python/agentbox/tree.py").read_bytes())
     fs.add("agentbox/agentbox_guest.py", (GUEST / "agentbox_guest.py").read_bytes())
+    if args.oci_layout:
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools"))
+        from oci_layout import install
+
+        install(fs, args.oci_layout, args.oci_manifest, args.arch)
     initrd = fs.pack()
     image_id = "sha256:" + digest((digest(kernel) + ":" + digest(initrd)).encode())
     artifacts = {"kernel": kernel, "initrd.gz": initrd, "digest": (image_id + "\n").encode()}

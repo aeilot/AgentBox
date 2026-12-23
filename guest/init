@@ -7,4 +7,8 @@ mount -t sysfs -o nosuid,noexec,nodev,ro sysfs /sys
 mount -t tmpfs -o nosuid,nodev,size=48m,mode=1777 tmpfs /tmp
 mount -t tmpfs -o nosuid,nodev,size=128m,mode=0700 tmpfs /workspace
 chown 65534:65534 /workspace
+if [ -f /agentbox/application.json ]; then
+    mount -o bind /workspace /agentbox/application/workspace
+    mount -o bind /tmp /agentbox/application/tmp
+fi
 exec /usr/bin/python3 -IBS /agentbox/guest.py
