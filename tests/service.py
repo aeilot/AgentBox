@@ -98,7 +98,7 @@ async def exercise(host):
 
 def main():
     args = options()
-    if args.dev or not args.cgroup_root or not __debug__:
+    if args.dev or not args.cgroup_root:
         raise SystemExit("run with assertions enabled in a delegated Linux control/slots tree")
     sys.path.insert(0, str(ROOT / "deploy"))
     from delegated import delegated_root

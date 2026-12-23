@@ -263,6 +263,65 @@ fn quarantine_holds_capacity_until_confirmed_destruction() -> Result<()> {
 }
 
 #[test]
+fn full_ledger_rolls_back_revocation_and_keeps_the_reservation() -> Result<()> {
+    let (tmp, store) = database()?;
+    let (gid, draining_slot) = store.write(|db| {
+        let gid = new_group(db, "owner")?;
+        let s = prepared(db, 55)?;
+        let key = intent(&gid)?;
+        key.begin(db)?;
+        let batch = bind(
+            db,
+            &gid,
+            &key.id,
+            &["coder".into()],
+            &[(s.clone(), Some(12))],
+        )?;
+        activate(db, &key, &gid, &batch, now_ms() + 60000)?;
+        draining(db, &slot(db, &s.id)?)?;
+        Ok((gid, slot(db, &s.id)?))
+    })?;
+    // Trigger SQLite's actual SQLITE_FULL path without filling the host disk.
+    store.read(|db| {
+        let pages: u32 = db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+        let cap: u32 = db.query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get(0))?;
+        assert_eq!(cap, pages);
+        Ok(())
+    })?;
+    let error = store
+        .write(|db| {
+            revoked(db, &draining_slot, Some(21))?;
+            audit(db, "pressure", json!({"payload":"x".repeat(256 * 1024)}))
+        })
+        .unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code),
+        Some(rusqlite::ErrorCode::DiskFull)
+    );
+    drop(store);
+    let path = tmp.path().join("ledger.sqlite");
+    let store = Store::open(&path)?;
+    let before = super::inspect::inspect(tmp.path())?;
+    assert_eq!(before["groups_mib"], 768);
+    assert_eq!(before["pool_mib"], 0);
+    assert_eq!(before["settled_cpu_us"]["groups"], 0);
+    store.write(|db| {
+        assert_eq!(slot(db, &draining_slot.id)?.state, "draining");
+        assert!(report(db, &gid, "batch")?.is_none());
+        retire(db, &draining_slot.id)?;
+        destroyed(db, &draining_slot.id, Some(27))?;
+        Ok(())
+    })?;
+    let after = super::inspect::inspect(tmp.path())?;
+    assert_eq!(after["reserved_mib"], 0);
+    assert_eq!(after["settled_cpu_us"]["groups"], 15);
+    assert_eq!(after["destroyed"], 1);
+    Ok(())
+}
+
+#[test]
 fn ledger_recovers_without_replaying_streams() -> Result<()> {
     let (tmp, store) = database()?;
     let gid = store.write(|db| new_group(db, "owner"))?;

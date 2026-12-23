@@ -40,8 +40,8 @@ jobs:
           persist-credentials: false
       - name: Build both clients, daemon and reproducible guest
         run: |
-          cargo build --locked
-          cargo build --locked --no-default-features --example hello
+          cargo build --release --locked
+          cargo build --release --locked --no-default-features --example hello
           python3 tools/build_guest.py
           python3 tools/build_guest.py --offline --output .build/rebuilt
           diff -r .build/x86_64 .build/rebuilt
@@ -59,15 +59,18 @@ jobs:
                 --property=SupplementaryGroups=kvm \
                 --property=Delegate=yes --property=DelegateSubgroup=control \
                 --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
-                /usr/bin/python3 -u "$@"
+                /usr/bin/python3 -u "$@" --daemon "$PWD/target/release/agentboxd"
             }
             agentbox_test tests/run.py
             agentbox_test tests/service.py
             agentbox_test tests/soak.py --rounds 10
+          elif test "$GITHUB_EVENT_NAME" = push; then
+            echo '::error::Main branch acceptance requires KVM. No hardware verification was performed.'
+            exit 1
           else
             echo '::warning::KVM unavailable. Testing the trusted pipeline with TCG only.'
             echo 'TCG development test only. Hardware isolation unverified.' >> "$GITHUB_STEP_SUMMARY"
-            python3 tests/pipeline.py --dev --accel tcg
+            python3 tests/pipeline.py --dev --accel tcg --daemon target/release/agentboxd
           fi
       - name: Check the installed unit and reload with a live lease
         if: github.event_name == 'push' && runner.environment == 'github-hosted'
@@ -79,7 +82,7 @@ jobs:
           sudo groupadd --system agentbox-clients
           sudo useradd --system --gid agentbox-clients --groups kvm \
             --home-dir /var/lib/agentbox --shell /usr/sbin/nologin agentbox
-          sudo install -Dm755 target/debug/agentboxd /usr/local/bin/agentboxd
+          sudo install -Dm755 target/release/agentboxd /usr/local/bin/agentboxd
           sudo install -Dm644 deploy/delegated.py /usr/local/lib/agentbox/delegated.py
           sudo install -Dm644 .build/x86_64/{kernel,initrd.gz} -t /opt/agentbox/guest/
           printf 'AGENTBOX_IMAGE_DIGEST=%s\n' "$(cat .build/x86_64/digest)" > "$RUNNER_TEMP/host.env"

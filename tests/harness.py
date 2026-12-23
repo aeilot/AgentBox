@@ -21,6 +21,8 @@ __all__ = ["AgentBoxError", "Client", "Group", "Host", "ROOT", "options"]
 
 
 def options():
+    if not __debug__:
+        raise SystemExit("assertions must be enabled for live acceptance tests")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--arch", default={"arm64": "aarch64"}.get(platform.machine(), platform.machine())
