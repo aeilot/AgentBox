@@ -143,7 +143,13 @@ fn validate_profile(
         ));
     }
     match profile.reuse {
-        Reuse::Global if !identity.global || !cfg.pool => Err(Error::denied()),
+        Reuse::Global | Reuse::Fresh if !identity.global || !cfg.pool_enabled() => {
+            Err(Error::denied())
+        }
+        Reuse::Fresh if cfg.pool.max_resets != 0 => Err(Error::new(
+            "IsolationUnavailable",
+            "single-use global inventory required",
+        )),
         Reuse::None if warm == Warm::Required => {
             Err(Error::invalid("warm pool requires explicit global reuse"))
         }

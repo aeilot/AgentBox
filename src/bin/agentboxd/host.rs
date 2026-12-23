@@ -3,7 +3,7 @@ use super::{
     config::{self, Config},
     limits::Leaf,
     shim::{self, Boot, Control, Status},
-    store::Slot,
+    store::{self, Slot, Store},
     vm::Proof,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -42,8 +42,7 @@ impl Config {
     pub fn check_members(&self, slot: &Slot, status: &Status) -> Result<()> {
         if let Some(leaf) = self.leaf(slot) {
             leaf.verify()?;
-            leaf.contains(status.shim_pid)?;
-            leaf.contains(status.proof.vm_pid)?;
+            leaf.verify_pair(status.shim_pid, status.proof.vm_pid)?;
             ensure!(
                 leaf.memory()? <= slot.reserved_mib * 1048576,
                 "memory limit exceeded"
@@ -74,7 +73,10 @@ impl Config {
         agent: Option<&str>,
     ) -> Result<()> {
         ensure!(
-            slot.policy == self.policy && (!slot.reusable || self.pool),
+            slot.policy == self.policy
+                && (!slot.pooled || self.pool_enabled())
+                && slot.reusable == (slot.pooled && self.pool.max_resets > 0)
+                && slot.reusable == status.proof.baseline_sha256.is_some(),
             "stale policy"
         );
         ensure!(
@@ -92,6 +94,7 @@ impl Config {
         let dir = self.slot_dir(slot);
         ensure!(!dir.try_exists()?, "duplicate reservation path");
         config::private(&dir)?;
+        config::private(&dir.join("vmm"))?;
         fs::File::create_new(dir.join("alive.lock"))?;
         let log = fs::File::create_new(dir.join("worker.log"))?;
         let leaf = self.leaf(slot);
@@ -99,7 +102,7 @@ impl Config {
             cgroup.create()?;
         }
         let guard = if self.image.hardened {
-            crate::guard::start(leaf.as_ref().context("no watchdog leaf")?)?
+            crate::guard::start(leaf.as_ref().context("no watchdog leaf")?, &self.state)?
         } else {
             Stdio::null()
         };
@@ -126,6 +129,7 @@ impl Config {
             slot: slot.id.clone(),
             idle_s: self.idle_s,
             reusable: slot.reusable,
+            pooled: slot.pooled,
         };
         input.write_all(&serde_json::to_vec(&boot)?).await?;
         drop(input);
@@ -148,16 +152,22 @@ impl Config {
         Ok(s.proof)
     }
 
-    pub async fn teardown(&self, slot: &Slot) -> Result<Option<u64>> {
+    pub async fn teardown(&self, slot: &Slot, db: &Store) -> Result<()> {
         let dir = self.slot_dir(slot);
         let leaf = self.leaf(slot);
-        if dir.join("shim.sock").try_exists()? {
-            let _ = timeout(Duration::from_secs(2), self.rpc(slot, Control::Destroy)).await;
-        }
         let start = Instant::now();
+        let mut notify_after = start;
+        let budget = Duration::from_secs(if leaf.is_some() { 5 } else { 20 });
         let mut killed = false;
         let mut guard = None;
         loop {
+            // Refill and shutdown can overlap. A shim still starting QEMU owns
+            // the lifetime lock before its socket is listening. Check again
+            // while waiting for the lock, including on hosts without cgroups.
+            if !killed && Instant::now() >= notify_after && dir.join("shim.sock").try_exists()? {
+                let _ = timeout(Duration::from_secs(2), self.rpc(slot, Control::Destroy)).await;
+                notify_after = Instant::now() + Duration::from_millis(250);
+            }
             let populated = match &leaf {
                 Some(l) if l.dir.try_exists()? => l.populated()?,
                 _ => false,
@@ -175,7 +185,11 @@ impl Config {
             if !locked && !populated {
                 // No process is killed by a recycled numeric PID. Without cgroups,
                 // an ambiguous PID stays charged, even if the shim has vanished.
-                let pidfile = dir.join("vmm.pid");
+                let pidfile = if dir.join("vmm").try_exists()? {
+                    dir.join("vmm/vmm.pid")
+                } else {
+                    dir.join("vmm.pid")
+                };
                 let pid = if pidfile.try_exists()? {
                     Some(fs::read_to_string(pidfile)?.trim().parse::<u32>()?)
                 } else {
@@ -197,23 +211,20 @@ impl Config {
                 l.kill()?;
                 killed = true;
             }
-            ensure!(
-                start.elapsed() < Duration::from_secs(5),
-                "unconfirmed VMM exit"
-            );
+            ensure!(start.elapsed() < budget, "unconfirmed VMM exit");
             sleep(Duration::from_millis(25)).await;
         }
-        let mut cpu = None;
         if let Some(l) = leaf
             && l.dir.try_exists()?
         {
-            cpu = l.cpu().ok();
+            let cpu = l.cpu()?;
+            db.write(|db| store::checkpoint_cpu(db, &slot.id, cpu))?;
             fs::remove_dir(&l.dir)?;
         }
         if dir.try_exists()? {
             fs::remove_dir_all(&dir)?;
         }
-        Ok(cpu)
+        Ok(())
     }
 }
 

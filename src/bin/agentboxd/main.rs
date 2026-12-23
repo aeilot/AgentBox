@@ -41,6 +41,12 @@ async fn main() -> anyhow::Result<()> {
             state_dir,
             token_file,
         } => config::revoke(&state_dir, &token_file),
+        Action::PoolPause { state_dir } => config::change_pool(&state_dir, true),
+        Action::PoolResume { state_dir } => config::change_pool(&state_dir, false),
+        Action::PoolStatus { state_dir } => {
+            println!("{}", inspect::pool_status(&state_dir)?);
+            Ok(())
+        }
         Action::Audit { state_dir, after } => store::print_audit(&state_dir, after),
         Action::Inspect { state_dir } => {
             println!("{}", inspect::inspect(&state_dir)?);
@@ -51,7 +57,11 @@ async fn main() -> anyhow::Result<()> {
             println!(
                 "{}",
                 serde_json::json!({"image":cfg.image.digest,"policy":cfg.policy,"accel":cfg.image.accel,
-                "dev":!cfg.image.hardened,"cgroups":cfg.cgroup.is_some(),"global":cfg.pool,
+                "dev":!cfg.image.hardened,"cgroups":cfg.cgroup.is_some(),"global":cfg.pool_enabled(),
+                "pool_strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,
+                "landlock_scoped":cfg.image.scoped,
+                "max_snapshot_resets":cfg.pool.max_resets,
+                "min_free_mib":cfg.min_free_mib,"storage_pressure":cfg.storage_pressure()?,
                 "capacity":cfg.slots,"slot_memory_mib":cfg.slot_mib})
             );
             Ok(())

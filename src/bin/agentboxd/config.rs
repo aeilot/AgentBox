@@ -29,16 +29,31 @@ pub enum Action {
         principal: String,
         #[arg(long)]
         out: PathBuf,
-        /// Allow this credential to request experimental cross-group pooling.
+        /// Allow this credential to request the host's cross-group pool.
         #[arg(long)]
         global: bool,
     },
-    /// Remove a credential. Existing invocations are still bounded by their lease.
+    /// Remove a credential. On hardened Linux its active leases are fenced too.
     Revoke {
         #[arg(long)]
         state_dir: PathBuf,
         #[arg(long)]
         token_file: PathBuf,
+    },
+    /// Fence all global slots, including active leases. Private slots keep running.
+    PoolPause {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
+    /// Re-enable the configured policy only after all previous global slots have gone.
+    PoolResume {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
+    /// Read the current warm inventory, thresholds and recent failures without scanning history.
+    PoolStatus {
+        #[arg(long)]
+        state_dir: PathBuf,
     },
     /// Inspect private accounting records as the service owner.
     Audit {
@@ -94,6 +109,15 @@ pub struct Options {
     /// Enable same-process snapshot rollback for controlled testing only.
     #[arg(long)]
     allow_snapshot_reuse: bool,
+    /// Target number of ready global VMs. Without snapshot reuse these are single-use.
+    #[arg(long, default_value_t = 0, value_parser=clap::value_parser!(u32).range(0..=256))]
+    warm_target: u32,
+    /// Stop admitting new work below this free-space watermark. Leave room for cleanup.
+    #[arg(long, default_value_t = 128, value_parser=clap::value_parser!(u64).range(1..=1_099_511_627_776))]
+    min_free_mib: u64,
+    /// Retire an instance after this many successful restores.
+    #[arg(long, default_value_t = 1000, value_parser=clap::value_parser!(u64).range(1..=1_000_000))]
+    max_snapshot_resets: u64,
     #[arg(long, default_value_t = 3, value_parser=clap::value_parser!(u32).range(1..=256))]
     max_slots: u32,
     /// Total budget for the slot leaves, excluding the daemon and system reserve.
@@ -114,11 +138,53 @@ pub struct Config {
     pub socket: PathBuf,
     pub image: Image,
     pub policy: String,
-    pub pool: bool,
+    pub pool: Pool,
     pub slots: usize,
     pub slot_mib: u64,
+    pub min_free_mib: u64,
     pub idle_s: u32,
     pub cgroup: Option<PathBuf>,
+}
+
+#[derive(Debug, Copy, Clone, serde::Serialize)]
+pub struct Pool {
+    pub target: usize,
+    pub max_resets: u64,
+}
+
+impl Pool {
+    pub fn configured(self) -> bool {
+        self.target > 0 || self.max_resets > 0
+    }
+    pub fn strategy(self) -> &'static str {
+        if self.max_resets > 0 {
+            "snapshot"
+        } else if self.target > 0 {
+            "replace"
+        } else {
+            "off"
+        }
+    }
+}
+
+impl Config {
+    pub fn pool_enabled(&self) -> bool {
+        self.pool.configured() && !pool_paused(&self.state)
+    }
+    pub fn storage_pressure(&self) -> Result<bool> {
+        Ok(free_mib(&self.state)? < self.min_free_mib)
+    }
+}
+
+/// Use available blocks for the service UID. Reserved blocks are not usable
+/// by an unprivileged writer. Slots may reside on another volume.
+pub fn free_mib(state: &Path) -> Result<u64> {
+    fn available(path: &Path) -> Result<u64> {
+        let fs = nix::sys::statvfs::statvfs(path)?;
+        let bytes = u128::from(fs.blocks_available()) * u128::from(fs.fragment_size());
+        Ok((bytes / (1024 * 1024)).try_into()?)
+    }
+    Ok(available(state)?.min(available(&state.join("slots"))?))
 }
 
 fn binary(path: Option<PathBuf>, default: &str) -> Result<PathBuf> {
@@ -197,9 +263,10 @@ impl Options {
             _ => bail!("unsupported accelerator or missing explicit --dev"),
         };
         let cgroup = self.cgroup_root.map(|p| p.canonicalize()).transpose()?;
+        let scoped = !self.dev && (self.warm_target > 0 || self.allow_snapshot_reuse);
         if !self.dev {
             #[cfg(target_os = "linux")]
-            crate::linux::check()?;
+            crate::linux::check(scoped)?;
             ensure!(
                 !Uid::effective().is_root(),
                 "run agentboxd as an unprivileged user"
@@ -225,32 +292,43 @@ impl Options {
         } else {
             PathBuf::new()
         };
+        let qemu_sha256 = vm::checksum(&qemu)?;
+        let qemu_img_sha256 = self
+            .allow_snapshot_reuse
+            .then(|| vm::checksum(&qemu_img))
+            .transpose()?;
         let image = Image {
             arch,
             dir,
             digest,
             qemu,
             qemu_img,
+            qemu_sha256,
+            qemu_img_sha256,
             accel: accel.into(),
             hardened: !self.dev,
+            scoped,
         };
         let capacity = (self.host_memory_mib / self.slot_memory_mib).min(self.max_slots as u64);
         ensure!(capacity > 0, "host budget smaller than one VM");
-        let hashes = (
-            vm::checksum(&image.qemu)?,
-            if self.allow_snapshot_reuse {
-                vm::checksum(&image.qemu_img)?
-            } else {
-                String::new()
-            },
-            vm::checksum(&env::current_exe()?)?,
+        ensure!(
+            u64::from(self.warm_target) <= capacity,
+            "warm target exceeds host capacity"
         );
+        let pool = Pool {
+            target: self.warm_target as usize,
+            max_resets: if self.allow_snapshot_reuse {
+                self.max_snapshot_resets
+            } else {
+                0
+            },
+        };
         let policy = hex::encode(Sha256::digest(serde_json::to_vec(&(
             &image,
-            hashes,
+            vm::checksum(&env::current_exe()?)?,
             self.slot_memory_mib,
             &cgroup,
-            self.allow_snapshot_reuse,
+            pool,
             self.idle_s,
         ))?));
         Ok(Config {
@@ -258,9 +336,10 @@ impl Options {
             socket,
             image,
             policy,
-            pool: self.allow_snapshot_reuse,
+            pool,
             slots: capacity as usize,
             slot_mib: self.slot_memory_mib,
+            min_free_mib: self.min_free_mib,
             idle_s: self.idle_s,
             cgroup,
         })
@@ -273,20 +352,45 @@ pub struct Identity {
     pub global: bool,
 }
 
-fn credential(state: &Path, token: &str) -> Result<PathBuf> {
+pub fn credential_id(token: &str) -> Result<[u8; 32]> {
     ensure!(
         token.len() == 64 && token.bytes().all(|c| c.is_ascii_hexdigit()),
         Error::denied()
     );
+    Ok(Sha256::digest(token.as_bytes()).into())
+}
+fn credential(state: &Path, token: &str) -> Result<PathBuf> {
     Ok(state
         .join("credentials")
-        .join(hex::encode(Sha256::digest(token.as_bytes()))))
+        .join(hex::encode(credential_id(token)?)))
 }
 
 pub fn authenticate(state: &Path, token: &str) -> Result<Identity> {
     let path = credential(state, token)?;
-    let bytes = fs::read(path).map_err(|_| Error::denied())?;
-    Ok(serde_json::from_slice(&bytes).map_err(|_| Error::denied())?)
+    let file = open_grant(&path).map_err(|_| Error::denied())?;
+    Ok(serde_json::from_reader(file).map_err(|_| Error::denied())?)
+}
+
+pub fn open_grant(path: &Path) -> Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    validate_grant(&file)?;
+    Ok(file)
+}
+
+pub fn validate_grant(file: &fs::File) -> Result<()> {
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.uid() == Uid::effective().as_raw()
+            && meta.nlink() == 1
+            && meta.mode() & 0o077 == 0
+            && (1..=1024).contains(&meta.len()),
+        "credential revoked or insecure"
+    );
+    Ok(())
 }
 
 fn new_private(path: &Path, data: &[u8]) -> Result<()> {
@@ -309,10 +413,59 @@ pub fn provision(state: &Path, identity: Identity, out: &Path) -> Result<()> {
         &credential(&state, &token)?,
         &serde_json::to_vec(&identity)?,
     )?;
+    fs::File::open(state.join("credentials"))?.sync_all()?;
+    fs::File::open(&state)?.sync_all()?;
     Ok(())
 }
 pub fn revoke(state: &Path, token: &Path) -> Result<()> {
     let state = private(state)?;
     fs::remove_file(credential(&state, fs::read_to_string(token)?.trim())?)?;
+    fs::File::open(state.join("credentials"))?.sync_all()?;
+    Ok(())
+}
+
+const PAUSED: &str = "pool.paused";
+
+pub fn pool_paused(state: &Path) -> bool {
+    !matches!(fs::symlink_metadata(state.join(PAUSED)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+pub fn change_pool(state: &Path, pause: bool) -> Result<()> {
+    let state = private(state)?;
+    let marker = state.join(PAUSED);
+    // Pausing requires no database write. This lock only
+    // serializes operator commands. Resume also excludes allocator transactions.
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(state.join("pool.lock"))?;
+    lock.lock()?;
+    if pause {
+        if !marker.try_exists()? {
+            new_private(&marker, b"")?;
+        }
+    } else if pool_paused(&state) {
+        let db = rusqlite::Connection::open_with_flags(
+            state.join("ledger.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch("BEGIN IMMEDIATE; PRAGMA trusted_schema=OFF;")?;
+        let busy: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM slots WHERE pooled=1)",
+            [],
+            |r| r.get(0),
+        )?;
+        ensure!(
+            !busy,
+            "global reservations still present, wait for confirmed teardown"
+        );
+        fs::remove_file(&marker)?;
+        db.execute_batch("COMMIT")?;
+    }
+    fs::File::open(&state)?.sync_all()?;
+    println!("pool_paused={}", pool_paused(&state));
     Ok(())
 }

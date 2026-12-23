@@ -22,7 +22,7 @@ pub struct Queue(Mutex<VecDeque<Ticket>>);
 struct Ticket {
     id: String,
     group: String,
-    reusable: bool,
+    pooled: bool,
     count: usize,
 }
 struct Waiting<'a> {
@@ -39,11 +39,18 @@ impl Drop for Waiting<'_> {
     }
 }
 impl Queue {
-    fn enter(&self, group: &str, reusable: bool, count: usize) -> Result<Waiting<'_>> {
+    fn waiting_private(&self) -> bool {
+        // A private request queued behind a warm request for the same
+        // Group cannot run first. Blocking refill here would stall both.
+        let q = self.0.lock().unwrap();
+        let mut seen = std::collections::HashSet::new();
+        q.iter().any(|t| seen.insert(&t.group) && !t.pooled)
+    }
+    fn enter(&self, group: &str, pooled: bool, count: usize) -> Result<Waiting<'_>> {
         let ticket = Ticket {
             id: id(),
             group: group.to_owned(),
-            reusable,
+            pooled,
             count,
         };
         let mut q = self.0.lock().unwrap();
@@ -57,6 +64,21 @@ impl Queue {
         })
     }
 }
+
+#[test]
+fn refill_respects_the_first_eligible_request_per_group() {
+    let queue = Queue::default();
+    let warm = queue.enter("a", true, 1).unwrap();
+    let later = queue.enter("a", false, 1).unwrap();
+    assert!(!later.turn(1));
+    assert!(!queue.waiting_private());
+    let other = queue.enter("b", false, 1).unwrap();
+    assert!(queue.waiting_private());
+    drop(other);
+    assert!(!queue.waiting_private());
+    drop(warm);
+    assert!(queue.waiting_private() && later.turn(1));
+}
 impl Waiting<'_> {
     fn turn(&self, available: usize) -> bool {
         let q = self.queue.0.lock().unwrap();
@@ -65,7 +87,7 @@ impl Waiting<'_> {
                 return true;
             }
             if t.group == self.ticket.group
-                || (t.reusable == self.ticket.reusable && available >= t.count)
+                || (t.pooled == self.ticket.pooled && available >= t.count)
             {
                 return false;
             }
@@ -88,7 +110,7 @@ pub struct Batch<'a> {
     pub group: &'a str,
     pub key: &'a Key,
     pub names: &'a [String],
-    pub reusable: bool,
+    pub pooled: bool,
     pub warm: Warm,
     pub timeout_s: u32,
     pub lease_s: u32,
@@ -100,7 +122,78 @@ enum Decision {
     Wait,
 }
 
+#[derive(Default)]
+pub struct Backoff {
+    failures: u32,
+    retry: Option<Instant>,
+}
+impl Backoff {
+    pub fn failed(&mut self) {
+        self.failures = (self.failures + 1).min(6);
+        self.retry = Some(Instant::now() + Duration::from_secs(1 << self.failures));
+    }
+    pub fn available(&self) -> bool {
+        self.retry.is_none_or(|end| Instant::now() >= end)
+    }
+}
+
 impl Runtime {
+    fn stock(&self, db: &rusqlite::Connection, count: usize, automatic: bool) -> Result<Vec<Slot>> {
+        if !self.cfg.pool_enabled() {
+            return Err(Error::denied().into());
+        }
+        if self.queue.waiting_private() || !self.backoff.lock().unwrap().available() {
+            return Ok(vec![]);
+        }
+        let slots = store::slots(db)?;
+        let stocked = slots
+            .iter()
+            .filter(|s| {
+                s.pooled
+                    && s.policy == self.cfg.policy
+                    && matches!(s.state.as_str(), "preparing" | "ready" | "resetting")
+            })
+            .count();
+        let mut need = count
+            .saturating_sub(stocked)
+            .min(self.cfg.slots.saturating_sub(slots.len()));
+        if automatic {
+            let starting = slots.iter().filter(|s| s.state == "preparing").count();
+            need = need.min(3_usize.saturating_sub(starting));
+        }
+        (0..need)
+            .map(|_| {
+                store::add_slot(
+                    db,
+                    true,
+                    self.cfg.pool.max_resets > 0,
+                    &self.cfg.policy,
+                    self.cfg.slot_mib,
+                )
+            })
+            .collect()
+    }
+
+    /// Fill spare capacity in the background. Never satisfy a strict warm
+    /// request by allocating a VM on that request's admission path.
+    pub fn replenish(self: &Arc<Self>) -> Result<()> {
+        let target = self.cfg.pool.target;
+        if target == 0 || !self.cfg.pool_enabled() || self.cfg.storage_pressure()? {
+            return Ok(());
+        }
+        let slots = self.db.write(|db| {
+            let slots = self.stock(db, target, true)?;
+            if !slots.is_empty() {
+                store::audit(db, "replenish", json!({"target":target, "new":slots.len()}))?;
+            }
+            Ok(slots)
+        })?;
+        for slot in slots {
+            self.prepare(slot);
+        }
+        Ok(())
+    }
+
     pub fn prewarm(
         self: &Arc<Self>,
         owner: &str,
@@ -116,30 +209,11 @@ impl Runtime {
             {
                 return Err(Error::capacity().into());
             }
-            let slots = store::slots(db)?;
-            let stocked = slots
-                .iter()
-                .filter(|s| {
-                    s.reusable
-                        && s.policy == self.cfg.policy
-                        && matches!(s.state.as_str(), "preparing" | "ready" | "resetting")
-                })
-                .count();
-            let need = (count as usize)
-                .saturating_sub(stocked)
-                .min(self.cfg.slots.saturating_sub(slots.len()));
-            for _ in 0..need {
-                builds.push(store::add_slot(
-                    db,
-                    true,
-                    &self.cfg.policy,
-                    self.cfg.slot_mib,
-                )?);
-            }
+            builds = self.stock(db, count as usize, false)?;
             store::audit(
                 db,
                 "prewarm",
-                json!({"group":group,"count":count,"new":need}),
+                json!({"group":group,"count":count,"new":builds.len()}),
             )?;
             Ok(json!({"accepted":true}))
         })?;
@@ -151,14 +225,20 @@ impl Runtime {
 
     fn authorize_batch(&self, b: &Batch<'_>) -> Result<()> {
         let who = super::config::authenticate(&self.cfg.state, b.token)?;
-        if who.principal != b.owner || (b.reusable && !who.global) {
+        if who.principal != b.owner || (b.pooled && (!who.global || !self.cfg.pool_enabled())) {
             return Err(Error::denied().into());
         }
         Ok(())
     }
 
     fn choose(&self, b: &Batch<'_>, ticket: &Waiting<'_>, may_launch: bool) -> Result<Decision> {
+        if self.cfg.storage_pressure()? {
+            return Err(Error::new("StoragePressure", "host storage below watermark").into());
+        }
         self.db.write(|db| {
+            if b.pooled && !self.cfg.pool_enabled() {
+                return Err(Error::denied().into());
+            }
             let count = b.names.len();
             store::check_budget(db, b.owner, b.group, b.names, self.cfg.slot_mib)?;
             let g = store::group(db, b.owner, b.group, true)?;
@@ -170,7 +250,11 @@ impl Runtime {
             if slots.len() > self.cfg.slots {
                 return Ok(Decision::Wait);
             }
-            let matching = |s: &&Slot| s.reusable == b.reusable && s.policy == self.cfg.policy;
+            let matching = |s: &&Slot| {
+                s.pooled == b.pooled
+                    && s.policy == self.cfg.policy
+                    && s.reusable == (b.pooled && self.cfg.pool.max_resets > 0)
+            };
             let ready: Vec<_> = slots
                 .iter()
                 .filter(matching)
@@ -195,7 +279,10 @@ impl Runtime {
                     db, b.group, &b.key.id, b.names, &options,
                 )?));
             }
-            if b.warm == Warm::Required || !may_launch {
+            if b.warm == Warm::Required
+                || !may_launch
+                || (b.pooled && !self.backoff.lock().unwrap().available())
+            {
                 return Ok(Decision::Wait);
             }
             let upcoming = slots
@@ -222,7 +309,8 @@ impl Runtime {
             for _ in 0..missing {
                 builds.push(store::add_slot(
                     db,
-                    b.reusable,
+                    b.pooled,
+                    b.pooled && self.cfg.pool.max_resets > 0,
                     &self.cfg.policy,
                     self.cfg.slot_mib,
                 )?);
@@ -246,6 +334,7 @@ impl Runtime {
                 .validate_status(&a.slot, &status, "bound", Some(&a.agent))?;
         }
         let expires = now_ms() + i64::from(b.lease_s) * 1000;
+        let credential = super::config::credential_id(b.token)?;
         for a in bindings {
             let status = self
                 .cfg
@@ -254,6 +343,7 @@ impl Runtime {
                     Control::Activate {
                         lease: a.agent.clone(),
                         until_ms: expires,
+                        credential,
                     },
                 )
                 .await?;
@@ -270,7 +360,7 @@ impl Runtime {
         if b.names.len() > self.cfg.slots {
             return Err(Error::capacity().into());
         }
-        let ticket = self.queue.enter(b.group, b.reusable, b.names.len())?;
+        let ticket = self.queue.enter(b.group, b.pooled, b.names.len())?;
         let deadline = Instant::now() + Duration::from_secs(b.timeout_s.into());
         let mut may_launch = true;
         loop {

@@ -131,12 +131,25 @@ impl Runtime {
         let owner = &who.principal;
         let key = &Key::new(owner, &r.command, r.id.as_deref().unwrap_or_default())?;
         let db = &self.db;
+        // A low watermark must not strand an active lease, consume additional
+        // request IDs, or suppress a reply that is already durable.
+        if !r.command.readonly()
+            && !matches!(r.command, Stop { .. } | Delete { .. })
+            && self.cfg.storage_pressure()?
+        {
+            if let Some(reply) = db.read(|db| key.cached(db))? {
+                return Ok(Some(reply));
+            }
+            return Err(Error::new("StoragePressure", "host storage below watermark").into());
+        }
         let result = match r.command {
             Info => Response::Ok(
                 json!({"version":wire::VERSION,"image":self.cfg.image.digest,
                 "arch":self.cfg.image.arch,"accel":self.cfg.image.accel,"dev":!self.cfg.image.hardened,
                 "enforced":self.cfg.cgroup.is_some(),"slot_memory_mib":self.cfg.slot_mib,
-                "global":self.cfg.pool && who.global}),
+                "landlock_scoped":self.cfg.image.scoped,
+                "global":self.cfg.pool_enabled() && who.global,
+                "pool_strategy":if self.cfg.pool_enabled() && who.global {self.cfg.pool.strategy()} else {"off"}}),
             ),
             Groups => Response::Ok(db.read(|db| store::groups(db, owner))?),
             Create {
@@ -174,7 +187,7 @@ impl Runtime {
                     group: &group,
                     key,
                     names: &names,
-                    reusable: profile.reuse == Reuse::Global,
+                    pooled: profile.reuse != Reuse::None,
                     warm,
                     lease_s,
                     timeout_s,
@@ -223,6 +236,9 @@ impl Runtime {
                 let s = db.write(|db| {
                     store::group(db, owner, &group, true)?;
                     let slot = store::current(db, &group, &agent)?;
+                    if slot.pooled && (!who.global || !self.cfg.pool_enabled()) {
+                        return Err(Error::denied().into());
+                    }
                     if key.cached(db)?.is_some() {
                         return Err(Error::unknown().into());
                     }

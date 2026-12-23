@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use rusqlite::OptionalExtension;
 use serde_json::json;
-use std::{fs, sync::Arc, time::Duration};
+use std::{fs, io::Read, sync::Arc, time::Duration};
 use tokio::{
     sync::Notify,
     task::JoinSet,
@@ -20,6 +20,7 @@ pub struct Runtime {
     pub db: Store,
     pub changed: Notify,
     pub queue: super::admission::Queue,
+    pub backoff: std::sync::Mutex<super::admission::Backoff>,
 }
 
 impl Runtime {
@@ -58,7 +59,9 @@ impl Runtime {
                 db,
                 "start",
                 json!({"boot":boot,"policy":cfg.policy,"image":cfg.image.digest,
-                "hardened":cfg.image.hardened,"capacity":cfg.slots,"slot_mib":cfg.slot_mib}),
+                "hardened":cfg.image.hardened,"capacity":cfg.slots,"slot_mib":cfg.slot_mib,
+                "strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,"max_resets":cfg.pool.max_resets,
+                "min_free_mib":cfg.min_free_mib}),
             )
         })?;
         Ok(Arc::new(Self {
@@ -66,6 +69,7 @@ impl Runtime {
             db,
             changed: Notify::new(),
             queue: Default::default(),
+            backoff: Default::default(),
         }))
     }
 
@@ -94,19 +98,43 @@ impl Runtime {
     pub fn prepare(self: &Arc<Self>, slot: Slot) {
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
+            // A queued prewarm can lose its reservation during shutdown.
+            // Do not start workers for, or log a boot failure against, a
+            // reservation which has already been retired.
+            let preparing = || {
+                runtime.db.read(|db| {
+                    Ok(db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM slots WHERE id=? AND state='preparing')",
+                        [&slot.id],
+                        |row| row.get::<_, bool>(0),
+                    )?)
+                })
+            };
+            if !matches!(preparing(), Ok(true)) {
+                return;
+            }
             let start = async {
                 let proof = timeout(Duration::from_secs(55), runtime.cfg.boot(&slot)).await??;
                 runtime.db.write(|db| store::ready(db, &slot.id, &proof))
             }
             .await;
+            if start.is_err() && matches!(preparing(), Ok(false)) {
+                return;
+            }
+            if slot.pooled {
+                let mut delay = runtime.backoff.lock().unwrap();
+                if start.is_err() {
+                    delay.failed();
+                } else {
+                    *delay = Default::default();
+                }
+            }
             if let Err(error) = start {
-                let log = fs::read_to_string(runtime.cfg.slot_dir(&slot).join("worker.log"))
-                    .unwrap_or_default();
-                eprintln!(
-                    "slot {} boot: {error:#} {}",
-                    slot.id,
-                    log.chars().take(1000).collect::<String>()
-                );
+                let mut log = String::new();
+                if let Ok(file) = fs::File::open(runtime.cfg.slot_dir(&slot).join("worker.log")) {
+                    let _ = file.take(1024).read_to_string(&mut log);
+                }
+                eprintln!("slot {} boot: {error:#} {:?}", slot.id, log);
                 if let Err(e) = runtime.retire_if_current(&slot, "boot_failed") {
                     eprintln!("boot cleanup: {e:#}");
                 }
@@ -145,13 +173,20 @@ impl Runtime {
             .validate_status(slot, &s, "drained", Some(&agent))?;
         ensure!(s.until_ms.is_none(), "retained lease cutoff");
         let cpu = self.cfg.cpu(slot)?;
+        let reset = slot.reusable
+            && self.cfg.pool_enabled()
+            && slot.generation < self.cfg.pool.max_resets
+            && !self.cfg.storage_pressure()?;
         let resetting = self.db.write(|db| {
             store::revoked(db, slot, cpu)?;
+            if !reset {
+                store::retire(db, &slot.id)?;
+            }
             store::slot(db, &slot.id)
         })?;
         self.changed.notify_waiters();
-        if !slot.reusable || !self.cfg.pool {
-            return self.retire_if_current(&resetting, "single_use");
+        if !reset {
+            return Ok(());
         }
         let result = async {
             let mut s = self
@@ -172,9 +207,14 @@ impl Runtime {
             let proof = s.proof;
             s = self.cfg.rpc(slot, Control::Status).await?;
             ensure!(
-                s.proof == proof && s.phase == "ready" && s.lease.is_none(),
+                s.proof == proof
+                    && s.phase == "ready"
+                    && s.lease.is_none()
+                    && s.until_ms.is_none()
+                    && self.cfg.pool_enabled(),
                 "reset report changed"
             );
+            self.cfg.check_members(&resetting, &s)?;
             self.db.write(|db| store::ready(db, &slot.id, &proof))
         }
         .await;
@@ -202,8 +242,8 @@ impl Runtime {
         let age_ms = now_ms().saturating_sub(slot.changed_ms);
         match slot.state.as_str() {
             "retiring" => {
-                let cpu = self.cfg.teardown(&slot).await?;
-                self.db.write(|db| store::destroyed(db, &slot.id, cpu))?;
+                self.cfg.teardown(&slot, &self.db).await?;
+                self.db.write(|db| store::destroyed(db, &slot.id))?;
                 self.changed.notify_waiters();
             }
             "ready" | "leased" => {
@@ -227,7 +267,23 @@ impl Runtime {
     }
     pub async fn reconcile(self: &Arc<Self>, startup: bool) -> Result<()> {
         let mut workers = JoinSet::new();
-        for slot in self.db.read(store::slots)? {
+        let slots = self.db.write(|db| {
+            let mut inventory = store::slots(db)?;
+            let paused = !self.cfg.pool_enabled();
+            for slot in &mut inventory {
+                // Operator fences and normal idle expiry are retirements. Mark
+                // them before the first await so they cannot be bound again.
+                let idle = slot.state == "ready"
+                    && now_ms().saturating_sub(slot.changed_ms)
+                        >= i64::from(self.cfg.idle_s) * 1000;
+                if slot.state != "retiring" && ((slot.pooled && paused) || idle) {
+                    store::retire(db, &slot.id)?;
+                    *slot = store::slot(db, &slot.id)?;
+                }
+            }
+            Ok(inventory)
+        })?;
+        for slot in slots {
             let runtime = Arc::clone(self);
             workers.spawn(async move { runtime.inspect(slot, startup).await });
         }
@@ -245,6 +301,8 @@ impl Runtime {
         loop {
             if let Err(e) = self.reconcile(false).await {
                 eprintln!("supervision: {e:#}");
+            } else if let Err(e) = self.replenish() {
+                eprintln!("replenishment: {e:#}");
             }
             sleep(Duration::from_millis(250)).await;
         }

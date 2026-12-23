@@ -110,7 +110,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
         runtime.cfg.socket.display(),
         !runtime.cfg.image.hardened,
         runtime.cfg.cgroup.is_some(),
-        runtime.cfg.pool
+        runtime.cfg.pool.strategy()
     );
     let drain = loop {
         tokio::select! {

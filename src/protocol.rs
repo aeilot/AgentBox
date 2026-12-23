@@ -66,6 +66,9 @@ impl std::error::Error for Error {}
 pub enum Reuse {
     #[default]
     None,
+    /// A warm inventory slot that has never been leased. Destroy it after use.
+    Fresh,
+    /// Accept the operator-selected global policy, including snapshot reuse.
     Global,
 }
 
@@ -262,6 +265,10 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    /// Partial input cannot be carried across lease boundaries.
+    pub fn is_empty(&self) -> bool {
+        self.partial.is_empty()
+    }
     pub async fn receive<T: DeserializeOwned>(
         &mut self,
         reader: &mut (impl AsyncBufRead + Unpin),

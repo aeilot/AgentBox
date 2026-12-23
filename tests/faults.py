@@ -72,6 +72,9 @@ async def race_and_corrupt(host):
     # No guest writes the file. Simulate a storage fault outside one active VMM.
     binding = rows(host, "bind")[-1]
     path = host.db / "slots" / binding["slot"] / "baseline.qcow2"
+    assert path.stat().st_mode & 0o777 == 0o400
+    assert not (path.parent / "vmm/state.qcow2").exists()
+    path.chmod(0o600)
     with path.open("ab") as f:
         f.write(b"corrupt-test-baseline")
     await asyncio.gather(*(a.stop() for a in agents))
@@ -209,7 +212,7 @@ async def vmm_exit(host):
     binding = rows(host, "bind")[-1]
     assert binding["agent"] == agent.id
     prepared = next(s for s in rows(host, "prepared") if s["slot"] == binding["slot"])
-    pid_file = host.db / "slots" / binding["slot"] / "vmm.pid"
+    pid_file = host.db / "slots" / binding["slot"] / "vmm/vmm.pid"
     pid = int(pid_file.read_text())
     if pid <= 1 or pid != prepared["proof"]["vm_pid"]:
         raise RuntimeError("not the test VM")

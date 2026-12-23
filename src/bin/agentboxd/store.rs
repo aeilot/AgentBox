@@ -85,12 +85,14 @@ pub struct Slot {
     pub group: Option<String>,
     pub generation: u64,
     pub proof: Option<Proof>,
+    pub pooled: bool,
     pub reusable: bool,
     pub policy: String,
     pub reserved_mib: u64,
     pub changed_ms: i64,
     pub cpu_start: Option<u64>,
     pub pool_start: Option<u64>,
+    pub final_cpu: Option<u64>,
 }
 impl Slot {
     fn read(r: &Row<'_>) -> rusqlite::Result<Self> {
@@ -112,12 +114,14 @@ impl Slot {
             group: r.get("charged_to")?,
             generation: r.get("generation")?,
             proof,
+            pooled: r.get("pooled")?,
             reusable: r.get("reusable")?,
             policy: r.get("policy")?,
             reserved_mib: r.get("reserved_mib")?,
             changed_ms: r.get("changed_ms")?,
             cpu_start: r.get("cpu_start")?,
             pool_start: r.get("pool_start")?,
+            final_cpu: r.get("final_cpu")?,
         })
     }
 }
@@ -150,12 +154,23 @@ pub fn audit(db: &Connection, kind: &str, details: Value) -> Result<()> {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        let db = Connection::open(path)?;
+        let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 1, "unsupported ledger version {version}");
+        ensure!(version <= 2, "unsupported ledger version {version}");
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;")?;
-        db.execute_batch(include_str!("schema.sql"))?;
+        let migration = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version == 1 {
+            // In v1 all pooled instances used snapshots. Existing proofs will
+            // still need to pass the new executable and policy fingerprint.
+            migration.execute_batch(
+                "ALTER TABLE slots ADD COLUMN pooled INTEGER NOT NULL DEFAULT 0 CHECK(pooled IN (0,1));
+                 ALTER TABLE slots ADD COLUMN final_cpu INTEGER CHECK(final_cpu IS NULL OR (state='retiring' AND final_cpu>=0));
+                 UPDATE slots SET pooled=reusable;",
+            )?;
+        }
+        migration.execute_batch(include_str!("schema.sql"))?;
+        migration.commit()?;
         Ok(Self(Mutex::new(db)))
     }
     pub fn read<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -333,14 +348,24 @@ pub fn report(db: &Connection, gid: &str, batch: &str) -> Result<Option<Value>> 
     Ok((n == reset + destroyed).then(|| json!({"reset_verified":reset,"destroyed":destroyed})))
 }
 
-pub fn add_slot(db: &Connection, reusable: bool, policy: &str, reserved_mib: u64) -> Result<Slot> {
+pub fn add_slot(
+    db: &Connection,
+    pooled: bool,
+    reusable: bool,
+    policy: &str,
+    reserved_mib: u64,
+) -> Result<Slot> {
+    ensure!(
+        pooled || !reusable,
+        "snapshot requires a global reservation"
+    );
     let sid = id();
-    db.execute("INSERT INTO slots(id,state,reusable,reserved_mib,policy,changed_ms) VALUES(?,'preparing',?,?,?,?)",
-        params![sid,reusable,reserved_mib,policy,now_ms()])?;
+    db.execute("INSERT INTO slots(id,state,pooled,reusable,reserved_mib,policy,changed_ms) VALUES(?,'preparing',?,?,?,?,?)",
+        params![sid,pooled,reusable,reserved_mib,policy,now_ms()])?;
     audit(
         db,
         "reserve",
-        json!({"slot":sid,"reserved_mib":reserved_mib,"reusable":reusable}),
+        json!({"slot":sid,"reserved_mib":reserved_mib,"pooled":pooled,"reusable":reusable}),
     )?;
     slot(db, &sid)
 }
@@ -348,12 +373,17 @@ pub fn add_slot(db: &Connection, reusable: bool, policy: &str, reserved_mib: u64
 pub fn ready(db: &Connection, sid: &str, proof: &Proof) -> Result<()> {
     let old = slot(db, sid)?;
     let is_reset = old.state == "resetting";
+    let valid = |text: &str, len| text.len() == len && text.bytes().all(|c| c.is_ascii_hexdigit());
     ensure!(
         proof.baseline_sha256.is_some() == old.reusable
+            && proof
+                .baseline_sha256
+                .as_ref()
+                .is_none_or(|hash| valid(hash, 64))
             && proof.vm_pid > 1
-            && !proof.guest_identity.is_empty()
-            && !proof.boot_id.is_empty()
-            && !proof.verification.is_empty(),
+            && valid(&proof.guest_identity, 32)
+            && valid(&proof.boot_id, 32)
+            && valid(&proof.verification, 32),
         "incomplete verification"
     );
     ensure!(
@@ -364,10 +394,12 @@ pub fn ready(db: &Connection, sid: &str, proof: &Proof) -> Result<()> {
         let before = old.proof.context("reset without proof")?;
         ensure!(
             old.reusable
+                && old.pooled
+                && before.baseline_sha256 == proof.baseline_sha256
                 && before.boot_id == proof.boot_id
                 && before.guest_identity != proof.guest_identity
                 && before.vm_pid == proof.vm_pid
-                && proof.generation == old.generation + 1
+                && Some(proof.generation) == old.generation.checked_add(1)
                 && proof.verification != before.verification,
             "reset evidence mismatch"
         );
@@ -558,13 +590,27 @@ pub fn retire(db: &Connection, sid: &str) -> Result<()> {
     }
     Ok(())
 }
-pub fn destroyed(db: &Connection, sid: &str, cpu: Option<u64>) -> Result<()> {
+/// Commit the kernel's last reading before removing its only source. A crash
+/// here must leave the reservation charged and the final interval recoverable.
+pub fn checkpoint_cpu(db: &Connection, sid: &str, cpu: u64) -> Result<()> {
+    ensure!(
+        db.execute(
+            "UPDATE slots SET final_cpu=?1 WHERE id=?2 AND state='retiring'
+             AND (final_cpu IS NULL OR final_cpu<=?1)",
+            params![cpu, sid]
+        )? == 1,
+        "final meter regressed or slot is live"
+    );
+    Ok(())
+}
+
+pub fn destroyed(db: &Connection, sid: &str) -> Result<()> {
     let s = slot(db, sid)?;
     ensure!(s.state == "retiring", "teardown without retirement");
     if s.group.is_none() {
-        pool_usage(db, &s, cpu)?;
+        pool_usage(db, &s, s.final_cpu)?;
     }
-    settle(db, &s, cpu)?;
+    settle(db, &s, s.final_cpu)?;
     db.execute("DELETE FROM slots WHERE id=?", [sid])?;
     db.execute("UPDATE agents SET phase='destroyed' WHERE id=?", [&s.agent])?;
     audit(
@@ -657,24 +703,36 @@ pub fn is_deleting(db: &Connection, gid: &str) -> Result<bool> {
     )?)
 }
 
-pub fn print_audit(state: &Path, after: u64) -> Result<()> {
+pub fn print_audit(state: &Path, mut after: u64) -> Result<()> {
     use std::io::Write;
     let conn = Connection::open_with_flags(
         state.join("ledger.sqlite"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?;
-    let mut stmt =
-        conn.prepare("SELECT seq,ts_ms,kind,details FROM audit WHERE seq>? ORDER BY seq")?;
-    let mut rows = stmt.query([after])?;
+    conn.execute_batch("PRAGMA trusted_schema=OFF;")?;
+    let end: u64 = conn.query_row("SELECT coalesce(max(seq),0) FROM audit", [], |r| r.get(0))?;
+    let mut stmt = conn.prepare(
+        "SELECT seq,ts_ms,kind,details FROM audit WHERE seq>? AND seq<=? ORDER BY seq LIMIT 128",
+    )?;
     let mut out = std::io::stdout().lock();
-    while let Some(row) = rows.next()? {
-        let details: Value = serde_json::from_str(&row.get::<_, String>(3)?)?;
-        writeln!(
-            out,
-            "{}",
-            json!({"seq":row.get::<_,u64>(0)?,"ts_ms":row.get::<_,i64>(1)?,
-            "kind":row.get::<_,String>(2)?,"details":details})
-        )?;
+    while after < end {
+        // A slow reader must not pin a WAL snapshot for the entire export.
+        let mut page = Vec::new();
+        {
+            let mut rows = stmt.query([after, end])?;
+            while let Some(row) = rows.next()? {
+                let details: Value = serde_json::from_str(&row.get::<_, String>(3)?)?;
+                after = row.get(0)?;
+                writeln!(
+                    page,
+                    "{}",
+                    json!({"seq":after,"ts_ms":row.get::<_,i64>(1)?,
+                        "kind":row.get::<_,String>(2)?,"details":details})
+                )?;
+            }
+        }
+        ensure!(!page.is_empty(), "audit tail changed during export");
+        out.write_all(&page)?;
     }
     Ok(())
 }

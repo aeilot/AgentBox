@@ -42,6 +42,12 @@ def encode(data):
     return base64.b64encode(data).decode("ascii")
 
 
+def valid_id(value):
+    return (
+        isinstance(value, str) and len(value) == 32 and all(c in "0123456789abcdef" for c in value)
+    )
+
+
 class Supervisor:
     def __init__(self):
         self.channel = port()
@@ -53,9 +59,16 @@ class Supervisor:
         self.pending = bytearray()
         self.eof = False
         self.fresh = True
+        self.epoch = None
+        self.execution = None
 
     def send(self, kind, **fields):
-        data = memoryview((json.dumps(dict(event=kind, **fields)) + "\n").encode())
+        frame = dict(event=kind, **fields)
+        if kind not in {"ready", "verified"}:
+            if not self.epoch or not self.execution:
+                raise ValueError("missing execution scope")
+            frame = dict(epoch=self.epoch, execution=self.execution, body=frame)
+        data = memoryview((json.dumps(frame) + "\n").encode())
         while data:
             size = os.write(self.channel, data)
             if size == 0:
@@ -147,8 +160,11 @@ class Supervisor:
         return identity.hex
 
     def handle(self, msg):
-        op = msg["op"]
-        if op == "verify" and self.proc is None:
+        if msg.get("op") == "verify":
+            if self.epoch is not None or not valid_id(msg.get("challenge")):
+                raise ValueError("invalid verification epoch")
+            if not self.fresh or self.proc or self.pending or self.output or self.buffer:
+                raise ValueError("unexpected state during verification")
             # Mix fresh host entropy after restore. Never store a tenant key in the image.
             seed = base64.b64decode(msg["seed"], validate=True)
             if len(seed) != 64:
@@ -157,16 +173,31 @@ class Supervisor:
                 random.write(seed)
                 # RNDRESEEDCRNG asks the kernel to immediately reseed its CRNG.
                 fcntl.ioctl(random.fileno(), 0x5207)
+            self.epoch = msg["challenge"]
             self.send(
                 "verified",
-                challenge=msg["challenge"],
+                challenge=self.epoch,
                 fresh=self.fresh,
                 identity=self.identity(),
                 clean=not os.listdir("/workspace") and not os.listdir("/tmp"),
                 sample=encode(os.urandom(32)),
             )
-        elif op == "exec":
+            return
+        if not self.epoch or msg.get("epoch") != self.epoch or not valid_id(msg.get("execution")):
+            raise ValueError("stale generation")
+        execution = msg["execution"]
+        msg = msg["body"]
+        op = msg["op"]
+        if op == "exec":
+            if self.execution == execution or self.proc is not None:
+                raise ValueError("unexpected command")
+            self.execution = execution
             self.launch(msg["argv"])
+        elif execution != self.execution:
+            raise ValueError("stale command")
+        elif not self.proc:
+            # Late input for an already completed command is discarded.
+            return
         elif op == "stdin" and self.proc:
             chunk = base64.b64decode(msg["data"], validate=True)
             if self.proc.stdin.closed or self.eof:
@@ -183,6 +214,8 @@ class Supervisor:
                 self.close_input()
         elif op == "cancel" and self.proc:
             self.terminate_descendants()
+        else:
+            raise ValueError("unknown input")
 
     def terminate_descendants(self):
         # PID 1 is the only trusted process in this guest. Include detached children.
@@ -217,7 +250,7 @@ class Supervisor:
             self.proc = None
 
     def run(self):
-        self.send("ready", version=1)
+        self.send("ready", version=2)
         while True:
             for key, _ in self.events.select(timeout=0.03 if self.proc else None):
                 if key.data == "control":

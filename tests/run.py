@@ -10,7 +10,15 @@ def main():
     if not __debug__:
         raise SystemExit("assertions must be enabled for the acceptance suite")
     tests = Path(__file__).resolve().parent
-    for name in ("clients", "pipeline", "lifecycle", "accounting", "messages", "faults"):
+    for name in (
+        "clients",
+        "pipeline",
+        "lifecycle",
+        "accounting",
+        "messages",
+        "faults",
+        "policies",
+    ):
         print(f"Running {name}", flush=True)
         subprocess.run([sys.executable, "-u", tests / f"{name}.py", *sys.argv[1:]], check=True)
 

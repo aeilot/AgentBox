@@ -98,6 +98,24 @@ impl Leaf {
         );
         Ok(())
     }
+    pub fn verify_pair(&self, shim: u32, vmm: u32) -> Result<()> {
+        let mut members = read(&self.dir, "cgroup.procs")?
+            .lines()
+            .map(str::parse::<u32>)
+            .collect::<Result<Vec<_>, _>>()?;
+        // A task may be reported twice while the kernel walks cgroup.procs.
+        members.sort_unstable();
+        members.dedup();
+        ensure!(
+            shim != vmm
+                && members.len() == 2
+                && members.contains(&shim)
+                && members.contains(&vmm)
+                && field(&self.dir, "cgroup.stat", "nr_descendants")? == 0,
+            "unexpected member or descendant in VM cgroup"
+        );
+        Ok(())
+    }
     pub fn cpu(&self) -> Result<u64> {
         field(&self.dir, "cpu.stat", "usage_usec")
     }

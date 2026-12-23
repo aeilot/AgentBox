@@ -37,15 +37,18 @@ CREATE TABLE IF NOT EXISTS slots (
     state TEXT NOT NULL CHECK(state IN ('preparing','ready','binding','leased','draining','resetting','retiring')),
     charged_to TEXT REFERENCES groups(id),
     agent TEXT UNIQUE REFERENCES agents(id),
-    reusable INTEGER NOT NULL,
+    reusable INTEGER NOT NULL CHECK(reusable IN (0,1)),
+    pooled INTEGER NOT NULL CHECK(pooled IN (0,1)),
     generation INTEGER NOT NULL DEFAULT 0,
     proof TEXT,
     cpu_start INTEGER,
     pool_start INTEGER DEFAULT 0,
+    final_cpu INTEGER CHECK(final_cpu IS NULL OR (state='retiring' AND final_cpu>=0)),
     reserved_mib INTEGER NOT NULL,
     policy TEXT NOT NULL,
     changed_ms INTEGER NOT NULL,
     CHECK (charged_to IS NULL OR agent IS NOT NULL),
+    CHECK (pooled=1 OR reusable=0),
     CHECK (state NOT IN ('binding','leased','draining') OR charged_to IS NOT NULL),
     CHECK (state NOT IN ('ready','preparing') OR (agent IS NULL AND charged_to IS NULL))
 ) STRICT;
@@ -71,5 +74,9 @@ CREATE TABLE IF NOT EXISTS supervisor (
     cgroup TEXT NOT NULL,
     boot TEXT NOT NULL
 ) STRICT;
+CREATE INDEX IF NOT EXISTS policy_starts ON audit(seq) WHERE kind='start';
 CREATE INDEX IF NOT EXISTS live_agent ON agents(gid, phase, closed_ms);
-PRAGMA user_version = 1;
+CREATE INDEX IF NOT EXISTS recent_close ON agents(gid, closed_ms) WHERE closed_ms IS NOT NULL;
+CREATE INDEX IF NOT EXISTS pending_admissions ON requests(admitting) WHERE admitting=1 AND reply IS NULL;
+CREATE INDEX IF NOT EXISTS unfinished ON agents(gid) WHERE phase NOT IN ('reset_verified','destroyed');
+PRAGMA user_version = 2;

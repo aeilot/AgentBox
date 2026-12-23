@@ -6,11 +6,36 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    fs::{self, File, OpenOptions},
     io::{self, Read},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
+
+const BASELINE: &str = "baseline.qcow2";
+const WORKING: &str = "vmm/state.qcow2";
+
+/// QMP can update qcow2 metadata on load. Never re-seal bytes from a restore.
+/// The baseline is outside the VMM's writable subtree. Each attachment uses a
+/// private, newly created file with the exact same digest as the first save.
+fn copy_state(from: &Path, to: &Path) -> Result<String> {
+    let mut input = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(from)?;
+    let meta = input.metadata()?;
+    ensure!(
+        meta.is_file() && meta.nlink() == 1 && (1..=1024 * 1024 * 1024).contains(&meta.len()),
+        "invalid snapshot source"
+    );
+    let mut output = File::create_new(to)?;
+    let length = io::copy(&mut input, &mut output)?;
+    ensure!(length == meta.len(), "incomplete snapshot copy");
+    drop(output);
+    checksum(to)
+}
 use tokio::{
     io::BufReader,
     net::UnixStream,
@@ -25,8 +50,11 @@ pub struct Image {
     pub digest: String,
     pub qemu: PathBuf,
     pub qemu_img: PathBuf,
+    pub qemu_sha256: String,
+    pub qemu_img_sha256: Option<String>,
     pub accel: String,
     pub hardened: bool,
+    pub scoped: bool,
 }
 pub fn checksum(file: &Path) -> Result<String> {
     let mut hash = Sha256::new();
@@ -88,7 +116,8 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
         machine.push_str(",mem-merge=off,dump-guest-core=off");
     }
     let mut cmd = Command::new(&image.qemu);
-    cmd.env_clear()
+    cmd.current_dir("vmm")
+        .env_clear()
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -140,7 +169,7 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
         // An unconnected block node stores the trusted baseline. No guest-accessible disk.
         cmd.args([
             "-blockdev",
-            "driver=qcow2,node-name=state,file.driver=file,file.filename=baseline.qcow2",
+            "driver=qcow2,node-name=state,file.driver=file,file.filename=state.qcow2",
         ]);
     }
     if image.hardened {
@@ -151,8 +180,13 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
     }
     #[cfg(target_os = "linux")]
     {
+        use std::os::fd::AsRawFd;
         let parent = std::process::id();
         let filter = image.hardened.then(super::linux::vmm_filter).transpose()?;
+        let rules = image
+            .hardened
+            .then(|| super::linux::vmm_rules(image))
+            .transpose()?;
         // SAFETY: only async-signal-safe syscalls between fork and exec. The parent
         // check closes the race between fork and installing the death signal.
         unsafe {
@@ -162,6 +196,11 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
                 }
                 if libc::getppid() as u32 != parent {
                     return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                }
+                if let Some(rules) = &rules
+                    && libc::syscall(libc::SYS_landlock_restrict_self, rules.as_raw_fd(), 0u32) != 0
+                {
+                    return Err(io::Error::last_os_error());
                 }
                 if let Some(program) = &filter {
                     // The kernel copies this classic BPF array before returning.
@@ -188,21 +227,29 @@ impl Vm {
             image_id(&image.dir)? == image.digest,
             "image changed on disk"
         );
+        ensure!(
+            checksum(&image.qemu)? == image.qemu_sha256,
+            "VMM changed on disk"
+        );
         if reusable {
+            ensure!(
+                Some(checksum(&image.qemu_img)?) == image.qemu_img_sha256,
+                "snapshot utility changed on disk"
+            );
             let status = Command::new(&image.qemu_img)
                 .env_clear()
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .kill_on_drop(true)
-                .args(["create", "-q", "-f", "qcow2", "baseline.qcow2", "16M"])
+                .args(["create", "-q", "-f", "qcow2", WORKING, "16M"])
                 .status()
                 .await?;
             ensure!(status.success(), "qemu-img failed: {status}");
         }
         let mut child = launch(image, reusable)?;
         let vm_pid = child.id().context("missing VMM pid")?;
-        let guest = BufReader::new(connect("guest.sock", &mut child).await?);
-        let qmp = BufReader::new(connect("qmp.sock", &mut child).await?);
+        let guest = BufReader::new(connect("vmm/guest.sock", &mut child).await?);
+        let qmp = BufReader::new(connect("vmm/qmp.sock", &mut child).await?);
         let mut vm = Self {
             child,
             qmp,
@@ -229,16 +276,26 @@ impl Vm {
         }
         let ready: Value = vm.decoder.receive(&mut vm.guest).await?;
         ensure!(
-            ready["event"] == "ready" && ready["version"] == 1,
+            ready["event"] == "ready" && ready["version"] == 2,
             "invalid guest handshake"
         );
-        vm.verify().await?;
-        vm.pause().await?;
         if reusable {
+            // Seal before the first challenge, reseed or identity is delivered.
+            // Every incarnation accepts exactly one verification, including
+            // the first lease after boot.
+            vm.pause().await?;
+            vm.quiet_channel()?;
             vm.snapshot("save").await?;
             vm.detach_state().await?;
-            vm.proof.baseline_sha256 = Some(checksum(Path::new("baseline.qcow2"))?);
+            vm.proof.baseline_sha256 = Some(copy_state(Path::new(WORKING), Path::new(BASELINE))?);
+            fs::set_permissions(BASELINE, fs::Permissions::from_mode(0o400))?;
+            fs::remove_file(WORKING)?;
+            vm.quiet_channel()?;
+            vm.resume().await?;
         }
+        vm.verify().await?;
+        vm.pause().await?;
+        vm.quiet_channel()?;
         Ok(vm)
     }
 
@@ -324,7 +381,10 @@ impl Vm {
     }
 
     fn quiet_channel(&self) -> Result<()> {
-        ensure!(self.guest.buffer().is_empty(), "unconsumed guest frame");
+        ensure!(
+            self.decoder.is_empty() && self.guest.buffer().is_empty(),
+            "unconsumed guest frame"
+        );
         let mut byte = [0; 1];
         ensure!(
             matches!(self.guest.get_ref().try_read(&mut byte),Err(e) if e.kind()==io::ErrorKind::WouldBlock),
@@ -372,26 +432,24 @@ impl Vm {
 
     pub async fn reset(&mut self) -> Result<()> {
         self.quiet_channel()?;
-        let baseline = Path::new("baseline.qcow2");
         ensure!(
-            Some(checksum(baseline)?) == self.proof.baseline_sha256,
-            "baseline changed during lease"
+            Some(copy_state(Path::new(BASELINE), Path::new(WORKING))?)
+                == self.proof.baseline_sha256,
+            "restore copy does not match original baseline"
         );
         self.qmp(
             "blockdev-add",
             json!({"node-name":"state","driver":"qcow2",
-            "file":{"driver":"file","filename":"baseline.qcow2"}}),
+            "file":{"driver":"file","filename":"state.qcow2"}}),
         )
         .await?;
         self.snapshot("load").await?;
         self.detach_state().await?;
+        fs::remove_file(WORKING)?;
         self.resume().await?;
         self.verify().await?;
         self.pause().await?;
         self.quiet_channel()?;
-        // A successful snapshot-load can update qcow2 metadata. Measure the
-        // next sealed interval only while paused, after the load and handshake.
-        self.proof.baseline_sha256 = Some(checksum(baseline)?);
         self.proof.generation = self
             .proof
             .generation
@@ -421,7 +479,12 @@ impl Vm {
 
 /// Only for a private development VM after the shim lifetime lock is acquired.
 pub async fn quit_orphan(dir: &Path) -> Result<()> {
-    let mut io = BufReader::new(UnixStream::connect(dir.join("qmp.sock")).await?);
+    let path = if dir.join("vmm").try_exists()? {
+        dir.join("vmm/qmp.sock")
+    } else {
+        dir.join("qmp.sock")
+    };
+    let mut io = BufReader::new(UnixStream::connect(path).await?);
     let mut decoder = Decoder::default();
     let greeting: Value = decoder.receive(&mut io).await?;
     ensure!(greeting["QMP"].is_object(), "invalid QMP");

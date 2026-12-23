@@ -8,8 +8,61 @@ use tempfile::{TempDir, tempdir};
 
 fn database() -> Result<(TempDir, Store)> {
     let tmp = tempdir()?;
+    std::fs::create_dir(tmp.path().join("slots"))?;
     let store = Store::open(&tmp.path().join("ledger.sqlite"))?;
     Ok((tmp, store))
+}
+
+#[test]
+fn migrate_live_v1_inventory_once() -> Result<()> {
+    let tmp = tempdir()?;
+    let path = tmp.path().join("ledger.sqlite");
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "CREATE TABLE slots (
+            id TEXT PRIMARY KEY, state TEXT NOT NULL, charged_to TEXT, agent TEXT UNIQUE,
+            reusable INTEGER NOT NULL, generation INTEGER NOT NULL DEFAULT 0, proof TEXT,
+            cpu_start INTEGER, pool_start INTEGER DEFAULT 0, reserved_mib INTEGER NOT NULL,
+            policy TEXT NOT NULL, changed_ms INTEGER NOT NULL
+         ) STRICT;
+         INSERT INTO slots(id,state,reusable,reserved_mib,policy,changed_ms)
+         VALUES('old','preparing',1,768,'previous',10), ('private','preparing',0,768,'previous',11);
+         PRAGMA user_version=1;",
+    )?;
+    drop(db);
+    for _ in 0..2 {
+        Store::open(&path)?.read(|db| {
+            let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+            assert_eq!(version, 2);
+            let old = slot(db, "old")?;
+            assert!(old.pooled && old.reusable);
+            assert_eq!(old.policy, "previous");
+            assert!(!slot(db, "private")?.pooled);
+            assert_eq!(slots(db)?.len(), 2);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn refuse_partial_or_misclassified_boot_proof() -> Result<()> {
+    let (_tmp, store) = database()?;
+    store.write(|db| {
+        assert!(add_slot(db, false, true, "policy", 768).is_err());
+        let fresh = add_slot(db, true, false, "policy", 768)?;
+        let snap = add_slot(db, true, true, "policy", 768)?;
+        let mut p = proof(42);
+        assert!(ready(db, &fresh.id, &p).is_err());
+        p.baseline_sha256 = Some("g".repeat(64));
+        assert!(ready(db, &snap.id, &p).is_err());
+        p.baseline_sha256 = None;
+        assert!(ready(db, &snap.id, &p).is_err());
+        p.verification = "truncated".into();
+        assert!(ready(db, &fresh.id, &p).is_err());
+        assert!(slots(db)?.iter().all(|s| s.state == "preparing"));
+        Ok(())
+    })
 }
 fn new_group(db: &Connection, owner: &str) -> Result<String> {
     let g = create(db, owner, "project", 3, 2304)?;
@@ -22,11 +75,11 @@ fn proof(pid: u32) -> Proof {
         generation: 0,
         verification: id(),
         guest_identity: id(),
-        baseline_sha256: Some(id()),
+        baseline_sha256: Some(id().repeat(2)),
     }
 }
 fn prepared(db: &Connection, pid: u32) -> Result<Slot> {
-    let s = add_slot(db, true, "policy", 768)?;
+    let s = add_slot(db, true, true, "policy", 768)?;
     ready(db, &s.id, &proof(pid))?;
     slot(db, &s.id)
 }
@@ -144,6 +197,10 @@ fn stale_proofs_and_replayed_release_do_not_change_the_new_payer() -> Result<()>
             baseline_sha256: None,
             ..next.clone()
         },
+        Proof {
+            baseline_sha256: Some(id().repeat(2)),
+            ..next.clone()
+        },
     ] {
         assert!(store.write(|db| ready(db, &old.id, &bad)).is_err());
     }
@@ -219,7 +276,8 @@ fn deletion_waits_for_a_terminal_reset_or_confirmed_destruction() -> Result<()> 
                 retire(db, &slot_id)?;
                 finish_deletes(db)?;
                 assert!(is_deleting(db, &gid)?);
-                destroyed(db, &slot_id, Some(18))?;
+                checkpoint_cpu(db, &slot_id, 18)?;
+                destroyed(db, &slot_id)?;
                 finish_deletes(db)?;
             }
             assert!(deleted(db, "alice", &gid)?);
@@ -227,6 +285,38 @@ fn deletion_waits_for_a_terminal_reset_or_confirmed_destruction() -> Result<()> 
             Ok(())
         })?;
     }
+    Ok(())
+}
+
+#[test]
+fn interrupted_teardown_keeps_the_last_kernel_counter_once() -> Result<()> {
+    let (tmp, store) = database()?;
+    let (gid, sid) = store.write(|db| {
+        let gid = new_group(db, "owner")?;
+        let s = prepared(db, 31)?;
+        bind(db, &gid, "batch", &["one".into()], &[(s.clone(), Some(11))])?;
+        assert!(checkpoint_cpu(db, &s.id, 20).is_err());
+        retire(db, &s.id)?;
+        checkpoint_cpu(db, &s.id, 23)?;
+        assert!(checkpoint_cpu(db, &s.id, 22).is_err());
+        assert_eq!(usage(db, &gid)?, (1, 768));
+        Ok((gid, s.id))
+    })?;
+    drop(store);
+    let store = Store::open(&tmp.path().join("ledger.sqlite"))?;
+    store.write(|db| {
+        assert_eq!(slot(db, &sid)?.final_cpu, Some(23));
+        assert!(report(db, &gid, "batch")?.is_none());
+        destroyed(db, &sid)?;
+        assert!(destroyed(db, &sid).is_err());
+        assert_eq!(usage(db, &gid)?, (0, 0));
+        Ok(())
+    })?;
+    let after = super::inspect::inspect(tmp.path())?;
+    assert_eq!(
+        after["settled_cpu_us"],
+        json!({"groups":12,"pool":11,"unknown_intervals":0})
+    );
     Ok(())
 }
 
@@ -248,8 +338,8 @@ fn quarantine_holds_capacity_until_confirmed_destruction() -> Result<()> {
         start_delete(db, "owner", &gid, true)?;
         finish_deletes(db)?;
         assert!(!deleted(db, "owner", &gid)?);
-        destroyed(db, &s.id, None)?;
-        assert!(destroyed(db, &s.id, None).is_err());
+        destroyed(db, &s.id)?;
+        assert!(destroyed(db, &s.id).is_err());
         assert_eq!(usage(db, &gid)?, (0, 0));
         assert_eq!(report(db, &gid, "batch")?.unwrap()["destroyed"], 1);
         assert!(
@@ -311,7 +401,8 @@ fn full_ledger_rolls_back_revocation_and_keeps_the_reservation() -> Result<()> {
         assert_eq!(slot(db, &draining_slot.id)?.state, "draining");
         assert!(report(db, &gid, "batch")?.is_none());
         retire(db, &draining_slot.id)?;
-        destroyed(db, &draining_slot.id, Some(27))?;
+        checkpoint_cpu(db, &draining_slot.id, 27)?;
+        destroyed(db, &draining_slot.id)?;
         Ok(())
     })?;
     let after = super::inspect::inspect(tmp.path())?;
@@ -419,7 +510,18 @@ fn credentials_are_private_revocable_and_not_stored_as_plaintext() -> Result<()>
     for item in std::fs::read_dir(state.join("credentials"))? {
         let file = item?.path();
         assert_ne!(file.file_name().unwrap().to_str(), Some(secret.trim()));
-        assert!(!std::fs::read_to_string(file)?.contains(secret.trim()));
+        assert!(!std::fs::read_to_string(&file)?.contains(secret.trim()));
+        let grant = config::open_grant(&file)?;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640))?;
+        assert!(config::authenticate(&state, secret.trim()).is_err());
+        assert!(config::validate_grant(&grant).is_err());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+        let alias = tmp.path().join("alias");
+        std::fs::hard_link(&file, &alias)?;
+        assert!(config::authenticate(&state, secret.trim()).is_err());
+        assert!(config::validate_grant(&grant).is_err());
+        std::fs::remove_file(alias)?;
+        config::validate_grant(&grant)?;
     }
     config::revoke(&state, &token)?;
     assert!(config::authenticate(&state, secret.trim()).is_err());

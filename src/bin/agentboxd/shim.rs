@@ -22,6 +22,7 @@ const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 pub struct Boot {
     pub image: Image,
     pub reusable: bool,
+    pub pooled: bool,
     pub slot: String,
     pub idle_s: u32,
 }
@@ -37,6 +38,7 @@ pub enum Control {
     Activate {
         lease: String,
         until_ms: i64,
+        credential: [u8; 32],
     },
     Run {
         lease: String,
@@ -74,6 +76,7 @@ pub async fn call(dir: &Path, action: Control, client: Option<&UnixStream>) -> R
 }
 
 struct Session {
+    execution: String,
     stream: Option<BufReader<UnixStream>>,
     decoder: Decoder,
     deadline: Instant,
@@ -135,9 +138,19 @@ enum GuestFrame {
     Output(Event),
 }
 
+/// The virtio port lives across resets. Bind each payload to both the current
+/// post-restore challenge and the invocation that owns the output stream.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    epoch: String,
+    execution: String,
+    body: GuestFrame,
+}
+
 enum Next {
     Request(UnixStream),
-    Guest(wire::Result<GuestFrame>),
+    Guest(wire::Result<Envelope>),
     Client(wire::Result<Input>),
     Tick,
 }
@@ -183,14 +196,18 @@ impl Worker {
                 self.phase = "bound";
                 self.cutoff = Instant::now() + Duration::from_secs(30);
             }
-            Control::Activate { lease, until_ms }
-                if self.phase == "bound" && self.lease.as_ref() == Some(&lease) =>
-            {
+            Control::Activate {
+                lease,
+                until_ms,
+                credential,
+            } if self.phase == "bound" && self.lease.as_ref() == Some(&lease) => {
                 let left = until_ms - super::now_ms();
                 ensure!(left > 0, "expired before activation");
                 self.cutoff = Instant::now() + Duration::from_millis(left as u64);
                 self.wall_deadline = Some(until_ms);
-                self.guard.cutoff(until_ms).await?;
+                self.guard
+                    .arm(until_ms, &credential, self.boot.pooled)
+                    .await?;
                 self.vm.resume().await?;
                 self.phase = "leased";
             }
@@ -210,12 +227,20 @@ impl Worker {
                     )
                     .await;
                 } else {
-                    send(self.vm.guest.get_mut(), &json!({"op":"exec","argv":argv})).await?;
+                    send(
+                        self.vm.guest.get_mut(),
+                        &json!({
+                            "epoch":self.vm.proof.verification, "execution":execution,
+                            "body":{"op":"exec","argv":argv}
+                        }),
+                    )
+                    .await?;
                     let acknowledged =
                         send(&mut stream, &Response::Ok(json!({"execution":execution})))
                             .await
                             .is_ok();
                     self.session = Some(Session {
+                        execution,
                         stream: acknowledged.then(|| BufReader::new(stream)),
                         decoder: Decoder::default(),
                         deadline: Instant::now() + Duration::from_secs(timeout_s as u64),
@@ -242,7 +267,7 @@ impl Worker {
                 }
                 if self.phase == "leased" {
                     self.vm.pause().await?;
-                    self.guard.cutoff(0).await?;
+                    self.guard.disarm().await?;
                 }
                 self.phase = "drained";
                 self.wall_deadline = None;
@@ -268,7 +293,10 @@ impl Worker {
 
     async fn guest_input(&mut self, input: Input) -> Result<()> {
         let budget = IO_LIMIT.min(self.cutoff.saturating_duration_since(Instant::now()));
-        timeout(budget, send(self.vm.guest.get_mut(), &input)).await??;
+        let session = self.session.as_ref().context("input without execution")?;
+        let msg =
+            json!({"epoch":self.vm.proof.verification, "execution":session.execution,"body":input});
+        timeout(budget, send(self.vm.guest.get_mut(), &msg)).await??;
         Ok(())
     }
 
@@ -296,7 +324,13 @@ impl Worker {
                 }
                 Next::Guest(msg) => {
                     let session = self.session.as_mut().unwrap();
-                    let event = match msg? {
+                    let frame = msg?;
+                    ensure!(
+                        frame.epoch == self.vm.proof.verification
+                            && frame.execution == session.execution,
+                        "guest response outside current execution"
+                    );
+                    let event = match frame.body {
                         GuestFrame::Credit(Credit::Consumed { size }) => {
                             session.in_flight = session
                                 .in_flight
@@ -422,7 +456,7 @@ pub async fn serve(boot: Boot) -> Result<()> {
     worker.vm.destroy().await?;
     if worker.wall_deadline.is_some() {
         // Confirmed child exit also ends the need for an armed watchdog.
-        let _ = timeout(IO_LIMIT, worker.guard.cutoff(0)).await;
+        let _ = timeout(IO_LIMIT, worker.guard.disarm()).await;
     }
     result
 }

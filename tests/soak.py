@@ -65,6 +65,7 @@ print(Path("/etc/machine-id").read_text().strip())
         assert all(
             r["boot_id"] == initial["proof"]["boot_id"]
             and r["vm_pid"] == initial["proof"]["vm_pid"]
+            and r["baseline_sha256"] == initial["proof"]["baseline_sha256"]
             for r in resets
         )
     info = await host.client("first").info()

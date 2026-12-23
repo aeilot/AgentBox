@@ -3,10 +3,66 @@ use crate::now_ms;
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 fn count(conn: &Connection, sql: &str) -> Result<u64> {
     Ok(conn.query_row(sql, [], |row| row.get::<_, u64>(0))?)
+}
+
+/// Fast operator snapshot. Reading the ledger cannot prove a live daemon or
+/// guest is responsive. Report the lock, never advertise admission readiness.
+pub fn pool_status(state: &Path) -> Result<Value> {
+    let conn = Connection::open_with_flags(
+        state.join("ledger.sqlite"),
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    conn.execute_batch("BEGIN; PRAGMA trusted_schema=OFF;")?;
+    let writer_locked = match fs::File::open(state.join("writer.lock"))?.try_lock_shared() {
+        Ok(()) => false,
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(fs::TryLockError::Error(err)) => return Err(err.into()),
+    };
+    let last: String = conn.query_row(
+        "SELECT details FROM audit WHERE kind='start' ORDER BY seq DESC LIMIT 1",
+        [],
+        |r| r.get(0),
+    )?;
+    let config: Value = serde_json::from_str(&last)?;
+    let now = now_ms();
+    let mut states = BTreeMap::<String, u64>::new();
+    let mut oldest = 0;
+    let mut generation = 0;
+    let mut charged = 0;
+    let mut reserved = 0;
+    for slot in crate::store::slots(&conn)?.into_iter().filter(|s| s.pooled) {
+        reserved += slot.reserved_mib;
+        if slot.group.is_some() {
+            charged += slot.reserved_mib;
+        }
+        if !matches!(slot.state.as_str(), "ready" | "leased") {
+            oldest = oldest.max(now.saturating_sub(slot.changed_ms));
+        }
+        generation = generation.max(slot.generation);
+        *states.entry(slot.state).or_default() += 1;
+    }
+    let free = crate::config::free_mib(state)?;
+    let recent = count(
+        &conn,
+        "SELECT count(*) FROM
+        (SELECT kind FROM audit ORDER BY seq DESC LIMIT 1000) WHERE kind='quarantine'",
+    )?;
+    let seq = count(&conn, "SELECT coalesce(max(seq),0) FROM audit")?;
+    Ok(json!({
+        "checked_ms":now,"writer_locked":writer_locked,
+        "paused":crate::config::pool_paused(state),"strategy":config["strategy"],
+        "target":config["warm_target"],"capacity":config["capacity"],
+        "states":states,"oldest_transition_ms":oldest,
+        "max_live_generation":generation,"max_snapshot_resets":config["max_resets"],
+        "reserved_mib":reserved,"groups_mib":charged,"pool_mib":reserved-charged,
+        "storage_available_mib":free,"min_free_mib":config["min_free_mib"],
+        "storage_pressure":config["min_free_mib"].as_u64().map(|limit|free<limit),
+        "quarantines_last_1000_events":recent,"last_seq":seq
+    }))
 }
 
 pub fn inspect(state: &Path) -> Result<Value> {
@@ -80,8 +136,18 @@ pub fn inspect(state: &Path) -> Result<Value> {
         "SELECT count(*) FROM audit WHERE kind IN ('pool_cpu','revoked') AND json_extract(details,'$.cpu_us') IS NULL",
     )?;
     let resets = count(&conn, "SELECT count(*) FROM audit WHERE kind='reset_ok'")?;
+    let pooled = count(&conn, "SELECT count(*) FROM slots WHERE pooled=1")?;
+    let snapshots = count(&conn, "SELECT count(*) FROM slots WHERE reusable=1")?;
+    ensure!(
+        count(&conn, "SELECT count(*) FROM slots WHERE
+            (reusable=1 AND pooled<>1) OR (reusable=0 AND generation<>0)
+            OR (proof IS NOT NULL AND (json_extract(proof,'$.baseline_sha256') IS NOT NULL)<>reusable)")? == 0,
+        "invalid pool class or baseline"
+    );
     Ok(
         json!({"checked_ms":now_ms(),"ledger":"ok","slots":slots,"states":by_state,
+        "pooled_slots":pooled,"snapshot_slots":snapshots,"pool_paused":crate::config::pool_paused(state),
+        "storage_available_mib":crate::config::free_mib(state)?,
         "reserved_mib":total,"groups_mib":charged,"pool_mib":total-charged,
         "created":created,"destroyed":retired,"reset_verified":resets,
         "settled_cpu_us":{"pool":pool_cpu,"groups":group_cpu,"unknown_intervals":missing}}),

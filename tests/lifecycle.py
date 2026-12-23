@@ -76,35 +76,40 @@ async def check_config(host, a, b):
     assert not rows(host, "reserve")
 
 
+def verify_leaf(root, sid, pid):
+    leaf = Path(root) / ("abx-" + sid)
+    assert str(pid) in (leaf / "cgroup.procs").read_text().splitlines()
+    expected = {
+        "memory.max": str(768 * 1048576),
+        "cpu.max": "100000 100000",
+        "memory.swap.max": "0",
+        "pids.max": "128",
+        "memory.oom.group": "1",
+    }
+    assert all((leaf / k).read_text().strip() == v for k, v in expected.items())
+    status = dict(
+        line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+    )
+    assert status["NoNewPrivs"].strip() == "1" and status["Seccomp"].strip() == "2"
+    assert int(status["Seccomp_filters"]) >= 2
+    assert int(status["Uid"].split()[1]) == os.geteuid() != 0
+    fd_dir = Path(f"/proc/{pid}/fd")
+    for fd in fd_dir.iterdir():
+        try:
+            target = os.readlink(fd)
+        except FileNotFoundError:
+            continue
+        assert not any(
+            v in target for v in ("baseline.qcow2", "state.qcow2", "ledger.sqlite", "/credentials/")
+        )
+    return leaf
+
+
 def verify_kernel(host, root):
     for slot in rows(host, "prepared"):
         sid = slot["slot"]
         pid = slot["proof"]["vm_pid"]
-        leaf = Path(root) / ("abx-" + sid)
-        assert str(pid) in (leaf / "cgroup.procs").read_text().splitlines()
-        expected = {
-            "memory.max": str(768 * 1048576),
-            "cpu.max": "100000 100000",
-            "memory.swap.max": "0",
-            "pids.max": "128",
-            "memory.oom.group": "1",
-        }
-        assert all((leaf / k).read_text().strip() == v for k, v in expected.items())
-        status = dict(
-            line.split(":", 1) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
-        )
-        assert status["NoNewPrivs"].strip() == "1" and status["Seccomp"].strip() == "2"
-        assert int(status["Seccomp_filters"]) >= 2
-        assert int(status["Uid"].split()[1]) == os.geteuid() != 0
-        fd_dir = Path(f"/proc/{pid}/fd")
-        for fd in fd_dir.iterdir():
-            try:
-                target = os.readlink(fd)
-            except FileNotFoundError:
-                continue
-            assert not any(
-                v in target for v in ("baseline.qcow2", "ledger.sqlite", "/credentials/")
-            )
+        verify_leaf(root, sid, pid)
     print("PASS  cgroup v2, no_new_privs, unprivileged QEMU, seccomp, detached baseline")
 
 

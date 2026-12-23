@@ -4,34 +4,42 @@ use crate::vm::Image;
 use anyhow::{Context, Result, ensure};
 use landlock::{
     ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
-    RulesetCreatedAttr, RulesetStatus,
+    RulesetCreatedAttr, RulesetStatus, Scope,
 };
 use seccompiler::{
     BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
     SeccompRule,
 };
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, os::fd::OwnedFd, path::Path};
 
 const ABI_REQUIRED: ABI = ABI::V3;
 
-fn required_ruleset() -> Result<landlock::RulesetCreated> {
-    Ruleset::default()
+fn required_ruleset(scoped: bool) -> Result<landlock::RulesetCreated> {
+    let mut rules = Ruleset::default()
         .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(AccessFs::from_all(ABI_REQUIRED))?
+        .handle_access(AccessFs::from_all(ABI_REQUIRED))?;
+    if scoped {
+        // Separate Landlock domains for the shim and VMM. A shared service UID
+        // must not allow the VMM to signal the shim or a different reservation.
+        rules = rules
+            .scope(Scope::Signal | Scope::AbstractUnixSocket)
+            .context("global inventory requires Landlock ABI 6 scope support")?;
+    }
+    rules
         .create()
-        .context("Landlock ABI 3 or later is required")
+        .context("required Landlock protections unavailable")
 }
-pub fn check() -> Result<()> {
-    required_ruleset()?;
+pub fn check(scoped: bool) -> Result<()> {
+    required_ruleset(scoped)?;
     vmm_filter()?;
     Ok(())
 }
 
-pub fn confine(image: &Image) -> Result<()> {
+fn filesystem(image: &Image, work: &str) -> Result<landlock::RulesetCreated> {
     use AccessFs::*;
-    let mut rules = required_ruleset()?;
+    let mut rules = required_ruleset(image.scoped)?;
     rules = rules.add_rule(PathBeneath::new(
-        PathFd::new(".")?,
+        PathFd::new(work)?,
         ReadFile | WriteFile | ReadDir | MakeReg | RemoveFile | MakeSock | Truncate,
     ))?;
     for path in [&image.qemu, &image.qemu_img] {
@@ -73,7 +81,18 @@ pub fn confine(image: &Image) -> Result<()> {
     for name in ["/dev/kvm", "/dev/null"] {
         rules = rules.add_rule(PathBeneath::new(PathFd::new(name)?, ReadFile | WriteFile))?;
     }
-    let status = rules.restrict_self()?;
+    Ok(rules)
+}
+
+/// Layer this ruleset on the shim's existing rules in the child, before exec.
+/// The VMM's writable tree excludes the control socket, lock and sealed image.
+pub fn vmm_rules(image: &Image) -> Result<OwnedFd> {
+    let fd: Option<OwnedFd> = filesystem(image, "vmm")?.into();
+    fd.context("missing VMM filesystem rules")
+}
+
+pub fn confine(image: &Image) -> Result<()> {
+    let status = filesystem(image, ".")?.restrict_self()?;
     ensure!(
         status.no_new_privs && status.ruleset == RulesetStatus::FullyEnforced,
         "incomplete filesystem confinement"
@@ -88,6 +107,7 @@ pub fn vmm_filter() -> Result<BpfProgram> {
     let mut deny = BTreeMap::new();
     for syscall in [
         libc::SYS_connect,
+        libc::SYS_kill,
         libc::SYS_ptrace,
         libc::SYS_process_vm_readv,
         libc::SYS_process_vm_writev,

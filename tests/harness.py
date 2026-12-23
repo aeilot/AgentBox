@@ -20,7 +20,7 @@ from agentbox import AgentBoxError, Client, Group  # noqa: E402
 __all__ = ["AgentBoxError", "Client", "Group", "Host", "ROOT", "options"]
 
 
-def options():
+def options(extend=None):
     if not __debug__:
         raise SystemExit("assertions must be enabled for live acceptance tests")
     parser = argparse.ArgumentParser(description=__doc__)
@@ -34,11 +34,13 @@ def options():
     parser.add_argument("--image-dir", type=Path)
     parser.add_argument("--pipeline", type=Path, default=ROOT / "examples/ai_pipeline.py")
     parser.add_argument("--rounds", type=int, default=20, help="only for soak.py")
+    if extend:
+        extend(parser)
     return parser.parse_args()
 
 
 class Host:
-    def __init__(self, args, slots=3, pool=True):
+    def __init__(self, args, slots=3, pool=True, *, target=0, max_resets=None):
         self.temp = tempfile.TemporaryDirectory(dir="/tmp", prefix="abx-")
         self.root = Path(self.temp.name)
         self.db = self.root / "s"
@@ -73,6 +75,10 @@ class Host:
             self.args += ["--dev"]
         if pool:
             self.args += ["--allow-snapshot-reuse"]
+        if target:
+            self.args += ["--warm-target", str(target)]
+        if max_resets:
+            self.args += ["--max-snapshot-resets", str(max_resets)]
         self.profile = dict(
             image=self.digest,
             reuse="global",
@@ -83,7 +89,7 @@ class Host:
             vcpus=1,
         )
 
-    def provision(self, name, allow=True):
+    def provision(self, name, allow=True, *, principal=None):
         subprocess.run(
             [
                 self.daemon,
@@ -91,7 +97,7 @@ class Host:
                 "--state-dir",
                 self.db,
                 "--principal",
-                name,
+                principal or name,
                 "--out",
                 self.root / name,
             ]
@@ -131,6 +137,11 @@ class Host:
 
     def inspect(self):
         return json.loads(subprocess.check_output([self.daemon, "inspect", "--state-dir", self.db]))
+
+    def pool_status(self):
+        return json.loads(
+            subprocess.check_output([self.daemon, "pool-status", "--state-dir", self.db])
+        )
 
     def audit(self):
         data = subprocess.check_output([self.daemon, "audit", "--state-dir", self.db])
