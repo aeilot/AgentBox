@@ -1,10 +1,90 @@
 """Verify the guest command envelope without accessing devices or starting PID 1."""
 
 import json
+import select
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
-from guest.guest import Supervisor
+from guest.guest import HANDSHAKE_POLL_MS, PROTOCOL, Supervisor, encode
+
+
+class Startup(unittest.TestCase):
+    def setUp(self):
+        with patch("guest.guest.port", return_value=42):
+            self.worker = Supervisor()
+        self.addCleanup(self.worker.events.close)
+        self.worker.send = Mock()
+        self.prepare = {"op": "prepare", "version": PROTOCOL}
+        self.probe = {"op": "probe", "nonce": "3" * 32}
+        self.verify = dict(op="verify", nonce="3" * 32, challenge="4" * 32, seed=encode(bytes(64)))
+
+    def test_order_and_nonce(self):
+        for early in (self.probe, self.verify, self.prepare | {"extra": True}):
+            with self.assertRaises(ValueError):
+                self.worker.handle(early)
+        self.worker.send.assert_not_called()
+        self.worker.handle(self.prepare)
+        self.worker.send.assert_called_once_with("prepared", version=PROTOCOL)
+        for wrong in (self.prepare, self.verify, self.probe | {"nonce": "bad"}):
+            with self.assertRaises(ValueError):
+                self.worker.handle(wrong)
+        self.worker.handle(self.probe)
+        self.worker.send.assert_called_with("online", nonce=self.probe["nonce"])
+        with patch("builtins.open") as device:
+            for wrong in (
+                self.probe,
+                self.verify | {"nonce": "5" * 32},
+                self.verify | {"seed": ""},
+            ):
+                with self.assertRaises(ValueError):
+                    self.worker.handle(wrong)
+            device.assert_not_called()
+        self.assertIsNone(self.worker.epoch)
+
+    def test_poll_rechecks_without_replaying_any_frame(self):
+        readable = [(42, select.POLLIN)]
+        frames = [(json.dumps(m) + "\n").encode() for m in (self.prepare, self.probe, self.verify)]
+        device = mock_open()
+        device.return_value.write.return_value = 64
+        with (
+            patch("guest.guest.select.poll") as factory,
+            patch("guest.guest.os.read", side_effect=frames) as read,
+            patch("builtins.open", device),
+            patch("guest.guest.fcntl.ioctl") as reseed,
+            patch("guest.guest.os.listdir", return_value=[]),
+            patch.object(self.worker, "identity", return_value="6" * 32),
+        ):
+            wait = factory.return_value.poll
+            wait.side_effect = [readable, [], [], readable, [], readable]
+            self.worker.handshake()
+            self.assertEqual(wait.call_count, 6)
+            self.assertTrue(all(c.args == (HANDSHAKE_POLL_MS,) for c in wait.call_args_list))
+            self.assertEqual(read.call_count, 3)
+            reseed.assert_called_once()
+            device.return_value.write.assert_called_once_with(bytes(64))
+        sent = self.worker.send.call_args_list
+        self.assertEqual([c.args[0] for c in sent], ["ready", "prepared", "online", "verified"])
+        self.assertEqual(sent[-1].kwargs["nonce"], self.verify["nonce"])
+        self.assertEqual(self.worker.epoch, self.verify["challenge"])
+        for repeated in (self.prepare, self.probe, self.verify):
+            with self.assertRaises(ValueError):
+                self.worker.handle(repeated)
+
+    def test_unexpected_bytes_hangup_and_short_reseed_fail_closed(self):
+        self.worker.buffer = b"trailing"
+        with self.assertRaises(ValueError):
+            self.worker.handle(self.prepare)
+        self.worker.buffer = bytearray()
+        with patch("guest.guest.select.poll") as factory, self.assertRaises(EOFError):
+            factory.return_value.poll.return_value = [(42, select.POLLHUP | select.POLLIN)]
+            self.worker.handshake()
+        self.worker.handle(self.prepare)
+        self.worker.handle(self.probe)
+        device = mock_open()
+        device.return_value.write.return_value = 63
+        with patch("builtins.open", device), self.assertRaises(OSError):
+            self.worker.handle(self.verify)
+        self.assertIsNone(self.worker.epoch)
 
 
 class GuestScope(unittest.TestCase):

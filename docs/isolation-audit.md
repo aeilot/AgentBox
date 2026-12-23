@@ -28,7 +28,7 @@
 | 风险与原有缺口 | 落地处置 | 复查路径 |
 | --- | --- | --- |
 | 高 · 从恢复后的工作文件重新计算封存摘要，跨代信任会随可变元数据改变 | 只封存首次验证前的原始快照。基线独立于 VMM 可写目录，逐次新建、校验、挂接并删除工作副本。新代次必须沿用原始摘要 | [VMM](../src/bin/agentboxd/vm.rs)、[事务](../src/bin/agentboxd/store.rs)、[故障](../tests/faults.py)、[双组交接](../tests/pipeline.py) |
-| 高 · 宿主与 Guest 的旧消息可能无法区分具体代次和命令 | Guest v3 单次验证，帧双向绑定挑战和执行 ID。检查缓冲区、控制通道和随机样本，拒绝旧上下文 | [Guest](../guest/guest.py)、[shim](../src/bin/agentboxd/shim.rs)、[协议测试](../tests/test_guest.py) |
+| 高 · 宿主与 Guest 的旧消息可能无法区分具体代次和命令 | Guest v4 先探测再单次验证，帧双向绑定挑战和执行 ID。检查缓冲区、控制通道和随机样本，拒绝旧上下文 | [Guest](../guest/guest.py)、[shim](../src/bin/agentboxd/shim.rs)、[协议测试](../tests/test_guest.py) |
 | 高 · 已建立的执行流可能一直存活到原租约截止 | Linux 守卫固定发租凭据的文件身份，检查授权路径和暂停标志。通过预打开的 `cgroup.kill` 实施撤权。控制面重启不恢复旧租约 | [守卫](../src/bin/agentboxd/guard.rs)、[策略](../tests/policies.py)、[系统服务](../tests/installed_pool.py) |
 | 高 · 同主体的低权限凭据能否继承全局执行权 | 发租和执行各自核对全局权限。快照发证需要单独同意，旧授权在升级时保留单次租用范围。`fresh` 拒绝快照策略，未授权或暂停时拒绝新请求 | [请求校验](../src/bin/agentboxd/validate.rs)、[分派](../src/bin/agentboxd/api.rs)、[策略](../tests/policies.py) |
 | 高 · VMM 与 shim 共享服务 UID，核验成员和写入范围不足 | 全局模式要求 Landlock ABI 6，shim 和 VMM 各自受限。QEMU 的目录写入限于独立子树。检查 cgroup 恰有对应的两个进程、无子层级且限制未变。每次开机复核镜像及工具摘要 | [Linux 约束](../src/bin/agentboxd/linux.rs)、[叶节点](../src/bin/agentboxd/limits.rs)、[内核观测](../tests/lifecycle.py) |
@@ -58,6 +58,12 @@
 [9581c0c 的快照复测](https://github.com/aeilot/AgentBox/actions/runs/51232554969/job/158249253483)在第 30 轮遇到一次首次重置超时。两台归还实例中一台恢复通过，另一台超过 15 秒后隔离销毁，`oom_kill` 为 0。该作业判失败。后续诊断将超时前最后一个等待步骤及其停留时间记入 `shim.stalled`，不改变总时限，也不记录任何输入输出。
 
 [94019d7 的快照诊断](https://github.com/aeilot/AgentBox/actions/runs/51235043164/job/158257447826)完成 100 轮争用、1,000 份租约和 700 次重置，CPU 未知区间为零。该版本没有复现上一次超时，尚不能据此判定根因。后续版本把重置失败和重启后发现的未提交重置都纳入[自动排空](warm-pool.md)。
+
+[a4d8fd0 的首次恢复专项](https://github.com/aeilot/AgentBox/actions/runs/51238843168/job/158270055926)先通过了 100 轮混合争用，随后在 30 分钟专项中失败。最后已完成的检查点为 54 轮、81 次重置和 81 次交接。此后有一台 VM 在 `verify` 阶段等待 13,957 ms，达到 15 秒总时限。快照已加载，VMM 状态为运行，验证请求已写入宿主通道，未取得完整回执。该次作业不计通过。
+
+Guest v3 在发出就绪帧后即允许封存，恢复后只用一次验证请求兼做首次双向通信。观察点无法区分消息传输、Guest 调度及验证中的等待。[QEMU 8.2.2 的 virtio-serial 恢复流程](https://github.com/qemu/qemu/blob/v8.2.2/hw/char/virtio-serial-bus.c#L669-L744)包含延后执行的设备回调，[Linux 端口读取路径](https://github.com/torvalds/linux/blob/v6.18/drivers/char/virtio_console.c#L494-L507)会在检查时读取队列。现有证据不足以归因于某一个设备或内核事件。
+
+Guest v4 在封存前确认双向收发并检查静默窗口。恢复后分开记录 `probe_write`、`probe`、`verify_write`、`verify`。等待首次验证期间定期重新检查设备队列，避免无限等待单个通知。错误的探测回执不能触发验证材料发送。没有延长重置时限、重发业务命令或放宽身份检查。后续验收区分首次恢复与连续换代，见[长稳计划](endurance.md)。
 
 [87fff9d 的磁盘验收](https://github.com/aeilot/AgentBox/actions/runs/51233340472/job/158251863566)在 64 MiB、256 个 inode 的临时卷上分别验证两条准入水位。控制面离线且两种资源均已耗尽时，已发租的流在排空后仍可读写，紧急暂停后 93 ms 中断。恢复后旧句柄被拒，计量完整，新租约使用新实例。仅为该次观测。
 

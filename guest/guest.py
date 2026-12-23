@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import resource
+import select
 import selectors
 import signal
 import subprocess
@@ -16,6 +17,8 @@ MAX_FRAME = 256 * 1024
 MAX_INPUT = 512 * 1024
 CHUNK = 8192
 UID = 65534
+PROTOCOL = 4
+HANDSHAKE_POLL_MS = 20
 
 
 def port():
@@ -52,7 +55,6 @@ class Supervisor:
     def __init__(self):
         self.channel = port()
         self.events = selectors.DefaultSelector()
-        self.events.register(self.channel, selectors.EVENT_READ, "control")
         self.buffer = bytearray()
         self.proc = None
         self.output = set()
@@ -60,12 +62,14 @@ class Supervisor:
         self.eof = False
         self.fresh = True
         self.quiesced = False
+        self.prepared = False
+        self.probe = None
         self.epoch = None
         self.execution = None
 
     def send(self, kind, **fields):
         frame = dict(event=kind, **fields)
-        if kind not in {"ready", "verified", "quiesced"}:
+        if kind not in {"ready", "prepared", "online", "verified", "quiesced"}:
             if not self.epoch or not self.execution:
                 raise ValueError("missing execution scope")
             frame = dict(epoch=self.epoch, execution=self.execution, body=frame)
@@ -160,6 +164,54 @@ class Supervisor:
                 raise OSError("guest identity mismatch")
         return identity.hex
 
+    def initialize(self, msg):
+        if self.epoch is not None:
+            raise ValueError("invalid verification epoch")
+        if not self.fresh or self.proc or self.pending or self.output or self.buffer:
+            raise ValueError("unexpected state during verification")
+        if msg["op"] == "prepare":
+            # Only this fixed, tenant-free exchange precedes snapshot creation.
+            if self.prepared or msg != {"op": "prepare", "version": PROTOCOL}:
+                raise ValueError("invalid preparation")
+            self.prepared = True
+            self.send("prepared", version=PROTOCOL)
+            return
+        if not self.prepared:
+            raise ValueError("not prepared")
+        if msg["op"] == "probe":
+            if self.probe or set(msg) != {"op", "nonce"} or not valid_id(msg["nonce"]):
+                raise ValueError("invalid probe")
+            self.probe = msg["nonce"]
+            self.send("online", nonce=self.probe)
+            return
+        if (
+            not self.probe
+            or set(msg) != {"op", "challenge", "seed", "nonce"}
+            or msg["nonce"] != self.probe
+            or not valid_id(msg["challenge"])
+        ):
+            raise ValueError("invalid verification epoch")
+        # Mix fresh host entropy after restore. Never store a tenant key in the image.
+        seed = base64.b64decode(msg["seed"], validate=True)
+        if len(seed) != 64:
+            raise ValueError("bad seed")
+        with open("/dev/urandom", "wb", buffering=0) as random:
+            if random.write(seed) != len(seed):
+                raise OSError("incomplete reseed")
+            # RNDRESEEDCRNG asks the kernel to immediately reseed its CRNG.
+            fcntl.ioctl(random.fileno(), 0x5207)
+        self.epoch = msg["challenge"]
+        self.send(
+            "verified",
+            challenge=self.epoch,
+            nonce=self.probe,
+            fresh=self.fresh,
+            identity=self.identity(),
+            clean=not os.listdir("/workspace") and not os.listdir("/tmp"),
+            sample=encode(os.urandom(32)),
+        )
+        self.probe = None
+
     def handle(self, msg):
         if self.quiesced:
             raise ValueError("guest already quiesced")
@@ -177,28 +229,8 @@ class Supervisor:
             self.quiesced = True
             self.send("quiesced", epoch=self.epoch, nonce=msg["nonce"])
             return
-        if msg.get("op") == "verify":
-            if self.epoch is not None or not valid_id(msg.get("challenge")):
-                raise ValueError("invalid verification epoch")
-            if not self.fresh or self.proc or self.pending or self.output or self.buffer:
-                raise ValueError("unexpected state during verification")
-            # Mix fresh host entropy after restore. Never store a tenant key in the image.
-            seed = base64.b64decode(msg["seed"], validate=True)
-            if len(seed) != 64:
-                raise ValueError("bad seed")
-            with open("/dev/urandom", "wb", buffering=0) as random:
-                random.write(seed)
-                # RNDRESEEDCRNG asks the kernel to immediately reseed its CRNG.
-                fcntl.ioctl(random.fileno(), 0x5207)
-            self.epoch = msg["challenge"]
-            self.send(
-                "verified",
-                challenge=self.epoch,
-                fresh=self.fresh,
-                identity=self.identity(),
-                clean=not os.listdir("/workspace") and not os.listdir("/tmp"),
-                sample=encode(os.urandom(32)),
-            )
+        if msg.get("op") in {"prepare", "probe", "verify"}:
+            self.initialize(msg)
             return
         if not self.epoch or msg.get("epoch") != self.epoch or not valid_id(msg.get("execution")):
             raise ValueError("stale generation")
@@ -266,8 +298,22 @@ class Supervisor:
             self.send("exit", code=self.proc.returncode)
             self.proc = None
 
+    def handshake(self):
+        # A restored epoll wait may depend on one device notification. poll()
+        # checks the port's read condition again on every call. Only PID 1 can
+        # read this port. The shim owns the hard deadline for this exchange.
+        poller = select.poll()
+        poller.register(self.channel, select.POLLIN)
+        self.send("ready", version=PROTOCOL)
+        while self.epoch is None:
+            for _, flags in poller.poll(HANDSHAKE_POLL_MS):
+                if flags != select.POLLIN:
+                    raise EOFError
+                self.control()
+
     def run(self):
-        self.send("ready", version=3)
+        self.handshake()
+        self.events.register(self.channel, selectors.EVENT_READ, "control")
         while True:
             for key, _ in self.events.select(timeout=0.03 if self.proc else None):
                 if key.data == "control":

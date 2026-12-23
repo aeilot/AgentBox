@@ -16,6 +16,7 @@ use std::{
 
 const BASELINE: &str = "baseline.qcow2";
 const WORKING: &str = "vmm/state.qcow2";
+const GUEST_PROTOCOL: u32 = 4;
 
 /// Bounded vocabulary for logging a failed handover without any frame contents.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -33,6 +34,8 @@ pub enum Stage {
     Unlink,
     AfterRestore,
     Resume,
+    ProbeWrite,
+    Probe,
     VerifyWrite,
     Verify,
     Pause,
@@ -97,7 +100,7 @@ fn copy_state(from: &Path, to: &Path) -> Result<String> {
     checksum(to)
 }
 use tokio::{
-    io::BufReader,
+    io::{AsyncBufReadExt, BufReader},
     net::UnixStream,
     process::{Child, Command},
     time::{sleep, timeout},
@@ -336,13 +339,30 @@ impl Vm {
         }
         let ready: Value = vm.decoder.receive(&mut vm.guest).await?;
         ensure!(
-            ready["event"] == "ready" && ready["version"] == 3,
+            ready == json!({"event":"ready","version":GUEST_PROTOCOL}),
             "invalid guest handshake"
         );
+        send(
+            vm.guest.get_mut(),
+            &json!({"op":"prepare","version":GUEST_PROTOCOL}),
+        )
+        .await?;
+        let prepared: Value = vm.decoder.receive(&mut vm.guest).await?;
+        ensure!(
+            prepared == json!({"event":"prepared","version":GUEST_PROTOCOL}),
+            "guest preparation failed"
+        );
+        vm.quiet_channel()?;
         if reusable {
-            // Seal before the first challenge, reseed or identity is delivered.
-            // Every incarnation accepts exactly one verification, including
-            // the first lease after boot.
+            // Allow initial virtio traffic to settle before freezing. A quiet
+            // interval is not proof of a working channel. Every incarnation
+            // must complete its own probe and verification after resume.
+            ensure!(
+                timeout(Duration::from_millis(50), vm.guest.fill_buf())
+                    .await
+                    .is_err(),
+                "guest channel not quiet before snapshot"
+            );
             vm.pause().await?;
             vm.quiet_channel()?;
             vm.snapshot("save").await?;
@@ -353,7 +373,7 @@ impl Vm {
             vm.quiet_channel()?;
             vm.resume().await?;
         }
-        vm.verify(&mut Progress::default()).await?;
+        vm.initialize(&mut Progress::default()).await?;
         vm.pause().await?;
         vm.quiet_channel()?;
         Ok(vm)
@@ -482,7 +502,28 @@ impl Vm {
         Ok(())
     }
 
-    async fn verify(&mut self, progress: &mut Progress) -> Result<()> {
+    async fn initialize(&mut self, progress: &mut Progress) -> Result<()> {
+        let nonce = id();
+        progress
+            .during(Stage::ProbeWrite, async {
+                send(self.guest.get_mut(), &json!({"op":"probe","nonce":nonce})).await?;
+                Ok(())
+            })
+            .await?;
+        progress
+            .during(Stage::Probe, async {
+                let reply: Value = self.decoder.receive(&mut self.guest).await?;
+                ensure!(
+                    reply == json!({"event":"online","nonce":nonce}),
+                    "invalid guest probe"
+                );
+                self.quiet_channel()
+            })
+            .await?;
+        self.verify(progress, &nonce).await.context(Stage::Verify)
+    }
+
+    async fn verify(&mut self, progress: &mut Progress, nonce: &str) -> Result<()> {
         let challenge = id();
         let mut seed = [0u8; 64];
         std::fs::File::open("/dev/urandom")?.read_exact(&mut seed)?;
@@ -490,7 +531,7 @@ impl Vm {
             .during(Stage::VerifyWrite, async {
                 send(
                     self.guest.get_mut(),
-                    &json!({"op":"verify","challenge":challenge,"seed":STANDARD.encode(seed)}),
+                    &json!({"op":"verify","challenge":challenge,"nonce":nonce,"seed":STANDARD.encode(seed)}),
                 )
                 .await?;
                 Ok(())
@@ -504,6 +545,7 @@ impl Vm {
         ensure!(
             result["event"] == "verified"
                 && result["challenge"] == challenge
+                && result["nonce"] == nonce
                 && result["fresh"] == true
                 && result["clean"] == true,
             "guest baseline check failed"
@@ -552,7 +594,7 @@ impl Vm {
         fs::remove_file(WORKING).context(Stage::Unlink)?;
         self.quiet_channel().context(Stage::AfterRestore)?;
         progress.during(Stage::Resume, self.resume()).await?;
-        self.verify(progress).await.context(Stage::Verify)?;
+        self.initialize(progress).await?;
         progress.during(Stage::Pause, self.pause()).await?;
         self.quiet_channel().context(Stage::AfterVerify)?;
         self.proof.generation = self
@@ -598,4 +640,62 @@ pub async fn quit_orphan(dir: &Path) -> Result<()> {
     ensure!(response.get("return").is_some(), "QMP not ready");
     send(io.get_mut(), &json!({"execute":"quit"})).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stale_online_reply_cannot_unlock_verification() -> Result<()> {
+        // Only the data channel is used. Do not boot a VMM or leave a child running.
+        let mut child = Command::new("true").spawn()?;
+        child.wait().await?;
+        let (guest, peer) = UnixStream::pair()?;
+        let (qmp, _monitor) = UnixStream::pair()?;
+        let mut vm = Vm {
+            child,
+            qmp: BufReader::new(qmp),
+            guest: BufReader::new(guest),
+            decoder: Decoder::default(),
+            proof: Proof {
+                vm_pid: 100,
+                generation: 4,
+                boot_id: id(),
+                guest_identity: id(),
+                verification: id(),
+                baseline_sha256: Some("f".repeat(64)),
+            },
+            last_sample: String::new(),
+        };
+        let original = vm.proof.clone();
+        let mut peer = BufReader::new(peer);
+        let mut progress = Progress::default();
+        let stale = async {
+            let probe: Value = Decoder::default().receive(&mut peer).await?;
+            assert_eq!(probe["op"], "probe");
+            assert!(probe.get("seed").is_none());
+            assert!(probe.get("challenge").is_none());
+            send(peer.get_mut(), &json!({"event":"online","nonce":"stale"})).await?;
+            Ok::<_, anyhow::Error>(())
+        };
+        let (response, received) = timeout(Duration::from_secs(2), async {
+            tokio::join!(vm.initialize(&mut progress), stale)
+        })
+        .await?;
+        received?;
+        assert!(matches!(
+            response.unwrap_err().downcast_ref::<Stage>(),
+            Some(Stage::Probe)
+        ));
+        assert_eq!(vm.proof, original);
+        assert!(peer.buffer().is_empty());
+        // No second probe or seed was queued after the wrong reply.
+        assert!(
+            timeout(Duration::from_millis(5), peer.fill_buf())
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
 }
