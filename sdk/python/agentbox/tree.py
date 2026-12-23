@@ -73,7 +73,7 @@ def location(path, guest):
         os.close(base)
 
 
-def pack(path, *, guest=False):
+def pack(path, *, guest=False, root=None):
     data = bytearray(MAGIC)
     count = 0
 
@@ -120,7 +120,9 @@ def pack(path, *, guest=False):
             os.close(fd)
 
     with location(path, guest) as (parent, name):
-        visit(parent, name, name)
+        if root is not None:
+            check(not guest and len(components(root)) == 1)
+        visit(parent, name, name if root is None else root)
     data.extend(hashlib.sha256(data).digest())
     return bytes(data)
 

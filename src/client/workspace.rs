@@ -51,6 +51,85 @@ impl Group {
         metadata(self.project(Action::Clear { version }, key).await?)
     }
 
+    /// Import a whole directory to a Group at the specified destination version.
+    /// Reuse the same key and digest after an ambiguous reply.
+    pub async fn import_workspace(
+        &self,
+        tree: &FileTree,
+        version: u64,
+        key: &str,
+    ) -> Result<WorkspaceInfo> {
+        use tokio::io::AsyncWriteExt;
+        self.client.require("workspace_archive").await?;
+        if tree.entries()?[0].kind != crate::tree::Kind::Directory || version >= i64::MAX as u64 {
+            return Err(Error::invalid(
+                "expected a directory and a valid destination version",
+            ));
+        }
+        let bytes = tree.as_bytes().len();
+        let sha256 = tree.digest();
+        let request = ArchiveCommand::ImportWorkspace {
+            group: self.id.clone(),
+            version,
+            bytes,
+            sha256: sha256.clone(),
+        };
+        timeout(Duration::from_secs(40), async {
+            let (mut reply, mut io) = self.client.begin(request, Some(key.into())).await?;
+            if reply["ready"].as_u64() == Some(bytes as u64) {
+                io.input
+                    .writer
+                    .write_all(tree.as_bytes())
+                    .await
+                    .map_err(|_| Error::unknown())?;
+                io.input
+                    .writer
+                    .shutdown()
+                    .await
+                    .map_err(|_| Error::unknown())?;
+                reply = io
+                    .output
+                    .decoder
+                    .receive::<Response>(&mut io.output.reader)
+                    .await?
+                    .result()?;
+            }
+            let info = metadata(reply)?;
+            if info.version != version + 1
+                || info.bytes != bytes
+                || info.sha256.as_deref() != Some(&sha256)
+            {
+                return Err(Error::unknown());
+            }
+            Ok(info)
+        })
+        .await
+        .map_err(|_| Error::unknown())?
+    }
+
+    /// Copy a pinned directory into a second empty Group under the same principal.
+    pub async fn clone_workspace(
+        &self,
+        destination: &str,
+        info: &WorkspaceInfo,
+        key: &str,
+    ) -> Result<WorkspaceInfo> {
+        self.client.require("workspace_archive").await?;
+        let request = ArchiveCommand::CloneWorkspace {
+            group: destination.into(),
+            source: self.id.clone(),
+            source_version: info.version,
+            sha256: info.sha256.clone().ok_or_else(Error::not_found)?,
+        };
+        let (value, _) = timeout(
+            Duration::from_secs(30),
+            self.client.begin(request, Some(key.into())),
+        )
+        .await
+        .map_err(|_| Error::unknown())??;
+        metadata(value)
+    }
+
     /// Export exactly one version, failing on a concurrent publication.
     pub async fn export_workspace(&self, info: &WorkspaceInfo) -> Result<FileTree> {
         if info.bytes == 0 {

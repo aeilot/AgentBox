@@ -8,7 +8,7 @@ import sys
 from dataclasses import asdict
 from uuid import uuid4
 
-from . import AgentBoxError, Client, Group, Workspace, __version__
+from . import AgentBoxError, Client, Group, Workspace, WorkspaceArchive, __version__
 from .group import select_profile
 from .transport import require_capability
 
@@ -31,6 +31,18 @@ def parser() -> argparse.ArgumentParser:
     create.add_argument("--cpu", type=int, default=1)
     create.add_argument("--memory", help="Group budget, e.g. 2GiB (default: one slot per CPU)")
     create.add_argument("--request-id")
+    pack = commands.add_parser(
+        "workspace-pack", help="pack a directory into a new portable archive offline"
+    )
+    pack.add_argument("directory")
+    pack.add_argument("archive")
+    verify = commands.add_parser(
+        "workspace-verify",
+        help="verify an archive offline and optionally rehearse in a new directory",
+    )
+    verify.add_argument("archive")
+    verify.add_argument("--sha256", required=True)
+    verify.add_argument("--extract", metavar="NEW_DIR")
     for command, help_text in (
         ("stats", "show limits, leases and measured usage"),
         ("resize", "change a Group budget"),
@@ -39,6 +51,9 @@ def parser() -> argparse.ArgumentParser:
         ("put", "save a binary object, up to 128 KiB"),
         ("get", "write an object to stdout"),
         ("remove", "delete one object"),
+        ("workspace-backup", "save the committed version as a new portable archive"),
+        ("workspace-import", "import a verified archive at an exact destination version"),
+        ("workspace-clone", "clone a committed version to another empty Group"),
         ("workspace-info", "show the committed project and staged reservation"),
         ("workspace-export", "export the committed project into a new directory"),
         ("workspace-clear", "clear a specific project version with no live writer"),
@@ -47,7 +62,13 @@ def parser() -> argparse.ArgumentParser:
         op.add_argument("group", metavar="GROUP_ID")
         if command == "workspace-export":
             op.add_argument("destination")
-        if command == "workspace-clear":
+        if command in {"workspace-backup", "workspace-import"}:
+            op.add_argument("archive")
+        if command == "workspace-clone":
+            op.add_argument("destination", metavar="EMPTY_GROUP_ID")
+        if command in {"workspace-import", "workspace-clone"}:
+            op.add_argument("--sha256", required=True)
+        if command in {"workspace-clear", "workspace-import", "workspace-clone"}:
             op.add_argument("--version", type=int, required=True)
             op.add_argument("--request-id")
         if command in {"put", "get", "remove"}:
@@ -231,6 +252,17 @@ async def control(client: Client, args: argparse.Namespace, data: bytes):
             "delete", group=args.group, force=args.force, request_id=args.request_id
         )
     group = await Group.open(args.group, client=client)
+    if cmd == "workspace-backup":
+        return await group.backup_workspace(args.archive)
+    if cmd == "workspace-import":
+        archive = await asyncio.to_thread(WorkspaceArchive.read, args.archive, sha256=args.sha256)
+        return await group.import_workspace(
+            archive, expected_version=args.version, request_id=args.request_id
+        )
+    if cmd == "workspace-clone":
+        return await group.clone_workspace(
+            args.destination, version=args.version, sha256=args.sha256, request_id=args.request_id
+        )
     if cmd == "workspace-info":
         return await group.workspace_info()
     if cmd == "workspace-export":
@@ -289,6 +321,16 @@ def main() -> int:
     if args.command == "resize" and args.request_id is not None and args.version is None:
         root.error("resize with --request-id also needs --version for reliable replay")
     try:
+        if args.command in {"workspace-pack", "workspace-verify"}:
+            if args.command == "workspace-pack":
+                archive = WorkspaceArchive.pack(args.directory)
+                archive.write(args.archive)
+            else:
+                archive = WorkspaceArchive.read(args.archive, sha256=args.sha256)
+                if args.extract:
+                    archive.extract(args.extract)
+            print(json.dumps(archive.summary(), sort_keys=True))
+            return 0
         for key in ("AGENTBOX_SOCKET", "AGENTBOX_TOKEN_FILE"):
             if not os.environ.get(key):
                 raise ValueError(f"missing {key}")

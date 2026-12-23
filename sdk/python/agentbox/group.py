@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Sequence
 
 from . import tree
+from .archive import WorkspaceArchive, upload
 from .jobs import Job
 from .network import publish
 from .transport import AgentBoxError, Client, Completed, Execution, request_key, require_capability
@@ -164,6 +165,33 @@ class Group:
         data = await download(self, metadata)
         await asyncio.to_thread(tree.publish, data, destination)
         return metadata
+
+    async def backup_workspace(self, destination: str | Path) -> dict:
+        """Save one published version to a new portable archive."""
+        metadata = await self.workspace_info()
+        archive = WorkspaceArchive(await download(self, metadata))
+        await asyncio.to_thread(archive.write, destination)
+        return dict(archive.summary(), version=metadata["version"], group=self.id)
+
+    async def import_workspace(
+        self, archive: WorkspaceArchive, *, expected_version: int, request_id=None
+    ) -> dict:
+        """Import an independently validated tree, preserving concurrent changes."""
+        return await upload(self, archive, expected_version, request_id)
+
+    async def clone_workspace(
+        self, destination: str, *, version: int, sha256: str, request_id=None
+    ) -> dict:
+        """Copy a pinned version to another empty Group on this service."""
+        require_capability(await self._client.info(), "workspace_archive")
+        return await self._client.request(
+            "clone_workspace",
+            group=destination,
+            source=self.id,
+            source_version=version,
+            sha256=sha256,
+            request_id=request_id,
+        )
 
     @asynccontextmanager
     async def workspace(

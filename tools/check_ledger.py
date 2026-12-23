@@ -84,6 +84,7 @@ class Replay:
         self.reservations = set()
         self.budgets = {}
         self.workspaces = {}
+        self.workspace_digests = {}
         self.cpu = Counter()
         self.incomplete = set()
         self.pool_cpu = self.unknown = self.transfers = self.resets = 0
@@ -187,6 +188,7 @@ class Replay:
             self.budget(gid)
         elif kind == "deleted":
             self.workspaces.pop(data["group"], None)
+            self.workspace_digests.pop(data["group"], None)
             del self.budgets[data["group"]]
             require(
                 all(s.group != data["group"] for s in self.live.values()), "deleted while charged"
@@ -228,13 +230,35 @@ class Replay:
             else:
                 require(session.parked, "resume without park")
                 session.parked = False
-        elif kind in {"exec", "workspace", "connect_port"}:
-            if kind == "workspace":
+        elif kind in {"exec", "workspace", "connect_port", "workspace_import", "workspace_clone"}:
+            if kind in {"workspace", "workspace_import", "workspace_clone"}:
                 gid = data["group"]
                 version = self.workspaces.get(gid, (0, 0))[0] + 1
                 require(gid in self.budgets and version == data["version"], "workspace sequence")
                 require(0 <= data["bytes"] <= 16 << 20, "invalid workspace size")
+                digest = data.get("sha256")
+                if digest is not None:
+                    require(
+                        re.fullmatch("[0-9a-f]{64}", digest) and data["bytes"],
+                        "invalid workspace digest",
+                    )
+                if kind == "workspace_clone":
+                    source = data["source"]
+                    require(
+                        source != gid
+                        and version == 1
+                        and self.workspaces.get(source) == (data["source_version"], data["bytes"])
+                        and self.workspace_digests.get(source, digest) == digest,
+                        "invalid clone source",
+                    )
+                if digest is None:
+                    self.workspace_digests.pop(gid, None)
+                else:
+                    self.workspace_digests[gid] = digest
                 self.workspaces[gid] = version, data["bytes"]
+                if kind != "workspace":
+                    require(digest and data.get("agent") is None, "invalid offline publication")
+                    return
                 if data["agent"] is None:
                     require(data["bytes"] == 0, "workspace write without a lease")
                     return
@@ -395,6 +419,10 @@ class Replay:
                         staged += size
                     else:
                         require(actual == size and hasher.hexdigest() == digest, "workspace digest")
+                        require(
+                            self.workspace_digests.get(gid, digest) == digest,
+                            "history digest mismatch",
+                        )
                         current = size
                 if version or current:
                     observed[gid] = version, current

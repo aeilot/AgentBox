@@ -53,6 +53,15 @@ async def receive(reader: asyncio.StreamReader) -> dict:
         raise AgentBoxError("OutcomeUnknown", "missing or invalid frame") from exc
 
 
+async def response(reader: asyncio.StreamReader) -> dict:
+    reply = await receive(reader)
+    if set(reply) == {"error"}:
+        raise AgentBoxError(**reply["error"])
+    if set(reply) != {"ok"} or not isinstance(reply["ok"], dict):
+        raise AgentBoxError("OutcomeUnknown", "invalid response")
+    return reply["ok"]
+
+
 async def close(writer: asyncio.StreamWriter) -> None:
     writer.close()
     try:
@@ -221,12 +230,7 @@ class Client:
             async with asyncio.timeout(max(30, command.get("timeout_s", 0) + 10)):
                 writer.write(data)
                 await writer.drain()
-                reply = await receive(reader)
-                if set(reply) == {"error"}:
-                    raise AgentBoxError(**reply["error"])
-                if set(reply) != {"ok"} or not isinstance(reply["ok"], dict):
-                    raise AgentBoxError("OutcomeUnknown", "invalid response")
-                return reply["ok"], reader, writer
+                return await response(reader), reader, writer
         except (OSError, TimeoutError) as exc:
             await close(writer)
             raise AgentBoxError("OutcomeUnknown", "transport interrupted") from exc
@@ -235,8 +239,8 @@ class Client:
             raise
 
     async def request(self, op: str, *, request_id: str | None = None, **args) -> dict:
-        if op == "exec":
-            raise ValueError("use Agent.exec for streaming")
+        if op in {"exec", "connect_port", "import_workspace"}:
+            raise ValueError("use the streaming SDK method for this operation")
         result, _, writer = await self._begin(dict(op=op, **args), request_key(request_id))
         await close(writer)
         return result

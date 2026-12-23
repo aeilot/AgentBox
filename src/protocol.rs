@@ -187,6 +187,25 @@ pub enum ExtendedCommand {
     },
 }
 
+/// Transfer published Group files without binding a Sandbox. Import uses
+/// one bounded binary body after an explicit "ready" acknowledgement.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ArchiveCommand {
+    ImportWorkspace {
+        group: String,
+        version: u64,
+        bytes: usize,
+        sha256: String,
+    },
+    CloneWorkspace {
+        group: String,
+        source: String,
+        source_version: u64,
+        sha256: String,
+    },
+}
+
 /// Port forwarding switches to a raw byte stream after a successful reply.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]

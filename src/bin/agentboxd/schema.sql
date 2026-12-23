@@ -66,7 +66,7 @@ WHEN NEW.phase <> 'leased' BEGIN
 END;
 CREATE UNIQUE INDEX IF NOT EXISTS live_name ON agents(gid,name)
     WHERE phase IN ('binding','leased','draining');
--- A durable workspace is optional. Its write fence belongs to one live lease.
+-- A durable workspace is optional. A live writer excludes offline import or clone.
 -- Each Group has at most one staged image in addition to its published image.
 CREATE TABLE IF NOT EXISTS workspaces (
     gid TEXT PRIMARY KEY REFERENCES groups(id),

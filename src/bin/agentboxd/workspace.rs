@@ -16,6 +16,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod archive;
+
 pub fn totals(db: &Connection) -> Result<Value> {
     if db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))? < 4 {
         return Ok(Value::Null);
@@ -53,6 +55,32 @@ pub fn info(db: &Connection, gid: &str) -> Result<Value> {
         }))
 }
 
+fn validate_project(data: &[u8], hash: &str) -> Result<()> {
+    ensure!(
+        hex::encode(Sha256::digest(data)) == hash,
+        Error::invalid("workspace digest mismatch")
+    );
+    let records = tree::parse(data)?;
+    ensure!(
+        records[0].kind == tree::Kind::Directory,
+        Error::invalid("expected a project directory")
+    );
+    Ok(())
+}
+
+fn capacity(db: &Connection, bytes: u64, budget: u64) -> Result<()> {
+    let used: u64 = db.query_row(
+        "SELECT coalesce(sum(bytes),0) FROM workspace_images",
+        [],
+        |r| r.get(0),
+    )?;
+    ensure!(
+        bytes <= budget.saturating_sub(used),
+        Error::new("StorageCapacityExceeded", "workspace budget exceeded")
+    );
+    Ok(())
+}
+
 fn image(db: &Connection, image: &str, expected: usize, digest: Option<&str>) -> Result<()> {
     let mut stmt =
         db.prepare("SELECT offset,body FROM workspace_chunks WHERE image=? ORDER BY offset")?;
@@ -68,15 +96,7 @@ fn image(db: &Connection, image: &str, expected: usize, digest: Option<&str>) ->
     }
     ensure!(data.len() == expected, "workspace byte count mismatch");
     if let Some(hash) = digest {
-        ensure!(
-            hex::encode(Sha256::digest(&data)) == hash,
-            Error::invalid("workspace digest mismatch")
-        );
-        let records = tree::parse(&data)?;
-        ensure!(
-            records[0].kind == tree::Kind::Directory,
-            Error::invalid("expected a project directory")
-        );
+        validate_project(&data, hash)?;
     }
     Ok(())
 }
@@ -261,15 +281,7 @@ fn change(
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
                 Error::invalid("invalid workspace size or digest")
             );
-            let used: u64 = db.query_row(
-                "SELECT coalesce(sum(bytes),0) FROM workspace_images",
-                [],
-                |r| r.get(0),
-            )?;
-            ensure!(
-                *bytes <= budget.saturating_sub(used),
-                Error::new("StorageCapacityExceeded", "workspace budget exceeded")
-            );
+            capacity(db, *bytes, budget)?;
             let upload = id();
             db.execute(
                 "INSERT INTO workspace_images(id,gid,staged,bytes,sha256) VALUES(?,?,1,?,?)",
@@ -357,7 +369,7 @@ fn advance(db: &Connection, gid: &str, agent: Option<String>) -> Result<Value> {
     store::audit(
         db,
         "workspace",
-        json!({"group":gid,"agent":agent,"version":current["version"],"bytes":current["bytes"]}),
+        json!({"group":gid,"agent":agent,"version":current["version"],"bytes":current["bytes"],"sha256":current["sha256"]}),
     )?;
     Ok(current)
 }

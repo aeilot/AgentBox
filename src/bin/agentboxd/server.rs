@@ -33,6 +33,7 @@ enum Incoming {
     Group(GroupCommand),
     Session(agentbox::protocol::SessionCommand),
     Job(agentbox::protocol::JobCommand),
+    Archive(agentbox::protocol::ArchiveCommand),
     Network(agentbox::protocol::NetworkCommand),
 }
 
@@ -67,6 +68,18 @@ async fn serve_connection(
         );
         let (command, context) = match request.command {
             Incoming::Basic(command) => (command, ExecOptions::default()),
+            Incoming::Archive(command) => {
+                return runtime
+                    .archive(
+                        &who,
+                        &request.token,
+                        &command,
+                        request.id.as_deref().unwrap_or_default(),
+                        &mut socket,
+                    )
+                    .await
+                    .map(Some);
+            }
             Incoming::Network(command) => {
                 return runtime
                     .connect_port(

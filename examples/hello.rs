@@ -68,6 +68,10 @@ async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
         .await?;
     assert_eq!(project.entries()?[1].path, "project/file.txt");
     group.clear_workspace(version, &request_id()).await?;
+    let receipt = group
+        .import_workspace(&project, version + 1, &request_id())
+        .await?;
+    assert_eq!(receipt.sha256.as_deref(), Some(project.digest().as_str()));
     group.put("output", &answer.stdout, &request_id()).await?;
     agent.stop(&request_id()).await?;
     let report = group.wait_reclaimed(&agent.batch_id, 30).await?;
