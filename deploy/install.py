@@ -16,12 +16,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 BUNDLE = Path(__file__).resolve().parents[1]
-CURRENT = Path("opt/agentbox/current")
+CURRENT = Path("usr/local/lib/agentbox/current")
 LINKS = {
     "usr/local/bin/agentboxd": "agentboxd",
     "usr/local/lib/agentbox/delegated.py": "deploy/delegated.py",
     "etc/systemd/system/agentbox.service": "deploy/agentbox.service",
-    "opt/agentbox/guest": "image",
+    "usr/local/lib/agentbox/guest": "image",
 }
 FILES = (
     "agentboxd",

@@ -1,5 +1,9 @@
 # 单机部署与操作
 
+1.0 提供 x86_64 和 AArch64 静态宿主包，以及带 `agentbox` 命令行的 Python wheel。首选[发布包安装指南](../../deploy/INSTALL.md)。下文还保留手工源码构建方式。安装包将宿主程序、脚本和已验证的本地 Guest 指向同一版本目录。`/usr/local/lib/agentbox/current/guest.env` 中的镜像摘要优先于 `host.env`。不要把两套安装路径交叉覆盖。
+
+宿主通过 `--artifact-budget-mib` 控制全体 Group 的对象正文总量，默认 1024 MiB。`pool-status` 中的 `artifact_bytes` 和 `artifact_budget_bytes` 分别给出当前用量与上限。写入、覆盖、单键删除和整组删除与总量变更在同一事务。降额后仍可等长或缩小覆盖。磁盘水位独立控制写入。对象预算不覆盖审计历史、请求回执、WAL 和快照文件。
+
 ## 前提
 
 - Linux x86_64 或 AArch64，原生 KVM，统一 cgroup v2，`cpu`、`memory` 和 `pids` 控制器，`memory.swap.max`、`memory.oom.group`、`cgroup.kill` 可用。私有执行要求 Landlock ABI 3+，全局池要求 ABI 6+，以 `doctor` 实际探测为准。推荐使用专用机器和当前受支持的内核。
@@ -59,7 +63,7 @@ target/release/agentboxd audit --state-dir .run/state --after 0
 | --- | --- |
 | `/usr/local/bin/agentboxd` | 管理员所有，普通用户只读、可执行 |
 | `/usr/local/lib/agentbox/delegated.py` | 管理员所有，普通用户可读 |
-| `/opt/agentbox/guest/{kernel,initrd.gz}` | 独立可信构建的只读文件，服务账户可读 |
+| `/usr/local/lib/agentbox/guest/{kernel,initrd.gz}` | 独立可信构建的只读文件，服务账户可读 |
 | `/etc/agentbox/host.env` | 管理员维护，写入 `AGENTBOX_IMAGE_DIGEST=sha256:…`。默认不设置 `AGENTBOX_POOL_FLAG` |
 | `/etc/systemd/system/agentbox.service` | 复制模板后用 `systemd-analyze verify` 校验 |
 | `/var/lib/agentbox` | 服务账户独占，0700，含账本、认证摘要、实例目录 |
@@ -164,7 +168,7 @@ promtool check metrics < agentbox.prom
 
 ### 对照历史事件复算
 
-在隔离的恢复副本或停服后的私有状态目录中，用服务账户运行[独立复核工具](../../tools/check_ledger.py)。它以 SQLite 只读模式访问一份完整 0.2 账本，保持一个一致的读取视图。命令不访问 Guest、执行客户代码或写入账本记录。
+在隔离的恢复副本或停服后的私有状态目录中，用服务账户运行[独立复核工具](../../tools/check_ledger.py)。它以 SQLite 只读模式访问一份完整 0.2 或 1.0 账本，保持一个一致的读取视图。命令不访问 Guest、执行客户代码或写入账本记录。
 
 ```sh
 agentboxd inspect --state-dir "$state"
@@ -226,7 +230,13 @@ sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
 
 [临时文件系统](https://docs.kernel.org/filesystems/tmpfs.html)必须为空、独立挂载，容量 64 MiB，限 256 个 inode。测试分别耗用 inode 和数据块至低水位以下，核对拒绝新工作、保留读操作和回收。停掉测试控制面后，确认分配数据块和新建空文件都返回 `ENOSPC`，再排空并检查原租约双向读写，紧急暂停并检查旧流结束。释放测试文件后重启，核对持久对象、旧租约和 CPU，再恢复发租。实际磁盘、只读文件系统、I/O 故障和断电需另外验收。
 
-### 从 0.1 升级及回退
+### 从 0.2 升到 1.0
+
+停止新的客户端提交，使用 `pool-drain` 排空并检查私有和全局实例全部归零。停服后，用[离线备份工具](../../tools/backup_ledger.py)在独立私有目录生成副本并单独保存摘要。先在新目录演练恢复。只有应用数据、历史回执和资源计量随账本保留。凭据需重新签发，恢复目录中的全局池默认暂停。具体命令见[升级和回退](../../deploy/INSTALL.md#upgrades-and-recovery)。
+
+1.0 首次打开版本 2 账本时，在同一写事务中建立宿主对象计量、导入现有对象总量并将 `user_version` 升至 3。启动和 `inspect` 独立核查现存对象字节数。如需退回 0.2，切换到升级前备份，保留新账本以核对后续写入。0.2 拒绝打开版本 3。禁止手工更改版本号。
+
+### 0.1 到 0.2 的历史升级步骤
 
 1. 禁止新提交，排空并停止原服务。用原版 `inspect` 核对没有活跃实例。离线备份完整私有状态和原程序、单元、镜像及配置。先在隔离副本上演练还原。
 2. 0.2 首次启动以同一事务将 SQLite `user_version` 从 1 升至 2。旧快照库存标为 `pooled`。新指纹、Guest 内部协议 v4 及封存格式要求重建旧 VM。升级早期的 0.2 测试版也要重新运行 `tools/build_guest.py`，同步替换镜像摘要，并在排空后切换 Daemon。公共 SDK 协议仍为 v1。不要对同一个账本交错使用新旧 Daemon。

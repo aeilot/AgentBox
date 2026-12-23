@@ -86,46 +86,6 @@ jobs:
           (cd "$tools" && apt-get download prometheus && dpkg-deb -x prometheus_*.deb .)
           "$tools/usr/bin/promtool" check rules deploy/agentbox.rules.yml
           "$tools/usr/bin/promtool" test rules deploy/agentbox.rules.test.yml
-      - name: Exercise real microVMs
-        run: |
-          if test -c /dev/kvm; then
-            echo 'Linux KVM and cgroup v2' >> "$GITHUB_STEP_SUMMARY"
-            set -o pipefail
-            agentbox_test() {
-              sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
-                --property=SupplementaryGroups=kvm \
-                --property=Delegate=yes --property=DelegateSubgroup=control \
-                --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
-                /usr/bin/python3 -u "$@" --daemon "$PWD/target/release/agentboxd"
-            }
-            agentbox_test tests/run.py
-            agentbox_test tests/service.py
-            agentbox_test tests/soak.py --rounds 10
-            for mode in replace snapshot; do
-              agentbox_test tests/endurance.py --strategy "$mode" --seconds 45 \
-                --handoff-every 4 --max-resets 3 --progress-s 15 | tee "$RUNNER_TEMP/$mode.jsonl"
-              python3 tools/check_endurance.py "$RUNNER_TEMP/$mode.jsonl" --plan ci45 \
-                --strategy "$mode" --daemon target/release/agentboxd --image-file .build/x86_64/digest
-            done
-          elif test "$GITHUB_EVENT_NAME" = push; then
-            echo '::error::Main branch acceptance requires KVM. No hardware verification was performed.'
-            exit 1
-          else
-            echo '::warning::KVM unavailable. Testing the trusted pipeline with TCG only.'
-            echo 'TCG development test only. Hardware isolation unverified.' >> "$GITHUB_STEP_SUMMARY"
-            python3 tests/pipeline.py --dev --accel tcg --daemon target/release/agentboxd
-          fi
-      - name: Validate emergency pause on a bounded disposable tmpfs
-        if: github.event_name == 'push' && runner.environment == 'github-hosted'
-        run: |
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          test ! -e /run/abx-pressure
-          sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
-            --property=SupplementaryGroups=kvm \
-            --property=Delegate=yes --property=DelegateSubgroup=control \
-            --property=TemporaryFileSystem=/run/abx-pressure:rw,nosuid,nodev,size=64M,nr_inodes=256,mode=1777 \
-            --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
-            /usr/bin/python3 -u tests/storage.py --daemon "$PWD/target/release/agentboxd"
       - name: Check the installed unit and reload with a live lease
         if: github.event_name == 'push' && runner.environment == 'github-hosted'
         run: |
@@ -133,6 +93,7 @@ jobs:
           test -c /dev/kvm || exit 0
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test ! -e /var/lib/agentbox
+          stat -c '%a %U:%G %n' /usr /usr/local /usr/local/bin /usr/local/lib /etc/systemd/system
           sudo systemd-sysusers "$PWD/.build/package/deploy/agentbox.sysusers.conf"
           sudo /usr/bin/python3 -I .build/package/deploy/install.py --image-dir .build/x86_64
           sudo /usr/bin/python3 -I .build/package/deploy/install.py --image-dir .build/x86_64 --verify
@@ -220,6 +181,46 @@ jobs:
           while read -r metric; do
             grep -q "^# TYPE $metric gauge$" "$sample"
           done < <(grep -oE 'agentbox_[a-z_]+' deploy/agentbox.rules.yml | sort -u)
+      - name: Exercise real microVMs
+        run: |
+          if test -c /dev/kvm; then
+            echo 'Linux KVM and cgroup v2' >> "$GITHUB_STEP_SUMMARY"
+            set -o pipefail
+            agentbox_test() {
+              sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
+                --property=SupplementaryGroups=kvm \
+                --property=Delegate=yes --property=DelegateSubgroup=control \
+                --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+                /usr/bin/python3 -u "$@" --daemon "$PWD/target/release/agentboxd"
+            }
+            agentbox_test tests/run.py
+            agentbox_test tests/service.py
+            agentbox_test tests/soak.py --rounds 10
+            for mode in replace snapshot; do
+              agentbox_test tests/endurance.py --strategy "$mode" --seconds 45 \
+                --handoff-every 4 --max-resets 3 --progress-s 15 | tee "$RUNNER_TEMP/$mode.jsonl"
+              python3 tools/check_endurance.py "$RUNNER_TEMP/$mode.jsonl" --plan ci45 \
+                --strategy "$mode" --daemon target/release/agentboxd --image-file .build/x86_64/digest
+            done
+          elif test "$GITHUB_EVENT_NAME" = push; then
+            echo '::error::Main branch acceptance requires KVM. No hardware verification was performed.'
+            exit 1
+          else
+            echo '::warning::KVM unavailable. Testing the trusted pipeline with TCG only.'
+            echo 'TCG development test only. Hardware isolation unverified.' >> "$GITHUB_STEP_SUMMARY"
+            python3 tests/pipeline.py --dev --accel tcg --daemon target/release/agentboxd
+          fi
+      - name: Validate emergency pause on a bounded disposable tmpfs
+        if: github.event_name == 'push' && runner.environment == 'github-hosted'
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test ! -e /run/abx-pressure
+          sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
+            --property=SupplementaryGroups=kvm \
+            --property=Delegate=yes --property=DelegateSubgroup=control \
+            --property=TemporaryFileSystem=/run/abx-pressure:rw,nosuid,nodev,size=64M,nr_inodes=256,mode=1777 \
+            --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+            /usr/bin/python3 -u tests/storage.py --daemon "$PWD/target/release/agentboxd"
       - name: Retain the tested host archive and CLI wheel
         if: github.event_name == 'push' && runner.environment == 'github-hosted'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

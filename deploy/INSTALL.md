@@ -39,7 +39,7 @@ sudo systemctl start agentbox.service
 sudo systemctl status agentbox.service --no-pager
 ```
 
-The installer stages files under `/opt/agentbox/releases`, switches the `current` link and preserves `/etc/agentbox/host.env`. It does not enable services at boot. The initially empty configuration keeps the warm pool off. A conflicting file or unmanaged installation must be reviewed separately. To rehearse the layout as a normal user, pass `--root` with an existing empty staging directory. This skips the target host and service checks.
+The installer stages files under `/usr/local/lib/agentbox/releases`, switches the `current` link and preserves `/etc/agentbox/host.env`. It does not enable services at boot. The initially empty configuration keeps the warm pool off. A conflicting file or unmanaged installation must be reviewed separately. To rehearse the layout as a normal user, pass `--root` with an existing empty staging directory. This skips the target host and service checks.
 
 ## 3. Grant local access
 
@@ -76,11 +76,11 @@ Expect `42`, a zero exit status and no remaining slots on this otherwise idle ho
 
 ```sh
 sudo install -d -o agentbox -g agentbox-clients -m 700 /var/backups/agentbox
-sudo -u agentbox /usr/bin/python3 -I /opt/agentbox/current/tools/backup_ledger.py save \
+sudo -u agentbox /usr/bin/python3 -I /usr/local/lib/agentbox/current/tools/backup_ledger.py save \
   --state-dir /var/lib/agentbox --out /var/backups/agentbox/before-upgrade.sqlite
 
 # Recovery rehearsal only. Supply the verified hash and an unused destination.
-sudo -u agentbox /usr/bin/python3 -I /opt/agentbox/current/tools/backup_ledger.py restore \
+sudo -u agentbox /usr/bin/python3 -I /usr/local/lib/agentbox/current/tools/backup_ledger.py restore \
   --backup /var/backups/agentbox/before-upgrade.sqlite --sha256 "$BACKUP_SHA256" \
   --state-dir /var/backups/agentbox/rehearsal
 ```

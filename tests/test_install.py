@@ -73,10 +73,17 @@ class Files(unittest.TestCase):
 
     def test_require_real_directories(self):
         (self.root / "other").mkdir()
-        (self.root / "opt").symlink_to("other")
+        (self.root / "usr").symlink_to("other")
         with self.assertRaises(ValueError):
             install.deploy(self.root, self.meta, self.files)
         self.assertFalse(list((self.root / "other").iterdir()))
+
+    def test_refuse_non_private_installation_tree(self):
+        (self.root / "usr/local").mkdir(parents=True)
+        (self.root / "usr/local").chmod(0o777)
+        with self.assertRaisesRegex(ValueError, "unmanaged directory"):
+            install.deploy(self.root, self.meta, self.files)
+        self.assertFalse(self.current.exists())
 
     def test_image_pin_and_package_checksum(self):
         bundle = self.root / "bundle"
