@@ -4,6 +4,16 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      policy:
+        description: Pool policy to exercise
+        type: choice
+        options: [both, snapshot, replace]
+        default: both
+      mixed_only:
+        description: Run the 100 mixed waves without the four-hour endurance stage
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -186,7 +196,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pool: [replace, snapshot]
+        pool: ${{ fromJSON(inputs.policy == 'snapshot' && '["snapshot"]' || inputs.policy == 'replace' && '["replace"]' || '["replace","snapshot"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -210,6 +220,7 @@ jobs:
             /usr/bin/python3 -u tests/contention.py --daemon "$PWD/target/release/agentboxd" \
             --strategy "$STRATEGY" --waves 100
       - name: Four hours of continuous real-VM handovers
+        if: ${{ !inputs.mixed_only }}
         env:
           STRATEGY: ${{ matrix.pool }}
         run: |

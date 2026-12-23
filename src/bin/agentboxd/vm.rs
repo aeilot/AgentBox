@@ -33,6 +33,7 @@ pub enum Stage {
     Unlink,
     AfterRestore,
     Resume,
+    VerifyWrite,
     Verify,
     Pause,
     AfterVerify,
@@ -43,6 +44,36 @@ pub enum Stage {
 impl std::fmt::Display for Stage {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(out, "{self:?}")
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stall {
+    stage: Stage,
+    elapsed_ms: u64,
+}
+
+/// Owned by the caller, so a cancelled future cannot erase its last step.
+#[derive(Default)]
+pub struct Progress(Option<(Stage, std::time::Instant)>);
+
+impl Progress {
+    pub async fn during<T>(
+        &mut self,
+        stage: Stage,
+        operation: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        self.0 = Some((stage, std::time::Instant::now()));
+        let result = operation.await.context(stage);
+        self.0 = None;
+        result
+    }
+    pub fn stalled(&self) -> Option<Stall> {
+        self.0.map(|(stage, start)| Stall {
+            stage,
+            elapsed_ms: start.elapsed().as_millis() as u64,
+        })
     }
 }
 
@@ -322,7 +353,7 @@ impl Vm {
             vm.quiet_channel()?;
             vm.resume().await?;
         }
-        vm.verify().await?;
+        vm.verify(&mut Progress::default()).await?;
         vm.pause().await?;
         vm.quiet_channel()?;
         Ok(vm)
@@ -451,16 +482,25 @@ impl Vm {
         Ok(())
     }
 
-    async fn verify(&mut self) -> Result<()> {
+    async fn verify(&mut self, progress: &mut Progress) -> Result<()> {
         let challenge = id();
         let mut seed = [0u8; 64];
         std::fs::File::open("/dev/urandom")?.read_exact(&mut seed)?;
-        send(
-            self.guest.get_mut(),
-            &json!({"op":"verify","challenge":challenge,"seed":STANDARD.encode(seed)}),
-        )
-        .await?;
-        let result: Value = self.decoder.receive(&mut self.guest).await?;
+        progress
+            .during(Stage::VerifyWrite, async {
+                send(
+                    self.guest.get_mut(),
+                    &json!({"op":"verify","challenge":challenge,"seed":STANDARD.encode(seed)}),
+                )
+                .await?;
+                Ok(())
+            })
+            .await?;
+        let result: Value = progress
+            .during(Stage::Verify, async {
+                Ok(self.decoder.receive(&mut self.guest).await?)
+            })
+            .await?;
         ensure!(
             result["event"] == "verified"
                 && result["challenge"] == challenge
@@ -488,7 +528,7 @@ impl Vm {
         Ok(())
     }
 
-    pub async fn reset(&mut self) -> Result<()> {
+    pub async fn reset(&mut self, progress: &mut Progress) -> Result<()> {
         self.quiet_channel().context(Stage::BeforeRestore)?;
         let digest = copy_state(Path::new(BASELINE), Path::new(WORKING)).context(Stage::Copy)?;
         if self.proof.baseline_sha256.as_ref() != Some(&digest) {
@@ -497,20 +537,23 @@ impl Vm {
             ))
             .context(Stage::Digest);
         }
-        self.qmp(
-            "blockdev-add",
-            json!({"node-name":"state","driver":"qcow2",
+        progress
+            .during(
+                Stage::Attach,
+                self.qmp(
+                    "blockdev-add",
+                    json!({"node-name":"state","driver":"qcow2",
             "file":{"driver":"file","filename":"state.qcow2"}}),
-        )
-        .await
-        .context(Stage::Attach)?;
-        self.snapshot("load").await.context(Stage::Load)?;
-        self.detach_state().await.context(Stage::Detach)?;
+                ),
+            )
+            .await?;
+        progress.during(Stage::Load, self.snapshot("load")).await?;
+        progress.during(Stage::Detach, self.detach_state()).await?;
         fs::remove_file(WORKING).context(Stage::Unlink)?;
         self.quiet_channel().context(Stage::AfterRestore)?;
-        self.resume().await.context(Stage::Resume)?;
-        self.verify().await.context(Stage::Verify)?;
-        self.pause().await.context(Stage::Pause)?;
+        progress.during(Stage::Resume, self.resume()).await?;
+        self.verify(progress).await.context(Stage::Verify)?;
+        progress.during(Stage::Pause, self.pause()).await?;
         self.quiet_channel().context(Stage::AfterVerify)?;
         self.proof.generation = self
             .proof

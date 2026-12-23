@@ -1,7 +1,7 @@
 //! One private controller per VM. A daemon crash does not close the active client stream.
 use super::{
     transfer,
-    vm::{Image, Proof, Stage, Vm},
+    vm::{Image, Progress, Proof, Stage, Stall, Vm},
 };
 use agentbox::protocol::{self as wire, Decoder, Error, Event, Input, Response, send};
 use anyhow::{Context, Result, ensure};
@@ -74,6 +74,8 @@ pub struct Status {
 pub struct Rejection {
     pub failed: Stage,
     pub errno: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalled: Option<Stall>,
 }
 
 impl std::fmt::Display for Rejection {
@@ -81,6 +83,9 @@ impl std::fmt::Display for Rejection {
         write!(out, "shim rejected operation at {}", self.failed)?;
         if let Some(code) = self.errno {
             write!(out, " (errno {code})")?;
+        }
+        if let Some(stall) = &self.stalled {
+            write!(out, " ({stall:?})")?;
         }
         Ok(())
     }
@@ -205,7 +210,7 @@ impl Worker {
     fn expired(&self) -> bool {
         Instant::now() >= self.cutoff || self.wall_deadline.is_some_and(|d| super::now_ms() >= d)
     }
-    async fn handle(&mut self, socket: &mut UnixStream) -> Result<bool> {
+    async fn handle(&mut self, socket: &mut UnixStream, progress: &mut Progress) -> Result<bool> {
         // An interrupted daemon request before the commit frame has no effect.
         let Ok(client) = transfer::take(socket).await else {
             return Ok(true);
@@ -300,10 +305,10 @@ impl Worker {
                 }
                 if self.phase == "leased" {
                     if self.boot.reusable {
-                        self.vm.quiesce().await.context(Stage::Quiesce)?;
+                        progress.during(Stage::Quiesce, self.vm.quiesce()).await?;
                     }
-                    self.vm.pause().await.context(Stage::DrainPause)?;
-                    self.guard.disarm().await.context(Stage::Disarm)?;
+                    progress.during(Stage::DrainPause, self.vm.pause()).await?;
+                    progress.during(Stage::Disarm, self.guard.disarm()).await?;
                 }
                 self.phase = "drained";
                 self.wall_deadline = None;
@@ -314,7 +319,7 @@ impl Worker {
                     && self.phase == "drained"
                     && self.vm.proof.generation == generation =>
             {
-                self.vm.reset().await?;
+                self.vm.reset(progress).await?;
                 self.lease = None;
                 self.phase = "ready";
                 self.cutoff = Instant::now() + Duration::from_secs(self.boot.idle_s as u64);
@@ -354,7 +359,8 @@ impl Worker {
                 Next::Request(mut socket) => {
                     let limit = Duration::from_secs(15)
                         .min(self.cutoff.saturating_duration_since(Instant::now()));
-                    match timeout(limit, self.handle(&mut socket))
+                    let mut progress = Progress::default();
+                    match timeout(limit, self.handle(&mut socket, &mut progress))
                         .await
                         .context(Stage::Timeout)
                         .and_then(|outcome| outcome)
@@ -365,6 +371,7 @@ impl Worker {
                             if let Some(&failed) = error.downcast_ref::<Stage>() {
                                 let diagnostic = Rejection {
                                     failed,
+                                    stalled: progress.stalled(),
                                     errno: error
                                         .downcast_ref::<std::io::Error>()
                                         .and_then(std::io::Error::raw_os_error),
@@ -548,6 +555,7 @@ mod tests {
                 &mut io,
                 &Rejection {
                     failed: Stage::Copy,
+                    stalled: None,
                     errno: Some(libc::ENOSPC),
                 },
             )
@@ -574,5 +582,26 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<Reply>(value).is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn cancelled_restore_identifies_the_wait_without_logging_data() {
+        let mut progress = Progress::default();
+        let blocked = progress.during::<()>(Stage::Load, std::future::pending());
+        assert!(timeout(Duration::from_millis(2), blocked).await.is_err());
+        let fault = Rejection {
+            failed: Stage::Timeout,
+            errno: None,
+            stalled: progress.stalled(),
+        };
+        let value = serde_json::to_value(fault).unwrap();
+        assert_eq!(value["failed"], "timeout");
+        assert_eq!(value["stalled"]["stage"], "load");
+        assert!(value["stalled"]["elapsed_ms"].as_u64().is_some());
+        progress
+            .during(Stage::Pause, async { Ok(()) })
+            .await
+            .unwrap();
+        assert!(progress.stalled().is_none());
     }
 }
