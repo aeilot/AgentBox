@@ -244,6 +244,11 @@ impl Runtime {
             }
             return Err(Error::denied().into());
         }
+        let memory = self.cfg.memory_headroom();
+        if memory.blocked() && automatic {
+            return Ok(vec![]);
+        }
+        memory.admit()?;
         if self.queue.waiting_private() || !self.boot_delay(true).available() {
             return Ok(vec![]);
         }
@@ -258,7 +263,11 @@ impl Runtime {
             .count();
         let missing = count.saturating_sub(stocked);
         let free = self.cfg.free(machine, Used::total(&slots));
-        let mut need = missing.min(free);
+        let max_launch = memory.launches(&slots, machine.slot_mib);
+        if !automatic && max_launch < missing.min(free) {
+            return Err(Error::new("MemoryPressure", "insufficient memory for prewarming").into());
+        }
+        let mut need = missing.min(free).min(max_launch);
         if automatic {
             // A timed-out private request can leave an unleased VM behind.
             // Once private waiters have gone, reclaim only the shortfall.
@@ -333,7 +342,7 @@ impl Runtime {
         Ok(response)
     }
 
-    fn authorize_batch(&self, b: &Batch<'_>) -> Result<()> {
+    fn authorize_batch(&self, b: &Batch<'_>) -> Result<super::config::Identity> {
         let who = super::config::authenticate(&self.cfg.state, b.token)?;
         if who.principal != b.owner
             || !b.machine.permitted(&who)
@@ -341,7 +350,7 @@ impl Runtime {
         {
             return Err(Error::denied().into());
         }
-        Ok(())
+        Ok(who)
     }
 
     fn group_room(&self, db: &rusqlite::Connection, b: &Batch<'_>, evict: bool) -> Result<bool> {
@@ -401,6 +410,9 @@ impl Runtime {
     }
 
     fn choose(&self, b: &Batch<'_>, ticket: &Waiting<'_>, epoch: u64) -> Result<Decision> {
+        let who = self.authorize_batch(b)?;
+        let memory = self.cfg.memory_headroom();
+        memory.admit()?;
         if self.cfg.storage_pressure()? {
             return Err(Error::new("StoragePressure", "host storage below watermark").into());
         }
@@ -408,6 +420,9 @@ impl Runtime {
             if b.pooled && (!self.cfg.pool_admitting() || store::pool_epoch(db)? != epoch) {
                 return Err(Error::denied().into());
             }
+            store::group(db, b.owner, b.group, true)?;
+            self.cfg
+                .allow_policy(crate::resources::policy(db, b.group)?, &who)?;
             let count = b.names.len();
             if let Some(names) = b.shared {
                 match crate::shared::existing(db, b, names)? {
@@ -487,6 +502,10 @@ impl Runtime {
             if missing == 0 {
                 return Ok(Decision::Wait);
             }
+            ensure!(
+                missing <= memory.launches(&slots, b.machine.slot_mib),
+                Error::new("MemoryPressure", "insufficient memory for batch")
+            );
             let mut builds = Vec::new();
             for _ in 0..missing {
                 builds.push(store::add_slot(
@@ -502,7 +521,11 @@ impl Runtime {
         })
     }
     async fn commit_batch(&self, b: &Batch<'_>, bindings: &[Assignment]) -> Result<Response> {
+        self.cfg.memory_headroom().admit()?;
         for a in bindings {
+            if let Some(leaf) = self.cfg.leaf(&a.slot) {
+                leaf.transition(Default::default(), a.slot.resources)?;
+            }
             let status = self
                 .cfg
                 .rpc(
@@ -536,7 +559,10 @@ impl Runtime {
             ensure!(status.until_ms == Some(expires), "wrong cutoff");
         }
         self.db.write(|db| {
-            self.authorize_batch(b)?;
+            let who = self.authorize_batch(b)?;
+            self.cfg.memory_headroom().admit()?;
+            self.cfg
+                .allow_policy(crate::resources::policy(db, b.group)?, &who)?;
             if b.pooled {
                 store::pool_epoch(db)?;
             }
@@ -568,7 +594,6 @@ impl Runtime {
                 )
                 .into());
             }
-            self.authorize_batch(b)?;
             let changed = self.changed.notified();
             match self.choose(b, &ticket, epoch)? {
                 Decision::Joined(reply) => return Ok(reply),

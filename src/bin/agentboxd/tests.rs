@@ -33,7 +33,7 @@ fn migrate_live_v1_inventory_once() -> Result<()> {
     for _ in 0..2 {
         Store::open(&path)?.read(|db| {
             let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-            assert_eq!(version, 5);
+            assert_eq!(version, 6);
             let old = slot(db, "old")?;
             assert!(old.pooled && old.reusable);
             assert_eq!(old.policy, "previous");
@@ -717,6 +717,7 @@ fn credentials_are_private_revocable_and_not_stored_as_plaintext() -> Result<()>
             global: false,
             snapshot: false,
             networks: vec![],
+            allow_resource_policy: false,
         },
         &token,
     )?;

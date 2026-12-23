@@ -104,6 +104,7 @@ For `resize`, preserve the expected Group version on retries. The CLI requires `
 | `Busy`, `CapacityExceeded`, `PoolTimeout` | Inspect live work, reservations, Group limits and inventory |
 | `StorageCapacityExceeded` | Remove unneeded objects or review the host budget. After a budget cut, same-size or smaller replacements remain possible |
 | `StoragePressure` | Resolve low free space or inodes. Reads and requests for stop, removal and deletion are still allowed when storage permits |
+| `MemoryPressure` | Check host memory availability, the watermark and outstanding preparations. Existing checkouts continue. Reconcile the original admission and use a new request only after a confirmed rejection |
 | `CleanupPending`, `OutcomeUnknown` | Check active Agents, receipts and the operator ledger. Preserve unconfirmed charges |
 
 ## Host operations
@@ -124,6 +125,16 @@ On a new installation `/etc/agentbox/host.env` is empty. Edit it as an administr
 ```sh
 AGENTBOX_POOL_FLAG="--warm-target 3 --artifact-budget-mib 1024 --min-free-mib 1024"
 ```
+
+The installed unit also reads `AGENTBOX_MAX_SLOTS` (default 3), `AGENTBOX_HOST_MEMORY_MIB` (default 2304) and `AGENTBOX_HOST_OPTIONS`. Use these root-controlled settings when enabling a larger image, for example on a sufficiently provisioned host with an approved catalogue.
+
+```sh
+AGENTBOX_MAX_SLOTS=6
+AGENTBOX_HOST_MEMORY_MIB=8192
+AGENTBOX_HOST_OPTIONS="--host-vcpus 8 --min-available-memory-mib 1024 --profiles-file /etc/agentbox/profiles.json"
+```
+
+Omit the profiles file option on a stock host. [Group resource policies and memory pressure](1.1.md#manage-group-cpu-and-memory) describe the independent credential grant and the behavior of parked sessions.
 
 Restart the service after a drained configuration change. Issue a separate credential with `provision --principal team-a --global --out /var/lib/agentbox/team-a.key`. Deliver it through the [private file procedure](../deploy/INSTALL.md). Confirm `info` returns `pool_strategy="replace"`. With that credential, `agentbox run --reuse fresh --warm required -- id` waits for a VM that has never been leased.
 

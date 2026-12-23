@@ -78,6 +78,7 @@ impl Config {
     pub fn check_members(&self, slot: &Slot, status: &Status) -> Result<()> {
         if let Some(leaf) = self.leaf(slot) {
             leaf.verify()?;
+            leaf.verify_policy(slot.resources)?;
             leaf.verify_pair(status.shim_pid, status.proof.vm_pid)?;
             ensure!(
                 leaf.memory()? <= slot.reserved_mib * 1048576,

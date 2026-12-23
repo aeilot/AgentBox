@@ -8,5 +8,7 @@ pub use client::{
     Agent, Artifact, Client, Completed, Execution, ExecutionInput, ExecutionOutput, Group, Job,
     JobOptions, JobStatus, OutputFrame, OutputPage, Session, Workspace, WorkspaceInfo,
 };
-pub use protocol::{Error, ExecOptions, Profile, Result, Reuse, Warm, Window, id as request_id};
+pub use protocol::{
+    Error, ExecOptions, Profile, ResourcePolicy, Result, Reuse, Warm, Window, id as request_id,
+};
 pub use tree::FileTree;

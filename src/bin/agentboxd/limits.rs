@@ -1,4 +1,5 @@
 //! Each leaf is stable across handovers. Only the ledger changes the payer.
+use agentbox::ResourcePolicy;
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
@@ -76,7 +77,50 @@ impl Leaf {
         for (file, limit) in self.limits() {
             fs::write(self.dir.join(file), limit).with_context(|| format!("setting {file}"))?;
         }
-        self.verify()
+        self.verify()?;
+        self.verify_policy(ResourcePolicy::default())
+    }
+    fn settings(&self, policy: ResourcePolicy) -> [(&'static str, u64); 3] {
+        let memory_mib = self.mib * u64::from(policy.memory_low_percent) / 100;
+        [
+            ("cpu.weight", u64::from(policy.cpu_weight)),
+            (
+                "cpu.max.burst",
+                u64::from(policy.cpu_burst_us_per_vcpu) * u64::from(self.vcpus),
+            ),
+            ("memory.low", memory_mib * 1048576),
+        ]
+    }
+    pub fn verify_policy(&self, policy: ResourcePolicy) -> Result<()> {
+        policy.validate()?;
+        for (file, value) in self.settings(policy) {
+            // Older kernels without burst support still enforce regular quota.
+            if file == "cpu.max.burst" && value == 0 && !self.dir.join(file).try_exists()? {
+                continue;
+            }
+            ensure!(
+                read(&self.dir, file)?.parse::<u64>()? == value,
+                "cgroup drift in {file}"
+            );
+        }
+        Ok(())
+    }
+    pub fn transition(&self, previous: ResourcePolicy, next: ResourcePolicy) -> Result<()> {
+        // A partial write retires this leaf. Never repair a drifted candidate
+        // in place or acknowledge a handoff without reading back the limits.
+        self.verify_policy(previous)?;
+        next.validate()?;
+        if previous == next {
+            return Ok(());
+        }
+        for ((file, old), (_, new)) in self.settings(previous).into_iter().zip(self.settings(next))
+        {
+            if old != new {
+                fs::write(self.dir.join(file), new.to_string())
+                    .with_context(|| format!("setting {file}"))?;
+            }
+        }
+        self.verify_policy(next)
     }
     pub fn verify(&self) -> Result<()> {
         for (file, limit) in self.limits() {

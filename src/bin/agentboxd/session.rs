@@ -206,6 +206,8 @@ impl Runtime {
                 let key = key.admission();
                 let reply = self.db.write(|db| {
                     store::group(db, owner, gid, true)?;
+                    self.cfg
+                        .allow_policy(crate::resources::policy(db, gid)?, who)?;
                     if let Some(mut reply) = key.cached(db)? {
                         if let Response::Ok(v) = &mut reply
                             && v.get("resumed").is_none()
@@ -220,6 +222,7 @@ impl Runtime {
                         Error::new("StoragePressure", "host storage below watermark")
                     );
                     if let Some(saved) = Retained::find(db, gid, &thread_key)? {
+                        self.cfg.memory_headroom().admit()?;
                         return saved.checkout(db, gid, machine, &key).map(Some);
                     }
                     ensure!(

@@ -94,6 +94,7 @@ impl Runtime {
                 json!({"boot":boot,"policy":cfg.catalog.primary.policy,"image":cfg.catalog.primary.image.digest,
                 "runtime_version":env!("CARGO_PKG_VERSION"),"artifact_budget_bytes":cfg.artifact_budget_bytes,
                 "workspace_budget_bytes":cfg.workspace_budget_bytes,
+                "min_available_memory_mib":cfg.min_available_memory_mib,
                 "hardened":cfg.catalog.primary.image.hardened,"capacity":cfg.slots,"slot_mib":cfg.catalog.primary.slot_mib,
                 "profiles":cfg.catalog.describe(None), "host_vcpus":cfg.host_vcpus, "host_memory_mib":cfg.host_mib,
                 "strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,"max_resets":cfg.pool.max_resets,
@@ -227,9 +228,13 @@ impl Runtime {
         self.cfg
             .validate_status(slot, &s, "drained", Some(&agent))?;
         ensure!(s.until_ms.is_none(), "retained lease cutoff");
+        if let Some(leaf) = self.cfg.leaf(slot) {
+            leaf.transition(slot.resources, Default::default())?;
+        }
         let cpu = self.cfg.cpu(slot)?;
         let reset = slot.reusable
             && self.cfg.pool_admitting()
+            && !self.cfg.memory_headroom().blocked()
             && slot.generation < self.cfg.pool.max_resets
             && !self.cfg.storage_pressure()?;
         let (resetting, reset) = self.db.write(|db| {
@@ -327,6 +332,21 @@ impl Runtime {
             crate::session::reap(db, startup)?;
             crate::shared::reap(db, startup)?;
             let mut inventory = store::slots(db)?;
+            // Shed one unowned VM at a time. Only after ready inventory is
+            // gone may the oldest parked session be selected. Checkout and
+            // retirement share this transaction. Active work is never evicted.
+            let pressure = self.cfg.memory_headroom();
+            if pressure.measured_low() && !inventory.iter().any(|s| s.state == "retiring") {
+                let candidate = if let Some(slot) = inventory.iter().find(|s| s.state == "ready") {
+                    Some(slot.id.clone())
+                } else {
+                    crate::session::parked(db)?.into_iter().next().map(|s| s.id)
+                };
+                if let Some(sid) = candidate {
+                    store::retire(db, &sid)?;
+                    inventory = store::slots(db)?;
+                }
+            }
             let paused = !self.cfg.pool_enabled();
             let draining = config::pool_draining(&self.cfg.state) || store::pool_gate(db)?.blocked;
             for slot in &mut inventory {

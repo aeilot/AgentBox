@@ -31,6 +31,7 @@ enum Incoming {
     Basic(Command),
     Extended(ExtendedCommand),
     Group(GroupCommand),
+    Resource(agentbox::protocol::ResourceCommand),
     Session(agentbox::protocol::SessionCommand),
     Job(agentbox::protocol::JobCommand),
     Archive(agentbox::protocol::ArchiveCommand),
@@ -68,6 +69,11 @@ async fn serve_connection(
         );
         let (command, context) = match request.command {
             Incoming::Basic(command) => (command, ExecOptions::default()),
+            Incoming::Resource(command) => {
+                return runtime
+                    .resource_command(&who, &command, request.id.as_deref().unwrap_or_default())
+                    .map(Some);
+            }
             Incoming::Archive(command) => {
                 return runtime
                     .archive(

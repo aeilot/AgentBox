@@ -89,6 +89,26 @@ class LedgerTest(unittest.TestCase):
     def nth(self, kind, index=0):
         return [data for name, data in self.events if name == kind][index]
 
+    def test_resource_policy_must_follow_the_payer(self):
+        policy = dict(cpu_weight=350, cpu_burst_us_per_vcpu=10000, memory_low_percent=20)
+        entry = ("resource_policy", dict(group="red", version=2, policy=policy))
+        self.events.insert(3, entry)
+        self.nth("bind")["resource_policy"] = policy
+        self.change(
+            f"UPDATE groups SET version=2,resource_policy='{json.dumps(policy)}' WHERE id='red'"
+        )
+        self.save()
+        self.assertEqual(replay(self.file)["cross_group_transfers"], 1)
+        self.nth("bind", 1)["resource_policy"] = policy
+        self.save()
+        with self.assertRaisesRegex(InvalidLedger, "wrong binding resource policy"):
+            replay(self.file)
+        self.nth("bind", 1).pop("resource_policy")
+        self.events.insert(9, ("resource_policy", dict(entry[1], version=3)))
+        self.save()
+        with self.assertRaisesRegex(InvalidLedger, "policy changed while charged"):
+            replay(self.file)
+
     def test_profile_replay_checks_both_host_limits_and_the_group(self):
         profile = dict(policy="test-policy", vcpus=2, guest_memory_mib=512, slot_memory_mib=768)
         settings = self.nth("start")

@@ -103,6 +103,11 @@ pub fn render(status: &Value) -> Result<String> {
             "storage_pressure",
             "At least one storage admission watermark is breached.",
         ),
+        (
+            "host_memory_pressure",
+            "memory_pressure",
+            "Configured memory admission watermark is breached or unavailable.",
+        ),
     ] {
         let enabled = status[key]
             .as_bool()

@@ -172,7 +172,8 @@ impl Runtime {
                     && !db.read(store::pool_gate)?.blocked;
                 Response::Ok(json!({
                     "version": wire::VERSION,
-                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1, "profiles": 1, "retained_sessions": 1, "jobs": 1, "network":1, "workspace_archive":1, "shared":1, "auto":1},
+                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1, "profiles": 1, "retained_sessions": 1, "jobs": 1, "network":1, "workspace_archive":1, "shared":1, "auto":1, "resource_policy":1, "reclaim_idle":1},
+                    "resource_policy_allowed": who.allow_resource_policy && self.cfg.cgroup.is_some(),
                     "shared_members":shim::LANES,
                     "workspace_limits": {"tree_bytes":agentbox::tree::MAX_TREE, "chunk_bytes":wire::MAX_ARTIFACT},
                     "runtime_version": env!("CARGO_PKG_VERSION"),

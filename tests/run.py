@@ -18,6 +18,7 @@ def main():
         "workspaces",
         "archives",
         "profiles",
+        "resources",
         "oci",
         "sessions",
         "shared",

@@ -132,6 +132,51 @@ impl Profile {
     }
 }
 
+/// Per-VM cgroup settings attached to a Group. The CPU burst allowance
+/// scales with vCPUs and low memory protection scales with slot size.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResourcePolicy {
+    pub cpu_weight: u32,
+    pub cpu_burst_us_per_vcpu: u32,
+    pub memory_low_percent: u32,
+}
+
+impl Default for ResourcePolicy {
+    fn default() -> Self {
+        Self {
+            cpu_weight: 100,
+            cpu_burst_us_per_vcpu: 0,
+            memory_low_percent: 0,
+        }
+    }
+}
+
+impl ResourcePolicy {
+    pub fn validate(self) -> Result<()> {
+        if !(1..=10_000).contains(&self.cpu_weight)
+            || self.cpu_burst_us_per_vcpu > 100_000
+            || self.memory_low_percent > 100
+        {
+            return Err(Error::invalid("resource policy outside limits"));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ResourceCommand {
+    ConfigureResources {
+        group: String,
+        version: u64,
+        policy: ResourcePolicy,
+    },
+    ReclaimIdle {
+        group: String,
+    },
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request<C = Command> {

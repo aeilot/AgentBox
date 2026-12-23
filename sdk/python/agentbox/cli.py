@@ -46,6 +46,8 @@ def parser() -> argparse.ArgumentParser:
     for command, help_text in (
         ("stats", "show limits, leases and measured usage"),
         ("resize", "change a Group budget"),
+        ("configure-resources", "replace CPU and memory settings on an idle Group"),
+        ("reclaim-idle", "retire parked sessions in this Group"),
         ("delete", "delete a Group and its objects"),
         ("artifacts", "list object keys and sizes"),
         ("put", "save a binary object, up to 128 KiB"),
@@ -73,7 +75,12 @@ def parser() -> argparse.ArgumentParser:
             op.add_argument("--request-id")
         if command in {"put", "get", "remove"}:
             op.add_argument("key")
-        if command in {"resize", "delete", "put", "remove"}:
+        if command == "configure-resources":
+            op.add_argument("--version", type=int, required=True)
+            op.add_argument("--cpu-weight", type=int, default=100)
+            op.add_argument("--cpu-burst-us-per-vcpu", type=int, default=0)
+            op.add_argument("--memory-low-percent", type=int, default=0)
+        if command in {"resize", "delete", "put", "remove", "configure-resources", "reclaim-idle"}:
             op.add_argument("--request-id")
         if command == "resize":
             op.add_argument("--cpu", type=int)
@@ -279,6 +286,16 @@ async def control(client: Client, args: argparse.Namespace, data: bytes):
         return await group.clear_workspace(args.version, request_id=args.request_id)
     if cmd == "stats":
         return await group.stats()
+    if cmd == "configure-resources":
+        return await group.configure_resources(
+            cpu_weight=args.cpu_weight,
+            cpu_burst_us_per_vcpu=args.cpu_burst_us_per_vcpu,
+            memory_low_percent=args.memory_low_percent,
+            version=args.version,
+            request_id=args.request_id,
+        )
+    if cmd == "reclaim-idle":
+        return await group.reclaim_idle(request_id=args.request_id)
     if cmd == "resize":
         return await group.resize(
             cpu=args.cpu, memory=args.memory, version=args.version, request_id=args.request_id

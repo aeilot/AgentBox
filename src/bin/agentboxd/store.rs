@@ -1,7 +1,7 @@
 //! The ledger is the sole allocator. Its synchronous critical sections contain
 //! only local SQLite operations, never VM calls or client I/O.
 use super::{now_ms, vm::Proof};
-use agentbox::protocol::{Command, Error, ExecOptions, Response, id};
+use agentbox::protocol::{Command, Error, ExecOptions, ResourcePolicy, Response, id};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde_json::{Value, json};
@@ -126,6 +126,7 @@ pub struct Slot {
     pub pooled: bool,
     pub reusable: bool,
     pub policy: String,
+    pub resources: ResourcePolicy,
     pub reserved_mib: u64,
     pub vcpus: u32,
     pub changed_ms: i64,
@@ -156,6 +157,7 @@ impl Slot {
             pooled: r.get("pooled")?,
             reusable: r.get("reusable")?,
             policy: r.get("policy")?,
+            resources: crate::resources::read(r)?,
             reserved_mib: r.get("reserved_mib")?,
             vcpus: match r.as_ref().column_index("vcpus") {
                 Ok(index) => r.get(index)?,
@@ -235,7 +237,7 @@ impl Store {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 5, "unsupported ledger version {version}");
+        ensure!(version <= 6, "unsupported ledger version {version}");
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;")?;
         let migration = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if version == 1 {
@@ -258,6 +260,7 @@ impl Store {
                 migration.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN vcpus INTEGER NOT NULL DEFAULT 1 CHECK(vcpus BETWEEN 1 AND 16)"))?;
             }
         }
+        crate::resources::migrate(&migration)?;
         crate::artifacts::check_total(&migration)?;
         crate::workspace::verify(&migration)?;
         migration.commit()?;
@@ -301,7 +304,7 @@ fn group_row(row: &Row<'_>) -> rusqlite::Result<Value> {
     Ok(
         json!({"id":row.get::<_,String>("id")?,"name":row.get::<_,String>("name")?,
         "cpu":row.get::<_,u32>("cpu")?,"memory_mib":row.get::<_,u64>("memory_mib")?,
-        "version":row.get::<_,u64>("version")?,"state":row.get::<_,String>("state")?}),
+        "version":row.get::<_,u64>("version")?,"state":row.get::<_,String>("state")?,"resource_policy":crate::resources::read(row)?}),
     )
 }
 pub fn group(db: &Connection, owner: &str, gid: &str, require_open: bool) -> Result<Value> {
@@ -561,6 +564,8 @@ pub fn bind(
     candidates: &[(Slot, Option<u64>)],
 ) -> Result<Vec<Assignment>> {
     ensure!(names.len() == candidates.len(), "partial admission");
+    let resources = crate::resources::policy(db, gid)?;
+    let encoded = crate::resources::encode(resources)?;
     let mut bindings = Vec::new();
     for (name, (s, cpu_start)) in names.iter().zip(candidates) {
         let agent = id();
@@ -569,9 +574,9 @@ pub fn bind(
             params![agent, gid, name, batch, s.vcpus],
         )?;
         let changed = db.execute(
-            "UPDATE slots SET state='binding',agent=?,charged_to=?,cpu_start=?,changed_ms=?
+            "UPDATE slots SET state='binding',agent=?,charged_to=?,cpu_start=?,changed_ms=?,resource_policy=?
           WHERE id=? AND state='ready' AND generation=? AND charged_to IS NULL AND agent IS NULL",
-            params![agent, gid, cpu_start, now_ms(), s.id, s.generation],
+            params![agent, gid, cpu_start, now_ms(), encoded, s.id, s.generation],
         )?;
         ensure!(changed == 1, "lost candidate");
         pool_usage(db, s, *cpu_start)?;
@@ -579,10 +584,10 @@ pub fn bind(
             db,
             "bind",
             json!({"group":gid,"batch":batch,"slot":s.id,"generation":s.generation,
-            "agent":agent,"cpu_start":cpu_start,"reserved_mib":s.reserved_mib,"vcpus":s.vcpus}),
+            "agent":agent,"cpu_start":cpu_start,"reserved_mib":s.reserved_mib,"vcpus":s.vcpus,"resource_policy":resources}),
         )?;
         bindings.push(Assignment {
-            slot: s.clone(),
+            slot: slot(db, &s.id)?,
             agent,
             name: name.clone(),
         });
@@ -655,7 +660,7 @@ fn settle(db: &Connection, s: &Slot, cpu: Option<u64>) -> Result<()> {
     Ok(())
 }
 pub fn revoked(db: &Connection, s: &Slot, cpu: Option<u64>) -> Result<()> {
-    ensure!(db.execute("UPDATE slots SET state='resetting',charged_to=NULL,cpu_start=NULL,pool_start=?,changed_ms=? WHERE id=? AND agent=?
+    ensure!(db.execute("UPDATE slots SET state='resetting',charged_to=NULL,resource_policy=NULL,cpu_start=NULL,pool_start=?,changed_ms=? WHERE id=? AND agent=?
         AND state='draining' AND charged_to=?",params![cpu,now_ms(),s.id,s.agent,s.group])?==1,"invalid revoke");
     settle(db, s, cpu)?;
     db.execute("UPDATE agents SET phase='resetting' WHERE id=?", [&s.agent])?;

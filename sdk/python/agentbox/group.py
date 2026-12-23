@@ -247,6 +247,35 @@ class Group:
         self.version = max(self.version, response["version"])
         return response
 
+    async def configure_resources(
+        self,
+        *,
+        cpu_weight: int = 100,
+        cpu_burst_us_per_vcpu: int = 0,
+        memory_low_percent: int = 0,
+        version: int | None = None,
+        request_id=None,
+    ) -> dict:
+        """Replace idle Group settings. Omitted fields return to kernel defaults."""
+        require_capability(await self._client.info(), "resource_policy")
+        response = await self._request(
+            "configure_resources",
+            version=self.version if version is None else version,
+            policy=dict(
+                cpu_weight=cpu_weight,
+                cpu_burst_us_per_vcpu=cpu_burst_us_per_vcpu,
+                memory_low_percent=memory_low_percent,
+            ),
+            request_id=request_id,
+        )
+        self.version = max(self.version, response["version"])
+        return response
+
+    async def reclaim_idle(self, *, request_id=None) -> dict:
+        """Schedule destruction of parked sessions, preserving live checkouts."""
+        require_capability(await self._client.info(), "reclaim_idle")
+        return await self._request("reclaim_idle", request_id=request_id)
+
     async def delete(self, *, force: bool = False, request_id=None) -> None:
         await self._request("delete", force=force, request_id=request_id)
 

@@ -12,6 +12,8 @@ mod limits;
 mod linux;
 mod metrics;
 mod network;
+mod pressure;
+mod resources;
 mod runtime;
 mod server;
 mod session;
@@ -46,6 +48,7 @@ async fn main() -> anyhow::Result<()> {
             global,
             allow_snapshot_reuse,
             networks,
+            allow_resource_policy,
         } => config::provision(
             &state_dir,
             Identity {
@@ -53,6 +56,7 @@ async fn main() -> anyhow::Result<()> {
                 global,
                 snapshot: allow_snapshot_reuse,
                 networks,
+                allow_resource_policy,
             },
             &out,
         ),
@@ -82,6 +86,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Action::Doctor(options) => {
             let cfg = options.resolve()?;
+            let memory = cfg.memory_headroom();
             println!(
                 "{}",
                 serde_json::json!({"image":cfg.catalog.primary.image.digest,"policy":cfg.catalog.primary.policy,"accel":cfg.catalog.primary.image.accel,
@@ -94,6 +99,8 @@ async fn main() -> anyhow::Result<()> {
                 "artifact_budget_bytes": cfg.artifact_budget_bytes,
                 "workspace_budget_bytes": cfg.workspace_budget_bytes,
                 "storage_pressure":cfg.storage_pressure()?,
+                "memory_pressure":memory.blocked(),"memory_available_mib":memory.available,
+                "min_available_memory_mib":memory.threshold,
                 "profiles":cfg.catalog.describe(None), "host_vcpus":cfg.host_vcpus, "host_memory_mib":cfg.host_mib,
                 "capacity":cfg.slots,"slot_memory_mib":cfg.catalog.primary.slot_mib})
             );

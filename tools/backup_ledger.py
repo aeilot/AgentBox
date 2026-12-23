@@ -37,7 +37,7 @@ def sync_directory(path):
 def check(db):
     db.execute("PRAGMA trusted_schema=OFF")
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    require(version in (2, 3, 4, 5), "expected AgentBox schema 2, 3, 4 or 5")
+    require(version in (2, 3, 4, 5, 6), "expected AgentBox schema 2 through 6")
     require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "integrity check failed")
     require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "foreign key check failed")
     require(db.execute("SELECT 1 FROM slots LIMIT 1").fetchone() is None, "drain all slots first")

@@ -191,6 +191,9 @@ impl Catalog {
     }
 
     pub fn authorize(&self, slot: &Slot, who: &Identity) -> wire::Result<&Machine> {
+        if !who.allow_resource_policy && slot.resources != Default::default() {
+            return Err(Error::denied());
+        }
         self.for_slot(slot)
             .filter(|m| m.permitted(who))
             .ok_or_else(Error::denied)

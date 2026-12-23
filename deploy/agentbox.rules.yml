@@ -24,6 +24,14 @@ groups:
         annotations:
           summary: CPU coverage changed. Reconcile measured totals against the missing intervals.
 
+      - alert: AgentBoxMemoryPressure
+        expr: agentbox_host_memory_pressure{job="agentbox"} == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Host memory admission is blocked. Check MemAvailable and the configured reserve.
+
       - alert: AgentBoxStoragePressure
         expr: agentbox_host_storage_pressure{job="agentbox"} == 1
         for: 1m

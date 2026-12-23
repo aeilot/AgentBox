@@ -219,6 +219,42 @@ impl Group {
             )
             .await
     }
+    /// Replace the idle Group's per-VM cgroup settings at an exact version.
+    pub async fn configure_resources(
+        &self,
+        policy: ResourcePolicy,
+        version: u64,
+        key: &str,
+    ) -> Result<Value> {
+        policy.validate()?;
+        self.client.require("resource_policy").await?;
+        let command = ResourceCommand::ConfigureResources {
+            group: self.id.clone(),
+            version,
+            policy,
+        };
+        self.resources(command, key).await
+    }
+    /// Retire parked sessions. Returned reservations remain charged until destruction.
+    pub async fn reclaim_idle(&self, key: &str) -> Result<Value> {
+        self.client.require("reclaim_idle").await?;
+        self.resources(
+            ResourceCommand::ReclaimIdle {
+                group: self.id.clone(),
+            },
+            key,
+        )
+        .await
+    }
+    async fn resources(&self, command: ResourceCommand, key: &str) -> Result<Value> {
+        timeout(
+            Duration::from_secs(10),
+            self.client.begin(command, Some(key.into())),
+        )
+        .await
+        .map_err(|_| Error::unknown())?
+        .map(|(value, _)| value)
+    }
     pub async fn prewarm(&self, profile: Profile, count: u32, key: &str) -> Result<Value> {
         self.client
             .request(

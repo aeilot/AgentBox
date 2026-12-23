@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS groups (
     name TEXT NOT NULL,
     cpu INTEGER NOT NULL CHECK(cpu>0),
     memory_mib INTEGER NOT NULL CHECK(memory_mib>0),
+    resource_policy TEXT,
     version INTEGER NOT NULL DEFAULT 1,
     state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','deleting','deleted')),
     cpu_us INTEGER NOT NULL DEFAULT 0,
@@ -135,6 +136,7 @@ CREATE TABLE IF NOT EXISTS slots (
     id TEXT PRIMARY KEY,
     state TEXT NOT NULL CHECK(state IN ('preparing','ready','binding','leased','draining','resetting','retiring')),
     charged_to TEXT REFERENCES groups(id),
+    resource_policy TEXT CHECK(resource_policy IS NULL OR charged_to IS NOT NULL),
     agent TEXT UNIQUE REFERENCES agents(id),
     reusable INTEGER NOT NULL CHECK(reusable IN (0,1)),
     pooled INTEGER NOT NULL CHECK(pooled IN (0,1)),
@@ -185,4 +187,4 @@ CREATE INDEX IF NOT EXISTS live_agent ON agents(gid, phase, closed_ms);
 CREATE INDEX IF NOT EXISTS recent_close ON agents(gid, closed_ms) WHERE closed_ms IS NOT NULL;
 CREATE INDEX IF NOT EXISTS pending_admissions ON requests(admitting) WHERE admitting=1 AND reply IS NULL;
 CREATE INDEX IF NOT EXISTS unfinished ON agents(gid) WHERE phase NOT IN ('reset_verified','destroyed');
-PRAGMA user_version = 5;
+PRAGMA user_version = 6;

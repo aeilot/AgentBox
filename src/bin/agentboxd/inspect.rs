@@ -93,6 +93,11 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         "SELECT count(*) FROM requests WHERE admitting=1 AND reply IS NULL",
     )?;
     let gate = crate::store::pool_gate(&conn)?;
+    let memory = crate::pressure::Headroom::read(
+        config["min_available_memory_mib"]
+            .as_u64()
+            .unwrap_or_default(),
+    );
     let used = if count(&conn, "PRAGMA user_version")? >= 3 {
         Some(crate::artifacts::total(&conn)?)
     } else {
@@ -113,6 +118,8 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         "reserved_mib":reserved,"groups_mib":charged,"pool_mib":reserved-charged,
         "reserved_vcpus":reserved_vcpus,"groups_vcpus":group_vcpus,"pool_vcpus":reserved_vcpus-group_vcpus,
         "host_vcpus":config["host_vcpus"],"host_memory_mib":config["host_memory_mib"],
+        "memory_pressure":memory.blocked(),"memory_available_mib":memory.available,
+        "min_available_memory_mib":memory.threshold,
         "storage_available_mib":free.mib,"min_free_mib":config["min_free_mib"],
         "storage_available_inodes":free.inodes,"min_free_inodes":min_inodes,
         "storage_pressure":config["min_free_mib"].as_u64().map(|limit|free.low(limit,min_inodes)),

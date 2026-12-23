@@ -26,6 +26,28 @@ def natural(number):
     return type(number) is int and number >= 0
 
 
+DEFAULT_POLICY = dict(cpu_weight=100, cpu_burst_us_per_vcpu=0, memory_low_percent=0)
+
+
+def resource_policy(value):
+    require(
+        isinstance(value, dict)
+        and value.keys() == DEFAULT_POLICY.keys()
+        and all(natural(item) for item in value.values())
+        and 1 <= value["cpu_weight"] <= 10000
+        and value["cpu_burst_us_per_vcpu"] <= 100000
+        and value["memory_low_percent"] <= 100,
+        "invalid resource policy",
+    )
+    return value
+
+
+def stored_policy(row):
+    if "resource_policy" not in row.keys() or row["resource_policy"] is None:
+        return DEFAULT_POLICY
+    return resource_policy(json.loads(row["resource_policy"]))
+
+
 @dataclass
 class Slot:
     pooled: bool
@@ -88,6 +110,8 @@ class Replay:
         self.live = {}
         self.reservations = set()
         self.budgets = {}
+        self.policies = {}
+        self.versions = {}
         self.workspaces = {}
         self.workspace_digests = {}
         self.members = {}
@@ -227,10 +251,21 @@ class Replay:
             require((gid not in self.cpu) == (kind == "create"), "invalid group creation")
             if kind == "create":
                 self.cpu[gid] = 0
+                self.policies[gid] = DEFAULT_POLICY
+                self.versions[gid] = 1
             else:
                 require(gid in self.budgets, "resize after deletion")
+                self.versions[gid] += 1
+                require(data["version"] == self.versions[gid], "unexpected resize version")
             self.budgets[gid] = data["cpu"], data["memory_mib"]
             self.budget(gid)
+        elif kind == "resource_policy":
+            gid = data["group"]
+            require(gid in self.budgets, "resource policy without Group")
+            require(all(s.group != gid for s in self.live.values()), "policy changed while charged")
+            self.versions[gid] += 1
+            require(data["version"] == self.versions[gid], "unexpected policy version")
+            self.policies[gid] = resource_policy(data["policy"])
         elif kind == "deleted":
             self.workspaces.pop(data["group"], None)
             self.workspace_digests.pop(data["group"], None)
@@ -351,6 +386,11 @@ class Replay:
             require(not (s.pooled and self.fault), "binding after pool fault")
             require(s.size == data["reserved_mib"] and data["cpu_start"] == s.cpu, "bad charge")
             require(s.vcpus == data.get("vcpus", 1), "bad CPU charge")
+            require(
+                resource_policy(data.get("resource_policy", DEFAULT_POLICY))
+                == self.policies[data["group"]],
+                "wrong binding resource policy",
+            )
             if "profiles" in self.config:
                 require(
                     any(m["policy"] == s.policy for m in self.config["profiles"]), "stale profile"
@@ -397,10 +437,12 @@ class Replay:
     def finish(self, db):
         require(self.config and self.follow is None and self.quarantine is None, "unfinished audit")
         groups = 0
-        for row in db.execute("SELECT id,cpu_us,complete,state,cpu,memory_mib FROM groups"):
+        for row in db.execute("SELECT * FROM groups"):
             group = row["id"]
             groups += 1
             require(group in self.cpu and row["cpu_us"] == self.cpu[group], "group CPU mismatch")
+            require(row["version"] == self.versions[group], "group version mismatch")
+            require(stored_policy(row) == self.policies[group], "group resource policy mismatch")
             require(
                 row["complete"] == (group not in self.incomplete), "group completeness mismatch"
             )
@@ -410,6 +452,8 @@ class Replay:
         slots = 0
         for row in db.execute("SELECT * FROM slots"):
             s = self.live[row["id"]]
+            expected_policy = self.policies[s.group] if s.group else DEFAULT_POLICY
+            require(stored_policy(row) == expected_policy, "slot resource policy mismatch")
             slots += 1
             proof = json.loads(row["proof"]) if row["proof"] else None
             require(
@@ -522,7 +566,7 @@ def replay(path):
         db.row_factory = sqlite3.Row
         db.executescript("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        require(version in (2, 3, 4, 5), "requires ledger version 2, 3, 4 or 5")
+        require(version in (2, 3, 4, 5, 6), "requires ledger version 2 through 6")
         if version >= 3:
             total = db.execute("SELECT bytes FROM artifact_usage WHERE singleton=1").fetchone()
             used = db.execute("SELECT coalesce(sum(length(body)),0) FROM artifacts").fetchone()[0]
