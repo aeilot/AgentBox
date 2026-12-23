@@ -82,6 +82,17 @@ jobs:
             echo 'TCG development test only. Hardware isolation unverified.' >> "$GITHUB_STEP_SUMMARY"
             python3 tests/pipeline.py --dev --accel tcg --daemon target/release/agentboxd
           fi
+      - name: Validate emergency pause on a bounded disposable tmpfs
+        if: github.event_name == 'push' && runner.environment == 'github-hosted'
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test ! -e /run/abx-pressure
+          sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
+            --property=SupplementaryGroups=kvm \
+            --property=Delegate=yes --property=DelegateSubgroup=control \
+            --property=TemporaryFileSystem=/run/abx-pressure:rw,nosuid,nodev,size=64M,mode=1777 \
+            --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+            /usr/bin/python3 -u tests/storage.py --daemon "$PWD/target/release/agentboxd"
       - name: Check the installed unit and reload with a live lease
         if: github.event_name == 'push' && runner.environment == 'github-hosted'
         run: |

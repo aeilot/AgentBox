@@ -136,6 +136,23 @@ agentboxd inspect --state-dir "$state"
 - 升级前主动排空。版本、镜像、VMM 文件、限额或策略变化会影响接管资格。停止服务，确认 `inspect` 为零实例，备份完整私有状态并验证可恢复性，再使用新版本。禁止多 Daemon 共用状态、复制正在运行的状态目录或从旧账本接管新租约。
 
 
+### 独立恢复演练
+
+[离线恢复测试](../../tests/recovery.py) 使用两个一次性的私有状态目录。先排空并停服，核对写锁已释放、账本无实例、物理目录为空。用 SQLite 备份接口复制测试账本，验证完整性和外键。在另一个服务目录重新发放测试凭据并设置排空标志，再开放原主体读取 Group 数据。确认旧凭据和其他主体不能读取、旧租约不能执行、已消费的请求不会触发重复运行。解除排空后申请新实例并重新核对清场结果。真实恢复需要另外核对备份时间点之后发生的业务操作与撤销记录。
+
+[存储压力测试](../../tests/storage.py) 仅用于可销毁的 Linux 测试机。测试进程需要独立的 [systemd 临时文件系统](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#TemporaryFileSystem=)，拒绝普通磁盘、错误的挂载点、非空目录和其他容量。不要将生产目录或状态库传给它。复现方式如下。
+
+```sh
+sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
+  --property=SupplementaryGroups=kvm \
+  --property=Delegate=yes --property=DelegateSubgroup=control \
+  --property=TemporaryFileSystem=/run/abx-pressure:rw,nosuid,nodev,size=64M,mode=1777 \
+  --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+  /usr/bin/python3 -u tests/storage.py --daemon "$PWD/target/release/agentboxd"
+```
+
+测试将低水位设为 16 MiB，先保留 8 MiB，检查拒绝新写入和允许安全归还。再停掉测试控制面，用可回收的临时文件占满这个 64 MiB 的 [tmpfs](https://docs.kernel.org/filesystems/tmpfs.html)，检查收到 `ENOSPC` 时能否创建零长度暂停标志并撤销执行流。释放测试文件后重启，核对持久对象、旧租约和 CPU，再恢复发租。该实验仅覆盖数据块耗尽且仍能建立目录项的场景。实际磁盘、inode 耗尽、只读文件系统、I/O 故障和断电需要单独验证。
+
 ### 从 0.1 升级及回退
 
 1. 禁止新提交，排空并停止原服务。用原版 `inspect` 核对没有活跃实例。离线备份完整私有状态和原程序、单元、镜像及配置。先在隔离副本上演练还原。

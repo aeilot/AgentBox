@@ -40,8 +40,8 @@ def options(extend=None):
 
 
 class Host:
-    def __init__(self, args, slots=3, pool=True, *, target=0, max_resets=None):
-        self.temp = tempfile.TemporaryDirectory(dir="/tmp", prefix="abx-")
+    def __init__(self, args, slots=3, pool=True, *, target=0, max_resets=None, temp_dir="/tmp"):
+        self.temp = tempfile.TemporaryDirectory(dir=temp_dir, prefix="abx-")
         self.root = Path(self.temp.name)
         self.db = self.root / "s"
         self.socket = self.root / "api"

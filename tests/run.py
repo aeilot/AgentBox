@@ -19,6 +19,7 @@ def main():
         "faults",
         "policies",
         "contention",
+        "recovery",
     ):
         print(f"Running {name}", flush=True)
         subprocess.run([sys.executable, "-u", tests / f"{name}.py", *sys.argv[1:]], check=True)
