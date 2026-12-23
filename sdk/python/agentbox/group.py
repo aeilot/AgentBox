@@ -1,12 +1,16 @@
 """Group owns durable resources. Agent handles are unique to one lease."""
 
+import asyncio
 import base64
+import hashlib
 import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Sequence
 
+from . import tree
 from .transport import AgentBoxError, Client, Completed, Execution, request_key, require_capability
 
 
@@ -193,6 +197,37 @@ class Agent:
     name: str
     expires_ms: int
     batch_id: str | None
+
+    async def _tree(self, op: str, path: str, data=b"", *, request_id=None) -> bytes:
+        require_capability(await self.group._client.info(), "file_tree")
+        args = ["/usr/bin/python3", "-IBS", "/agentbox/tree.py", op, path]
+        if op != "pack":
+            args.append(hashlib.sha256(data).hexdigest())
+        stream = await self.exec(args, request_id=request_id)
+        try:
+            await stream.write(data)
+            await stream.close_stdin()
+            result = await stream.collect()
+        except asyncio.CancelledError:
+            try:
+                await stream.cancel()
+            except AgentBoxError:
+                pass
+            raise
+        if result.code:
+            code = {2: "InvalidInput", 3: "Conflict", 4: "NotFound", 5: "StorageCapacityExceeded"}
+            raise AgentBoxError(code.get(result.code, "OutcomeUnknown"), "file transfer failed")
+        return result.stdout
+
+    async def copy_in(self, source: str | Path, destination: str, *, request_id=None) -> None:
+        """Copy a local file or directory into this lease without overwriting anything."""
+        data = await asyncio.to_thread(tree.pack, source)
+        await self._tree("put", destination, data, request_id=request_id)
+
+    async def copy_out(self, source: str, destination: str | Path, *, request_id=None) -> None:
+        """Validate a complete guest tree and publish it under a local destination."""
+        data = await self._tree("pack", source, request_id=request_id)
+        await asyncio.to_thread(tree.publish, data, destination)
 
     async def exec(
         self,

@@ -2,6 +2,8 @@
 
 ## 1.1.0 · Unreleased
 
+- Move bounded binary trees through the SDK and CLI without giving the daemon host paths.
+
 - Pass a working directory and per-command environment through Python, Rust or the CLI.
   Empty options preserve v1 request identity. An unsupported host rejects new semantics.
 - Rebuild both guest architectures for internal protocol 5. Drain old leases, back up

@@ -69,6 +69,22 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--input", help="file or - for stdin, up to 16 MiB (default: empty)")
     run.add_argument("--cwd", help="existing absolute directory under /workspace in this VM")
     run.add_argument(
+        "--copy-in",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("LOCAL", "GUEST"),
+        help="copy into this lease before starting the command",
+    )
+    run.add_argument(
+        "--copy-out",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("GUEST", "LOCAL"),
+        help="copy out after command exit, including a nonzero exit",
+    )
+    run.add_argument(
         "--env",
         metavar="KEY=VALUE",
         action="append",
@@ -121,6 +137,8 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
         raise AgentBoxError("IsolationUnavailable", "configured image differs from the host digest")
     if args.cwd is not None or args.env:
         require_capability(info, "exec_context")
+    if args.copy_in or args.copy_out:
+        require_capability(info, "file_tree")
 
     if args.group is None:
         group = await Group.create(
@@ -137,11 +155,15 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
             timeout_s=args.queue_timeout,
             lease_s=min(3600, args.timeout + 30),
         ) as agent:
+            for local, guest in args.copy_in:
+                await agent.copy_in(local, guest)
             result = await agent.run(
                 args.argv, stdin=data, timeout_s=args.timeout, cwd=args.cwd, env=args.env
             )
             sys.stdout.buffer.write(result.stdout)
             sys.stderr.buffer.write(result.stderr)
+            for guest, local in args.copy_out:
+                await agent.copy_out(guest, local)
             return result.code if 0 <= result.code <= 255 else 125
     finally:
         if args.group is None:

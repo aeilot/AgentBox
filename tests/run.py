@@ -14,6 +14,7 @@ def main():
         "clients",
         "cli",
         "context",
+        "files",
         "pipeline",
         "lifecycle",
         "accounting",

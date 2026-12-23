@@ -1,4 +1,5 @@
 //! Run with cargo run --no-default-features --example hello.
+use agentbox::tree::{Entry, FileTree, Kind};
 use agentbox::{Client, ExecOptions, Group, Profile, Result, request_id};
 
 async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
@@ -30,6 +31,18 @@ async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
     assert_eq!(command.collect().await?.stdout, b"/workspace/src blue\n");
     let command = agent.exec(&probe, 15, &request_id()).await?;
     assert_eq!(command.collect().await?.stdout, b"/workspace None\n");
+    let tree = FileTree::from_entries([Entry {
+        path: "hello.bin",
+        kind: Kind::File,
+        data: b"a\0b",
+    }])?;
+    agent
+        .import_tree("/workspace/src", &tree, &request_id())
+        .await?;
+    let copied = agent
+        .export_tree("/workspace/src/hello.bin", &request_id())
+        .await?;
+    assert_eq!(tree.digest(), copied.digest());
     group.put("output", &answer.stdout, &request_id()).await?;
     agent.stop(&request_id()).await?;
     let report = group.wait_reclaimed(&agent.batch_id, 30).await?;

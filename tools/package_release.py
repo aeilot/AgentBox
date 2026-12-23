@@ -29,6 +29,7 @@ PAYLOAD = (
     "guest/guest.py",
     "guest/packages.lock.json",
     "guest/digests.json",
+    "sdk/python/agentbox/tree.py",
     "tools/backup_ledger.py",
     "tools/build_guest.py",
     "tools/check_ledger.py",

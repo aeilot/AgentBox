@@ -366,6 +366,52 @@ impl Group {
 }
 
 impl Agent {
+    /// Read a validated guest tree without interpreting its names on the host.
+    pub async fn export_tree(&self, source: &str, key: &str) -> Result<crate::FileTree> {
+        let bytes = self.transfer("pack", source, None, key).await?;
+        crate::FileTree::from_bytes(bytes)
+    }
+
+    /// Publish a validated file or directory in this lease with no overwrites.
+    pub async fn import_tree(
+        &self,
+        destination: &str,
+        data: &crate::FileTree,
+        key: &str,
+    ) -> Result<()> {
+        self.transfer("put", destination, Some(data), key).await?;
+        Ok(())
+    }
+
+    async fn transfer(
+        &self,
+        op: &str,
+        path: &str,
+        data: Option<&crate::FileTree>,
+        key: &str,
+    ) -> Result<Vec<u8>> {
+        self.group.client.require("file_tree").await?;
+        let mut argv = vec!["/usr/bin/python3", "-IBS", "/agentbox/tree.py", op, path];
+        let digest = data.map(crate::FileTree::digest);
+        if let Some(hash) = &digest {
+            argv.push(hash);
+        }
+        let mut stream = self.exec(&argv, 60, key).await?;
+        if let Some(tree) = data {
+            stream.write(tree.as_bytes()).await?;
+        }
+        stream.close_stdin().await?;
+        let output = stream.collect().await?;
+        let code = match output.code {
+            0 => return Ok(output.stdout),
+            2 => "InvalidInput",
+            3 => "Conflict",
+            4 => "NotFound",
+            5 => "StorageCapacityExceeded",
+            _ => "OutcomeUnknown",
+        };
+        Err(Error::new(code, "file transfer failed"))
+    }
     pub async fn stop(&self, key: &str) -> Result<Value> {
         self.group
             .client
