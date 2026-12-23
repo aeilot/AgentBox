@@ -20,14 +20,19 @@ class Plan:
     progress_s: int
     restart_every: int
     reset_limit: int
+    policy: str | None = None
 
 
 # Do not infer the requested duration, sample floor or rotation policy from the report.
 PLANS = {
     "ci45": Plan("x86_64", 45, 4, 0, 15, 4, 3),
+    "linux30m-snapshot": Plan("x86_64", 1800, 300, 0, 60, 50, 1, "snapshot"),
     "linux4h": Plan("x86_64", 14400, 1200, 0, 300, 250, 250),
-    "arm20h-snapshot": Plan("aarch64", 72000, 11500, 4750, 300, 500, 1000),
-    "arm20h-replace": Plan("aarch64", 72000, 7500, 7300, 300, 0, 0),
+    "arm30m-snapshot": Plan("aarch64", 1800, 180, 3900, 60, 50, 1, "snapshot"),
+    "arm4h-snapshot": Plan("aarch64", 14400, 3000, 3000, 300, 250, 250, "snapshot"),
+    "arm3h-replace": Plan("aarch64", 10800, 1350, 5500, 300, 250, 0, "replace"),
+    "arm20h-snapshot": Plan("aarch64", 72000, 11500, 4750, 300, 500, 1000, "snapshot"),
+    "arm20h-replace": Plan("aarch64", 72000, 7500, 7300, 300, 0, 0, "replace"),
 }
 RESOURCES = {
     "daemon_fds",
@@ -54,6 +59,11 @@ def utc(value):
 
 def unsigned(value):
     return type(value) is int and value >= 0
+
+
+def counts(record, keys):
+    for key in keys:
+        require(unsigned(record[key]), f"invalid count for {key}")
 
 
 def finite(value):
@@ -105,6 +115,36 @@ def verify_counts(item, plan, strategy, terminal=False):
     restarts = n // plan.restart_every if plan.restart_every else 0
     if terminal:
         final = item["final"]
+        counts(
+            item,
+            (
+                "max_resets",
+                "period_ms",
+                "daemon_restarts",
+                "same_vm_cross_group_transfers",
+                "leases",
+                "unique_random_samples",
+                "principals",
+                "stale_denials",
+                "saturation_denials",
+                "audit_events",
+            ),
+        )
+        counts(
+            final,
+            (
+                "reset_verified",
+                "created",
+                "destroyed",
+                "slots",
+                "pooled_slots",
+                "snapshot_slots",
+                "reserved_mib",
+                "groups_mib",
+                "pool_mib",
+            ),
+        )
+        counts(final["settled_cpu_us"], ("unknown_intervals", "groups", "pool"))
         require(
             item["max_resets"] == limit and item["period_ms"] == plan.period_ms, "plan mismatch"
         )
@@ -134,11 +174,11 @@ def verify_counts(item, plan, strategy, terminal=False):
         )
         cpu = final["settled_cpu_us"]
         require(
-            cpu["unknown_intervals"] == 0
-            and all(unsigned(cpu[k]) and cpu[k] > 0 for k in ("groups", "pool")),
+            cpu["unknown_intervals"] == 0 and cpu["groups"] > 0 and cpu["pool"] > 0,
             "incomplete CPU accounting",
         )
     else:
+        counts(item, ("restarts", "transfers", "resets", "destroyed"))
         require(item["restarts"] == restarts, "checkpoint restart count")
         require(
             item["transfers"] == transfers and item["resets"] == expected, "checkpoint handovers"
@@ -152,13 +192,19 @@ def verify(events, plan, strategy):
         "expected a complete run",
     )
     start, *checkpoints, report = events
+    require(strategy in ("snapshot", "replace") and plan.policy in (None, strategy), "wrong policy")
     require(plan.reset_limit or strategy == "replace", "snapshot plan needs a rotation limit")
     env = report["environment"]
+    counts(start, ("duration_s",))
     require(start["environment"] == env and start["duration_s"] == plan.seconds, "start mismatch")
     require(env["arch"] == plan.arch and env["pool_strategy"] == strategy, "unexpected environment")
     require(
         env["accel"] == "kvm"
         and env["dev"] is False
+        and isinstance(env["kernel"], str)
+        and env["kernel"]
+        and isinstance(env["qemu"], str)
+        and env["qemu"].startswith("QEMU emulator version ")
         and env["slot_memory_mib"] == 768
         and all(env[k] is True for k in ("landlock_scoped", "global", "enforced")),
         "missing Linux KVM enforcement",
@@ -172,6 +218,7 @@ def verify(events, plan, strategy):
     wall = (utc(report["finished_utc"]) - utc(start["utc"])).total_seconds()
     elapsed = report["elapsed_s"]
     require(finite(elapsed) and plan.seconds <= elapsed <= wall + 2, "incomplete duration")
+    require(elapsed + 0.1 >= (report["rounds"] - 1) * plan.period_ms / 1000, "invalid pacing")
     require(report["rounds"] >= plan.minimum_rounds, "sample floor not reached")
     verify_counts(report, plan, strategy, terminal=True)
     require(all(row["event"] == "checkpoint" for row in checkpoints), "unexpected event")
@@ -184,6 +231,10 @@ def verify(events, plan, strategy):
         require(previous_round < row["rounds"] <= report["rounds"], "out-of-order round")
         current = row["elapsed_s"]
         require(finite(current) and 0 < current - previous_time <= gap, "checkpoint gap")
+        if previous_round:
+            require(current - previous_time >= plan.progress_s - 0.1, "premature checkpoint")
+        if plan.period_ms:
+            require(current + 0.1 >= (row["rounds"] - 1) * plan.period_ms / 1000, "invalid pacing")
         previous_time, previous_round = current, row["rounds"]
     require(-0.1 <= elapsed - previous_time <= gap, "missing final interval")
     return report
@@ -198,8 +249,6 @@ def main():
     parser.add_argument("--image-file", type=Path, help="check the measured image digest")
     args = parser.parse_args()
     try:
-        if args.plan.startswith("arm20h-"):
-            require(args.plan.endswith(args.strategy), "wrong ARM test plan")
         with args.log.open() as stream:
             report = verify([json.loads(line) for line in stream], PLANS[args.plan], args.strategy)
         env = report["environment"]

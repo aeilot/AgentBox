@@ -192,7 +192,7 @@ jobs:
   endurance:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 310
+    timeout-minutes: 345
     strategy:
       fail-fast: false
       matrix:
@@ -219,6 +219,20 @@ jobs:
             --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
             /usr/bin/python3 -u tests/contention.py --daemon "$PWD/target/release/agentboxd" \
             --strategy "$STRATEGY" --waves 100
+      - name: Exercise first restores for 30 minutes
+        if: ${{ matrix.pool == 'snapshot' && !inputs.mixed_only }}
+        run: |
+          set -o pipefail
+          sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
+            --property=SupplementaryGroups=kvm \
+            --property=Delegate=yes --property=DelegateSubgroup=control \
+            --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
+            /usr/bin/python3 -u tests/endurance.py --daemon "$PWD/target/release/agentboxd" \
+            --strategy snapshot --seconds 1800 --min-rounds 300 --handoff-every 50 \
+            --max-resets 1 --progress-s 60 | tee "$RUNNER_TEMP/first-restore.log"
+          python3 tools/check_endurance.py "$RUNNER_TEMP/first-restore.log" \
+            --plan linux30m-snapshot --strategy snapshot --daemon target/release/agentboxd \
+            --image-file .build/x86_64/digest
       - name: Four hours of continuous real-VM handovers
         if: ${{ !inputs.mixed_only }}
         env:

@@ -8,6 +8,7 @@ import json
 import sys
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,6 +52,8 @@ class EnduranceReportTests(unittest.TestCase):
         for index, path, value in (
             (0, "environment.dev", True),
             (1, "transfers", 1),
+            (1, "transfers", False),
+            (2, "elapsed_s", 3.2),
             (2, "restarts", 10),
             (3, "elapsed_s", 200),
             (-1, "max_resets", 1),
@@ -60,6 +63,8 @@ class EnduranceReportTests(unittest.TestCase):
             (-1, "unique_random_samples", 0),
             (-1, "elapsed_s", 44.99),
             (-1, "final.pool_mib", 768),
+            (-1, "final.slots", False),
+            (-1, "final.settled_cpu_us.unknown_intervals", False),
             (-1, "final.settled_cpu_us.unknown_intervals", 1),
             (-1, "final.destroyed", 1),
             (-1, "final.pool_paused", False),
@@ -77,8 +82,23 @@ class EnduranceReportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify(events, self.plan, "snapshot")
 
+    def test_pacing_and_single_policy_plans(self):
+        with self.assertRaisesRegex(ValueError, "wrong policy"):
+            verify(sample("replace"), replace(self.plan, policy="snapshot"), "replace")
+        events = self.events
+        events[-1]["period_ms"] = 15000
+        with self.assertRaisesRegex(ValueError, "invalid pacing"):
+            verify(events, replace(self.plan, period_ms=15000), "snapshot")
+
     def test_no_hypervisor_fallback(self):
-        for field, value in (("dev", True), ("landlock_scoped", False), ("accel", "tcg")):
+        for field, value in (
+            ("dev", True),
+            ("landlock_scoped", False),
+            ("accel", "tcg"),
+            ("kernel", ""),
+            ("qemu", ""),
+            ("qemu", None),
+        ):
             events = deepcopy(self.events)
             for i in (0, -1):
                 events[i]["environment"][field] = value

@@ -26,13 +26,36 @@ agentbox_endurance --strategy replace --seconds 72000 --period-ms 7300 \
 
 `--seconds` 指单调时钟的最短测量时长，不含服务启动、首次预热和最后核查。`--period-ms` 限制相邻两轮的最短启动间隔，设为 0 可连续施压。`--min-rounds` 作为最低样本数，达不到即失败。`--handoff-every 0` 用于观察同一守护进程持续运行时的资源变化。
 
-[仓库 CI](../.github/workflows/ci.yml) 在主分支验证两种策略的短测与已安装的系统服务。手动运行同一工作流的默认配置时，两个独立的 x86_64 Linux 作业先分别执行 100 轮混合争用，之后各运行 4 小时，取消轮间限速，每 250 轮中断并重启控制面。两组结果按环境和策略分别记录。单独定位混合争用故障时可选择 `policy=snapshot` 或 `policy=replace` 并勾选 `mixed_only`，这类短作业不计作四小时验收。
+[仓库 CI](../.github/workflows/ci.yml) 在主分支验证两种策略的短测与已安装的系统服务。手动运行同一工作流的默认配置时，两个独立的 x86_64 Linux 作业先分别执行 100 轮混合争用，快照作业另外执行 30 分钟首次恢复专项，之后两个作业各运行 4 小时，取消轮间限速，每 250 轮中断并重启控制面。两组结果按环境和策略分别记录。单独定位混合争用故障时可选择 `policy=snapshot` 或 `policy=replace` 并勾选 `mixed_only`，这类短作业不计作四小时验收。
 
 ## 混合争用
 
 [混合测试](../tests/contention.py)使用独立服务，和持续交接测试分别计时。六个 Group 同时申请十份租约，私有批次分别申请 1 和 2 台，严格暖池批次申请 3、2、1、1 台。容量始终为三台，每轮轮换 Group。每批最多等 30 秒，在收齐全部回执后验证旧句柄失效。按审计顺序核对每次绑定的 VM 类型、Group、物理预留上限和 CPU 承担方。结尾检查销毁数量和零预留。单次租用模式还独立检查只需要一台私有实例时保留另外两台原有暖机。
 
 将上方函数中的 `tests/endurance.py` 换成 `tests/contention.py`，分别传入 `--strategy replace --waves 100` 和 `--strategy snapshot --waves 100` 即可复现。结果中的 `wait_ms` 从批次申请开始，到收到全部租约为止，包含排队和必要的冷启动时间。
+
+## 首次恢复与轮换
+
+一台 VM 连续交接上千次时，只测过一次首次恢复。为增加独立基线的样本量，另用 `--max-resets 1`。同一实例先租给 A，恢复后租给 B，归还时必须销毁，再从受信镜像预热。每台 VM 最多贡献一次 `reset_ok`，每两轮更换三台。新基线与同机交接分别计数。最后一轮已重置但尚未出租的 VM 不计为跨组交接。
+
+下表列出可复查的计划。每行单独运行。不将多个分段相加作为持续时长。`--min-rounds` 是最低通过条件，实际轮数由硬件和节奏共同决定。
+
+| 计划 | 策略 | 时长 | 最少轮数 | 最小间隔 ms | 控制面中断间隔（轮） | 每台重置上限 | 检查点间隔 s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `linux30m-snapshot` | 快照 | 30 分钟 | 300 | 0 | 50 | 1 | 60 |
+| `arm30m-snapshot` | 快照 | 30 分钟 | 180 | 3900 | 50 | 1 | 60 |
+| `linux4h` | 两种策略各自运行 | 4 小时 | 1200 | 0 | 250 | 250 或 0 | 300 |
+| `arm4h-snapshot` | 快照 | 4 小时 | 3000 | 3000 | 250 | 250 | 300 |
+| `arm3h-replace` | 单次 | 3 小时 | 1350 | 5500 | 250 | 0 | 300 |
+| `arm20h-snapshot` | 快照 | 20 小时 | 11500 | 4750 | 500 | 1000 | 300 |
+| `arm20h-replace` | 单次 | 20 小时 | 7500 | 7300 | 0 | 0 | 300 |
+
+`linux` 计划用于 x86_64 Linux KVM，`arm` 计划用于 AArch64 Linux KVM。单次租用时省略 `--max-resets`，其生效值固定为零。
+
+```sh
+agentbox_endurance --strategy snapshot --seconds 1800 --max-resets 1 \
+  --handoff-every 50 --progress-s 60 --min-rounds 300
+```
 
 ## 每轮负载
 
@@ -62,7 +85,7 @@ python3 tools/check_endurance.py measurements.jsonl --plan linux4h --strategy sn
   --daemon target/release/agentboxd --image-file .build/x86_64/digest
 ```
 
-[检查工具](../tools/check_endurance.py) 预设 `linux4h`、`ci45` 及 `arm20h-snapshot`、`arm20h-replace`。需要与实际策略和参数匹配。程序检查首尾记录、检查点顺序和间隔、强制隔离选项、轮换次数、交接数、时间和资源预算及清场条件。可选参数 `--daemon` 和 `--image-file` 对照实际可执行文件和 Guest 摘要文件。CI 同时核对两者。检查通过表示数据与计划一致，来源可信度取决于运行环境。仅凭汇总值无法还原每条 CPU 区间。负向测试使用[实测短样本](../tests/test_endurance_report.py)逐项更改单个字段，确认检查工具能拒绝不一致的数据。
+[检查工具](../tools/check_endurance.py) 支持上表各计划和 `ci45` 短测。需要与实际策略和参数匹配。程序检查首尾记录、检查点顺序和间隔、强制隔离选项、轮换次数、交接数、时间和资源预算及清场条件。可选参数 `--daemon` 和 `--image-file` 对照实际可执行文件和 Guest 摘要文件。CI 同时核对两者。检查通过表示数据与计划一致，来源可信度取决于运行环境。仅凭汇总值无法还原每条 CPU 区间。负向测试使用[实测短样本](../tests/test_endurance_report.py)逐项更改单个字段，确认检查工具能拒绝不一致的数据。
 
 ## 如何解读输出
 
