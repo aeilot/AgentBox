@@ -1,0 +1,30 @@
+{
+  "name": "agentbox-runtime",
+  "version": "1.1.0",
+  "type": "module",
+  "description": "Group-first Unix socket client for the AgentBox runtime",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aeilot/AgentBox.git",
+    "directory": "sdk/node"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "transport.js",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  }
+}

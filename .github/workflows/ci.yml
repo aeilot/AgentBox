@@ -32,6 +32,17 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked --all-targets
           cargo test --locked --no-default-features --lib
+          cargo clippy --locked --no-default-features --features c-api --lib -- -D warnings
+      - name: Check native Unix socket clients
+        run: |
+          test -z "$(gofmt -l sdk/go examples/go)"
+          go vet ./...
+          go test -race ./...
+          node --test sdk/node/test/*.js
+          cargo rustc --locked --lib --no-default-features --features c-api --crate-type staticlib
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -Isdk/c tests/c_api.c \
+            target/debug/libagentbox.a -ldl -lpthread -lm -o target/check-c
+          AGENTBOX_SOCKET=/unused AGENTBOX_TOKEN_FILE=LICENSE target/check-c
       - name: Test Python and verify the pinned migration
         run: |
           python3 -m unittest discover -s tests -p 'test_*.py'
@@ -109,6 +120,15 @@ jobs:
           python3 tools/build_guest.py --offline --output .build/rebuilt
           diff -r .build/x86_64 .build/rebuilt
           test "$(cat .build/x86_64/digest)" = "$(jq -r .image_digest .build/package/release.json)"
+      - name: Build external clients and install the packed Node SDK
+        run: |
+          go build -o target/release/examples/agentbox-go ./examples/go
+          npm pack --ignore-scripts --pack-destination target/dist ./sdk/node
+          npm install --offline --ignore-scripts --no-audit --no-fund --prefix .build/node target/dist/*.tgz
+          sed 's|../sdk/node/index.js|agentbox-runtime|' examples/node.mjs > .build/node/demo.mjs
+          cargo rustc --release --locked --lib --no-default-features --features c-api --crate-type staticlib
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -Isdk/c examples/echo.c \
+            target/release/libagentbox.a -ldl -lpthread -lm -o target/release/examples/agentbox-c
       - name: Validate example alerts without starting a monitoring service
         run: |
           tools="$RUNNER_TEMP/prometheus"
@@ -232,6 +252,8 @@ jobs:
                 /usr/bin/python3 -u "$@" --daemon "$PWD/target/release/agentboxd"
             }
             agentbox_test tests/run.py
+            agentbox_test tests/bindings.py --bin-dir "$PWD/target/release/examples" \
+              --node "$(command -v node)" --node-example "$PWD/.build/node/demo.mjs"
             agentbox_test tests/service.py
             .venv/bin/python -m pip install --only-binary=:all: pydantic-ai-slim==2.84.0
             agentbox_test tests/framework.py --application-python "$PWD/.venv/bin/python"
@@ -261,7 +283,7 @@ jobs:
             --property=TemporaryFileSystem=/run/abx-pressure:rw,nosuid,nodev,size=64M,nr_inodes=256,mode=1777 \
             --working-directory="$PWD" /usr/bin/python3 deploy/delegated.py run \
             /usr/bin/python3 -u tests/storage.py --daemon "$PWD/target/release/agentboxd"
-      - name: Retain the tested host archive and CLI wheel
+      - name: Retain the tested host archive and Python and Node packages
         if: github.event_name == 'push' && runner.environment == 'github-hosted'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

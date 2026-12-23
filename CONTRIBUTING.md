@@ -53,14 +53,14 @@ For AArch64, use the corresponding target, linker, C compiler and `--arch aarch6
 
 ## Assemble a release
 
-Use a clean checkout of the tested commit. Place only the two tested Linux archives and the wheel in `.build/dist`. Compare the daemon hashes printed below with the files that passed the KVM checks. Keep the CI job links and the scope of testing in the release notes.
+Use a clean checkout of the tested commit. Place only the two tested Linux archives, the wheel and the Node tarball in `.build/dist`. Build the latter with `npm pack --ignore-scripts --pack-destination .build/dist ./sdk/node` and exercise the [native clients](docs/bindings.md#run-the-external-programs). Compare the daemon hashes printed below with the files that passed the KVM checks. Keep the CI job links and the scope of testing in the release notes.
 
 ```sh
 python3 tools/verify_release.py .build/dist --write-checksums
 python3 tools/verify_release.py .build/dist
 ```
 
-The first command creates `SHA256SUMS` once all three builds agree with the checkout. The second verifies the set, including the manifest. Repeat the second command on a fresh download of the four release assets, then compare its `SHA256SUMS` byte for byte with the original. The tool checks consistency of trusted builds. Verify the origin of the inputs separately.
+The first command creates `SHA256SUMS` once all four builds agree with the checkout. The second verifies the set, including the manifest. Repeat the second command on a fresh download of the five release assets, then compare its `SHA256SUMS` byte for byte with the original. The tool checks consistency of trusted builds. Verify the origin of the inputs separately.
 
 ## Before submitting
 

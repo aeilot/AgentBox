@@ -1,5 +1,7 @@
 //! AgentBox client and versioned Unix-domain protocol.
 pub mod client;
+#[cfg(feature = "c-api")]
+mod ffi;
 pub mod protocol;
 pub mod tree;
 pub use client::{

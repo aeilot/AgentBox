@@ -589,6 +589,24 @@ impl Agent {
 }
 
 impl Execution {
+    /// Feed binary stdin while draining both output streams. If the program
+    /// exits early, prefer the terminal event over a concurrent write failure.
+    pub async fn communicate(self, stdin: &[u8]) -> Result<Completed> {
+        let (mut sender, receiver) = self.split();
+        let output = receiver.collect();
+        tokio::pin!(output);
+        tokio::select! {
+            result = &mut output => result,
+            sent = async {
+                sender.write(stdin).await?;
+                sender.close_stdin().await
+            } => match sent {
+                Ok(()) => output.await,
+                Err(error) => timeout(Duration::from_secs(1), output).await.unwrap_or(Err(error)),
+            }
+        }
+    }
+
     pub fn split(self) -> (ExecutionInput, ExecutionOutput) {
         (self.input, self.output)
     }

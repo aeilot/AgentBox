@@ -95,23 +95,43 @@ def wheel(data, version):
         require(entry == b"[console_scripts]\nagentbox = agentbox.cli:main", "wheel entry point")
 
 
+NODE_FILES = ("package.json", "index.js", "transport.js", "index.d.ts", "README.md", "LICENSE")
+
+
+def node_package(data, version):
+    source = ROOT / "sdk/node"
+    files = {f"package/{name}": (source / name).read_bytes() for name in NODE_FILES}
+    require(files["package/LICENSE"] == (ROOT / "LICENSE").read_bytes(), "Node license")
+    meta = json.loads(files["package/package.json"])
+    require(meta["name"] == "agentbox-runtime" and meta["version"] == version, "Node identity")
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+        for member in archive:
+            require(member.isfile() and member.name in files, "unexpected Node package member")
+            require(
+                archive.extractfile(member).read() == files.pop(member.name), "Node file differs"
+            )
+    require(not files, "incomplete Node package")
+
+
 def verify(folder, version, commit, write):
     hosts = {f"agentbox-{version}-linux-{arch}.tar.gz": arch for arch in MACHINES}
     client = f"agentbox_runtime-{version}-py3-none-any.whl"
-    expected = set(hosts) | {client}
+    node = f"agentbox-runtime-{version}.tgz"
+    expected = set(hosts) | {client, node}
     if not write:
         expected.add("SHA256SUMS")
     require({path.name for path in folder.iterdir()} == expected, "unexpected release file set")
     for name in expected:
         path = folder / name
         require(path.is_file() and not path.is_symlink(), f"expected a regular file at {path}")
-    files = {name: (folder / name).read_bytes() for name in (*hosts, client)}
+    files = {name: (folder / name).read_bytes() for name in (*hosts, client, node)}
     sums = folder / "SHA256SUMS"
     checks = manifest(files)
     if not write:
         require(sums.read_bytes() == checks, "release checksums differ")
     builds = [host_archive(files[name], arch, version, commit) for name, arch in hosts.items()]
     wheel(files[client], version)
+    node_package(files[node], version)
     if write:
         with sums.open("xb") as stream:
             stream.write(checks)
@@ -134,7 +154,7 @@ def main():
         parser.error(str(error))
     for release in builds:
         print(release["arch"], release["commit"], release["daemon_sha256"])
-    print(f"Verified both Linux archives and the Python wheel for v{version}")
+    print(f"Verified both Linux archives, Python wheel and Node package for v{version}")
 
 
 if __name__ == "__main__":

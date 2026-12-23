@@ -11,6 +11,7 @@ description = "Group-first local execution runtime for isolated Linux agents"
 
 [features]
 default = ["daemon"]
+c-api = []
 daemon = [
     "dep:anyhow", "dep:clap", "dep:libc", "dep:nix", "dep:rusqlite",
     "dep:landlock", "dep:seccompiler", "tokio/signal", "tokio/sync", "tokio/process",

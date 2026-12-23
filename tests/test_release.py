@@ -4,7 +4,9 @@ import contextlib
 import io
 import json
 import sys
+import tarfile
 import tempfile
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
@@ -14,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import package_release as package  # noqa: E402
 import verify_release as release  # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
 COMMIT = "a" * 40
 
 
@@ -26,6 +28,7 @@ class Release(unittest.TestCase):
         self.sums = self.folder / "SHA256SUMS"
         self.client = self.folder / f"agentbox_runtime-{VERSION}-py3-none-any.whl"
         self.make_wheel()
+        self.make_node()
         for arch in release.MACHINES:
             self.make_host(arch)
 
@@ -56,6 +59,20 @@ class Release(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             package.archive(files, self.folder, f"agentbox-{VERSION}-linux-{arch}", 0)
 
+    def make_node(self, change=b""):
+        with tarfile.open(self.folder / f"agentbox-runtime-{VERSION}.tgz", "w:gz") as out:
+            for path in release.NODE_FILES:
+                member = tarfile.TarInfo("package/" + path)
+                data = (ROOT / "sdk/node" / path).read_bytes() + change
+                member.size = len(data)
+                out.addfile(member, io.BytesIO(data))
+
+    def test_refuse_another_node_package_with_the_same_version(self):
+        self.make_node(b" ")
+        with self.assertRaisesRegex(ValueError, "Node file"):
+            release.verify(self.folder, VERSION, COMMIT, write=True)
+        self.assertFalse(self.sums.exists())
+
     def make_wheel(self, change=b""):
         info = f"agentbox_runtime-{VERSION}.dist-info/"
         with zipfile.ZipFile(self.client, "w") as out:
@@ -78,7 +95,7 @@ class Release(unittest.TestCase):
     def test_round_trip_and_changed_download(self):
         built = release.verify(self.folder, VERSION, COMMIT, write=True)
         self.assertEqual(built, release.verify(self.folder, VERSION, COMMIT, write=False))
-        self.assertEqual(len(self.sums.read_text().splitlines()), 3)
+        self.assertEqual(len(self.sums.read_text().splitlines()), 4)
         with self.assertRaises(ValueError):
             release.verify(self.folder, VERSION, COMMIT, write=True)
         self.client.write_bytes(b"truncated")
