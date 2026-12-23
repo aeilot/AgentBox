@@ -89,7 +89,7 @@ Each VM stays in its own cgroup. The host reserves capacity once. A Group is cha
 
 ## BoxLite migration
 
-The [AI Pipeline port](docs/ai-pipeline.md) preserves all five handlers in the [pinned upstream example](https://github.com/boxlite-ai/boxlite/blob/911b12897b92ffbc34fd0d07bc355cc743e23652/examples/python/07_advanced/ai_pipeline/host.py). The coder, reviewer and tester each receive their own VM. Integration tests run the pipeline for two independent Groups under both pool policies.
+The [AI Pipeline port](docs/ai-pipeline.md) preserves all five handlers in the [pinned upstream example](https://github.com/boxlite-ai/boxlite/blob/911b12897b92ffbc34fd0d07bc355cc743e23652/examples/python/07_advanced/ai_pipeline/host.py). The coder, reviewer and tester each receive their own VM. [Run it with the installed SDK](docs/guide.md#run-the-boxlite-ai-pipeline) or use the integration tests to exercise two independent Groups under both pool policies.
 
 The supported workload uses a fixed, diskless Linux guest. Arbitrary OCI images, network access, persistent guest volumes, shared execution, GPUs and multi-host scheduling are outside v1.
 

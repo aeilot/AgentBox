@@ -65,11 +65,11 @@ export AGENTBOX_TOKEN_FILE="$HOME/.config/agentbox/demo.key"
 sudo -u agentbox /usr/local/lib/agentbox/current/agentboxd inspect --state-dir /var/lib/agentbox
 ```
 
-Expect `42`, a zero exit status and no remaining slots on this otherwise idle host. Check `dev=false`, `enforced=true` and `accel=kvm`. To withdraw this credential, run `agentboxd revoke --state-dir /var/lib/agentbox --token-file /var/lib/agentbox/demo.key` as the service user. Removing just the application copy does not revoke it.
+Expect `42`, a zero exit status and no remaining slots on this otherwise idle host. Check `dev=false`, `enforced=true` and `accel=kvm`. To withdraw this credential, run `sudo -u agentbox /usr/local/lib/agentbox/current/agentboxd revoke --state-dir /var/lib/agentbox --token-file /var/lib/agentbox/demo.key`. Removing just the application copy does not revoke it.
 
 ## Upgrades and recovery
 
-1. Stop new application requests. Run `agentboxd pool-drain --state-dir /var/lib/agentbox` as the service user, wait for global and private work to finish, and check `inspect` for zero slots. Then stop the service. Retain the previous release, its locally built image and the administrator configuration.
+1. Stop new application requests. Run `sudo -u agentbox /usr/local/lib/agentbox/current/agentboxd pool-drain --state-dir /var/lib/agentbox`, wait for global and private work to finish, and check `inspect` for zero slots. Then stop the service. Retain the previous release, its locally built image and the administrator configuration.
 2. Save a verified offline copy. Use a private directory owned by the service account outside the state tree. Store the printed digest independently. This file contains application data, history and usage records. Treat it as confidential.
 3. Install the new archive using `--switch` after verifying it and building the image. Reload systemd, start the service and check the state before allowing requests. Schema 2 migrates to 3 on first start. A v0.2 daemon cannot open schema 3.
 4. To roll back binaries, use the previous verified installer with `--switch` while stopped. For an incompatible schema, restore the corresponding offline backup into a **new** directory, preserve the failed state separately, and select the restored state before starting. Newer writes require separate reconciliation. Reissue credentials and confirm the pool is paused. Review the audit and storage totals before running `pool-resume`. Restore never overwrites an existing directory.

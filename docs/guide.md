@@ -59,7 +59,23 @@ tokio = { version = "1", features = ["macros", "rt"] }
 
 `lease` wraps one Agent. Its exit requests a stop and waits for a final receipt, including when the body raises. If you need the receipt itself, use explicit `spawn`, `stop` and `wait_reclaimed`. After a manual stop, revocation is confirmed but the VM may still be resetting. A batch receipt reports `reset_verified` and `destroyed`. Their sum must equal the number of Agents. A replacement or destroyed VM never counts as a verified reset.
 
-`spawn_many` commits all requested roles together. The [AI Pipeline example](../examples/ai_pipeline.py) uses a single batch for coder, reviewer and tester. Its application router transfers messages using local command streams. Prepare three slots, at least three Group CPUs and enough Group memory for all three host reservations.
+`spawn_many` commits all requested roles together. The [AI Pipeline example](../examples/ai_pipeline.py) uses a single batch for coder, reviewer and tester. Its application router transfers messages using local command streams.
+
+### Run the BoxLite AI Pipeline
+
+Use the [single-use pool](#host-operations) with three slots and a credential granted `--global`. Activate the Python environment with the release wheel installed, then enter the v1.0.0 source directory. Keep `AGENTBOX_SOCKET` and `AGENTBOX_TOKEN_FILE` set for this principal. The example reads the operator-installed image digest and reserves three CPUs and 2,304 MiB for the Group.
+
+```sh
+set -eu
+export AGENTBOX_IMAGE_DIGEST="$(cat /usr/local/lib/agentbox/current/image/digest)"
+export AGENTBOX_GROUP_MEMORY=2304MiB
+export AGENTBOX_POOL_STRATEGY=replace
+export AGENTBOX_TRIAL_SIDE=A
+export AGENTBOX_RUN_ID="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+python3 examples/ai_pipeline.py
+```
+
+Expect `Pipeline succeeded, 0 resets verified, 3 VMs destroyed`. The application deletes its Group after checking the batch receipt. To exercise a second Group, repeat the block with a second authorized principal and `AGENTBOX_TRIAL_SIDE=B`. Generate a new run ID for each independent run. Side A asks the host to prewarm three slots. Side B waits for the pool to refill. In single-use mode all six leases use distinct VMs. The [integration test](../tests/pipeline.py) also checks the experimental snapshot policy.
 
 ### Limits on a default host
 
@@ -134,7 +150,13 @@ An automatic drain calls for investigation. Save the incident sequence, inspect 
 
 `agentbox_operator pool-status --prometheus` emits operator-only text metrics. Collect them into a private file and atomically replace the previous sample. The [example rules](../deploy/agentbox.rules.yml) assume one target per host in the `agentbox` job. They cover reset blocks, quarantines, CPU gaps, free capacity, object budget, stalled transitions, writer availability and stale collection. Separate application health checks remain necessary.
 
-`agentboxd inspect` runs consistency checks. For a complete history, run `python3 /opt/agentbox/current/tools/check_ledger.py /path/to/ledger.sqlite --require-empty` on an offline copy. Exit 0 means the verified history was complete. Exit 1 indicates invalid evidence, an unreadable ledger or remaining reservations when emptiness was required. Exit 2 flags incomplete CPU metering. Keep audit data private. See [backup and rollback](../deploy/INSTALL.md#upgrades-and-recovery) and the [detailed Chinese runbook](operations/host.md).
+`agentbox_operator inspect` runs consistency checks. To replay the complete history, run the installed verifier against an offline copy as the account that owns the backup.
+
+```sh
+python3 -I /usr/local/lib/agentbox/current/tools/check_ledger.py /path/to/ledger.sqlite --require-empty
+```
+
+Exit 0 means the verified history was complete. Exit 1 indicates invalid evidence, an unreadable ledger or remaining reservations when emptiness was required. Exit 2 flags incomplete CPU metering. Keep audit data private. See [backup and rollback](../deploy/INSTALL.md#upgrades-and-recovery) and the [detailed Chinese runbook](operations/host.md).
 
 ## Compatibility
 

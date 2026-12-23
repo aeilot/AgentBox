@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import tomllib
@@ -100,6 +101,15 @@ class Files(unittest.TestCase):
             (self.root / "etc/systemd/system/agentbox.service").resolve(),
             (self.current / "deploy/agentbox.service").resolve(),
         )
+
+    def test_documented_tools_exist_after_installation(self):
+        install.deploy(self.root, self.meta, self.files)
+        for doc in ("deploy/INSTALL.md", "docs/guide.md"):
+            paths = set(re.findall(r"/[\w./-]*agentbox/current/[\w./-]+", (ROOT / doc).read_text()))
+            self.assertIn(f"/{install.CURRENT}/agentboxd", paths)
+            for path in paths:
+                with self.subTest(doc=doc, path=path):
+                    self.assertTrue((self.root / path.lstrip("/")).is_file())
 
     def test_image_pin_and_package_checksum(self):
         bundle = self.root / "bundle"

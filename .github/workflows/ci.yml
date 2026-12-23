@@ -181,6 +181,14 @@ jobs:
           while read -r metric; do
             grep -q "^# TYPE $metric gauge$" "$sample"
           done < <(grep -oE 'agentbox_[a-z_]+' deploy/agentbox.rules.yml | sort -u)
+
+          # Side A explicitly requests three slots, even on a host that keeps only one warm.
+          sudo systemd-run --wait --collect --pipe --quiet --uid="$(id -u)" \
+            --property=SupplementaryGroups=agentbox-clients --working-directory="$PWD" \
+            --setenv=AGENTBOX_TOKEN_FILE="$trial/global" --setenv=AGENTBOX_SOCKET=/run/agentbox/api.sock \
+            "$PWD/.venv/bin/python" -I tests/installed_pipeline.py
+          agentbox_operator inspect --state-dir "$state" \
+            | jq -e '.ledger == "ok" and .groups_mib == 0 and .artifact_bytes == 0 and .reset_verified == 0'
       - name: Exercise real microVMs
         run: |
           if test -c /dev/kvm; then
