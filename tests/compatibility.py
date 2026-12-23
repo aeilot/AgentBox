@@ -1,5 +1,6 @@
 """Migrate selected upstream examples after verifying their exact contents."""
 
+import ast
 import asyncio
 import hashlib
 import inspect
@@ -22,18 +23,22 @@ SOURCES = {
     "run_simplebox_sync": "6642ffee5119f9c8c11890a2146c035ac5fb07e492cfca47efcb8f7063cbe294",
     "run_codebox": "1c4f67d39e2b8d55852d50e60d205b5ea8cc49c3b427526c825b4d3e5b2f36be",
     "run_codebox_sync": "389049d5b8ba67fd0dcb69b1afce5191a70d8a79087f57170591c61246d7a45e",
+    "copy_files": "3e279815552fd83984094f71329d06245163e3bda4a4159a2caf71c4f1f5df42",
+    "list_boxes": "48ff5851da40023905761fba23d602217ca4e64d55265565c620f9cfd8bb0aa5",
 }
 
 
-def selected(folder, example):
-    import ast
-
-    file = folder / (example + ".py")
+def pinned(file):
     source = file.read_bytes()
-    if hashlib.sha256(source).hexdigest() != SOURCES[example]:
+    if hashlib.sha256(source).hexdigest() != SOURCES[file.stem]:
         raise ValueError("BoxLite example differs from the pinned source")
+    return source.decode()
+
+
+def selected(folder, example):
+    file = folder / (example + ".py")
     # Bind the Group explicitly. Adapt only the documented imports and cwd.
-    text = source.decode().replace(
+    text = pinned(file).replace(
         "from boxlite.sync_api import SyncBoxlite", "from agentbox.compat import SyncBoxlite"
     )
     text = text.replace('working_dir="/tmp"', 'working_dir="/workspace"')
@@ -61,6 +66,100 @@ def selected(folder, example):
     namespace = {"boxlite": compat, "inspect": inspect}
     exec(compile(parsed, str(file), "exec"), namespace)
     return [namespace[name] for name in names]
+
+
+def low_level(file, fixture, *names):
+    text = pinned(file)
+    # Run inside this test's fresh directory. There is no existing output to remove.
+    text = text.replace(
+        "    if out_dir.exists():\n        import shutil\n        shutil.rmtree(out_dir)\n", ""
+    )
+    text = re.sub(r'Path\("/tmp/(boxlite_[^"]+)"\)', r'(fixture / "\1")', text)
+    text = text.replace('"/app"', '"/workspace/app"').replace(
+        "CopyOptions()", "CopyOptions(overwrite=False)"
+    )
+    parsed = ast.parse(text)
+    parsed.body = [
+        fn for fn in parsed.body if isinstance(fn, ast.AsyncFunctionDef) and fn.name in names
+    ]
+    if any(token in ast.unparse(parsed) for token in ("rmtree", "/tmp/boxlite_")):
+        raise ValueError("unexpected host filesystem operation")
+    namespace = dict(
+        boxlite=compat,
+        Boxlite=compat.Boxlite,
+        BoxOptions=compat.BoxOptions,
+        SimpleBox=compat.SimpleBox,
+        CopyOptions=compat.CopyOptions,
+        fixture=fixture,
+    )
+    exec(compile(parsed, str(file), "exec"), namespace)
+    return [namespace[name] for name in names]
+
+
+async def native_examples(host, group, folder, config):
+    fixture = host.root / "copy"
+    fixture.mkdir()
+    copies = low_level(
+        folder.parent / "02_features/copy_files.py",
+        fixture,
+        "example_copy_in_out",
+        "example_file_to_file_copy",
+    )
+    (listing,) = low_level(folder / "list_boxes.py", fixture, "main")
+    async with compat.Boxlite(group, **config) as runtime:
+        assert runtime is compat.Boxlite.default()
+        with redirect_stdout(io.StringIO()) as buf:
+            for example in copies:
+                await example()
+        assert (fixture / "boxlite_py_copy_out/app/hello.txt").read_bytes() == b"hello from host\n"
+        for marker in (
+            "exit code: 0",
+            "is regular file: yes",
+            '/workspace/renamed.py: print("hello from original.py")',
+            "/workspace/scripts/original.py",
+            "/workspace/libs/original.py",
+        ):
+            assert marker in buf.getvalue(), (marker, buf.getvalue())
+        assert not await runtime.list_info() and host.inspect()["destroyed"] == 20
+        await expect("IsolationUnavailable", runtime.create(compat.BoxOptions(image="unmapped")))
+        box = await runtime.create(compat.BoxOptions(image="alpine:latest"), name="live")
+        await box.start()
+        async with compat.Boxlite(group, **config) as other:
+            assert not await other.list_info()
+        (info,) = await runtime.list_info()
+        assert (info.id, info.name, info.image, info.cpus, info.memory_mib) == (
+            box.id,
+            "live",
+            host.digest,
+            1,
+            512,
+        )
+        assert info.state.pid is None and info.state.status == "running"
+        with redirect_stdout(io.StringIO()) as buf:
+            await listing()
+        assert "Total: 1 box(es)" in buf.getvalue() and box.id[:12] in buf.getvalue()
+
+        await expect("Unsupported", box.exec("true", tty=True))
+        await expect("IsolationUnavailable", box.exec("true", user="root"))
+        proc = await box.exec("sh", args=["-c", "cat; echo err >&2; exit 7"])
+        stdin, stdout, stderr = proc.stdin(), proc.stdout(), proc.stderr()
+        assert proc.id() and not await stdin.is_closed()
+        await stdin.send_input(b"\x00raw\xff")
+        await stdin.close()
+        assert await stdin.is_closed()
+        assert (await proc.wait()).exit_code == 7 and (await proc.wait()).exit_code == 7
+        assert b"".join([chunk async for chunk in stdout]) == b"\x00raw\xff"
+        assert b"".join([chunk async for chunk in stderr]) == b"err\n"
+        assert (await box.exec_sync("pwd")).stdout == "/workspace\n"
+        proc = await box.exec("sleep", args=["10"])
+        await proc.kill()
+        assert (await proc.wait()).exit_code == -9
+        await box.stop()
+        with redirect_stdout(io.StringIO()) as buf:
+            await listing()
+        assert "No boxes found." in buf.getvalue()
+    assert host.inspect()["destroyed"] == 21
+    print("PASS  two upstream copy cases, scoped listing, binary streams and cancellation")
 
 
 def check_output(text):
@@ -100,7 +199,7 @@ async def exercise(args):
     with Host(args, slots=1, pool=False) as host:
         group = await project(host, "developer", allow=False)
         config = dict(
-            images={"python:alpine": host.digest},
+            images={"python:alpine": host.digest, "alpine:latest": host.digest},
             allow_dev=args.dev,
             wheelhouse=Wheelhouse(ROOT / ".build/wheelhouse", PINS),
         )
@@ -116,6 +215,7 @@ async def exercise(args):
         await asyncio.to_thread(sync_examples, host, group.id, args.examples, config)
         assert host.inspect()["destroyed"] == 18
         print("PASS  same upstream scenarios through the blocking adapter")
+        await native_examples(host, group, args.examples, config)
         async with compat.Boxlite(group, **config) as runtime:
             await expect("IsolationUnavailable", compat.SimpleBox("unmapped").start())
             async with compat.CodeBox(name="one", reuse_existing=True) as app:
@@ -154,7 +254,7 @@ async def exercise(args):
             raise AssertionError("unexpected open runtime")
         except RuntimeError:
             pass
-        assert not await group.agents() and host.inspect()["destroyed"] == 20
+        assert not await group.agents() and host.inspect()["destroyed"] == 23
         await group.delete()
         host.verify_history(host.inspect(), empty=True)
         print(

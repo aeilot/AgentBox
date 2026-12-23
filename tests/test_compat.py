@@ -5,13 +5,46 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk/python"))
 
-from agentbox import Client, Group, Wheelhouse, compat, tree  # noqa: E402
+from agentbox import AgentBoxError, Client, Group, Wheelhouse, compat, tree  # noqa: E402
+
+
+class CleanupTest(unittest.IsolatedAsyncioTestCase):
+    async def test_stop_retries_same_request_after_lost_reply(self):
+        group = Group(Client("/unused", ""), dict(id="g", name="g", version=1))
+        group.wait_reclaimed = AsyncMock()
+        stop = AsyncMock(side_effect=[AgentBoxError("OutcomeUnknown", "lost"), None])
+        async with compat.Boxlite(group) as runtime:
+            box = compat.SimpleBox(runtime=runtime, name="last")
+            agent = SimpleNamespace(stop=stop, group=group, batch_id="batch", id="one")
+            runtime._held[box.name] = box._held = compat._Held(agent, (), False)
+            with self.assertRaises(AgentBoxError):
+                await box.stop()
+            with self.assertRaises(RuntimeError):
+                await box.exec("true")
+            await box.stop()
+            await box.stop()
+            self.assertEqual(stop.await_count, 2)
+            self.assertEqual(stop.await_args_list[0], stop.await_args_list[1])
+            group.wait_reclaimed.assert_awaited_once_with("batch")
+            self.assertFalse(runtime._held)
 
 
 class MappingTest(unittest.TestCase):
+    def test_low_level_policy(self):
+        with self.assertRaises(RuntimeError):
+            compat.Boxlite.default()
+        for options in ({"overwrite": True}, {"follow_symlinks": True}, {"recursive": False}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                compat.CopyOptions(**options)
+        for field in ("rootfs_path", "mounts", "network", "ports"):
+            with self.subTest(field=field), self.assertRaises(TypeError):
+                compat.BoxOptions(**{field: True})
+
     def test_explicit_binding(self):
         group = Group(Client("/unused", ""), dict(id="g", name="g", version=1))
         with self.assertRaises(RuntimeError):

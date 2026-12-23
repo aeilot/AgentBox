@@ -1,4 +1,4 @@
-"""Opt-in migration of a subset of the Python SimpleBox and CodeBox APIs.
+"""Opt-in migration of selected Python Box, SimpleBox and CodeBox operations.
 
 Every runtime is explicitly bound to a Group. This module never installs a
 boxlite import alias, locates an image registry or starts a host service.
@@ -15,9 +15,12 @@ from collections.abc import Mapping
 from contextlib import asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from uuid import uuid4
 
 from . import sync as blocking
+from ._native import Box, BoxInfo, BoxOptions
+from ._native import CopyOptions as CopyOptions
 from .group import Agent, Group, select_profile
 from .transport import AgentBoxError
 from .wheels import Wheelhouse
@@ -87,6 +90,40 @@ class Boxlite:
         self._held: dict[str, _Held] = {}
         self._closed = False
         self._token = None
+
+    @classmethod
+    def default(cls):
+        runtime = _ASYNC.get()
+        if not isinstance(runtime, cls) or runtime._closed:
+            raise RuntimeError("bind a compatibility runtime to a Group first")
+        return runtime
+
+    async def create(self, options: BoxOptions, name: str | None = None) -> Box:
+        if not isinstance(options, BoxOptions):
+            raise TypeError("expected BoxOptions")
+        box = SimpleBox(
+            options.image,
+            runtime=self,
+            name=name,
+            cpus=options.cpus,
+            memory_mib=options.memory_mib,
+            working_dir=options.working_dir,
+            env=options.env,
+            auto_remove=options.auto_remove,
+        )
+        return Box(await box.start())
+
+    async def list_info(self) -> list[BoxInfo]:
+        """Report this runtime's live handles, even if other clients use the Group."""
+        async with self._guard:
+            if self._closed:
+                raise RuntimeError("closed runtime")
+            live = {agent.id for agent in await self._group.agents()}
+            return [
+                BoxInfo(held.agent.id, name, *held.spec[:3])
+                for name, held in sorted(self._held.items())
+                if held.refs > 0 and held.agent.id in live
+            ]
 
     async def __aenter__(self):
         if self._closed or self._token is not None:
@@ -164,11 +201,14 @@ class Boxlite:
                 box._held = None
                 return
             async with held.serial:
-                box._held = None
-                held.refs -= 1
+                if held.refs:
+                    held.refs -= 1
                 if held.refs == 0:
+                    # Fence further operations before sending stop. Keep the
+                    # cleanup ID reachable until we receive the receipt.
                     await held.reclaim()
                     del self._held[box.name]
+                box._held = None
 
 
 def _environment(env):
@@ -234,7 +274,7 @@ class SimpleBox:
         self.created: bool | None = None
 
     def _current(self):
-        if not self._held or self._runtime._closed:
+        if not self._held or not self._held.refs or self._runtime._closed:
             raise RuntimeError("box has not been started or is closed")
         return self._held
 
@@ -262,6 +302,16 @@ class SimpleBox:
         async with self._current().serial:
             yield self._current().agent
 
+    async def _launch(self, agent, command, args, env, user, seconds, cwd):
+        if user is not None and user not in ("agent", "65534", "65534:65534"):
+            raise AgentBoxError("IsolationUnavailable", "only the guest tenant user is available")
+        return await agent.exec(
+            [command, *args],
+            cwd=self._cwd if cwd is None else cwd,
+            env={**self._env, **_environment(env)},
+            timeout_s=seconds,
+        )
+
     async def exec(
         self,
         cmd: str,
@@ -273,8 +323,6 @@ class SimpleBox:
         sync=False,
         max_output_bytes=None,
     ) -> ExecResult:
-        if user is not None and user not in ("agent", "65534", "65534:65534"):
-            raise AgentBoxError("IsolationUnavailable", "only the guest tenant user is available")
         if type(sync) is not bool or (max_output_bytes is not None and not sync):
             raise ValueError("max_output_bytes requires sync=True")
         limit = (1 << 20) if max_output_bytes is None else max_output_bytes
@@ -283,14 +331,8 @@ class SimpleBox:
         seconds = (30 if sync else 3600) if timeout is None else timeout
         if type(seconds) not in (int, float) or not 0 < seconds <= (300 if sync else 3600):
             raise ValueError("timeout outside supported range")
-        context = {**self._env, **_environment(env)}
         async with self._exclusive() as agent:
-            execution = await agent.exec(
-                [cmd, *args],
-                cwd=self._cwd if cwd is None else cwd,
-                env=context,
-                timeout_s=math.ceil(seconds),
-            )
+            execution = await self._launch(agent, cmd, args, env, user, math.ceil(seconds), cwd)
             try:
                 async with asyncio.timeout(seconds):
                     await execution.close_stdin()
@@ -316,6 +358,10 @@ class SimpleBox:
     async def copy_in(self, host_path, container_dest, *, overwrite=False, follow_symlinks=False):
         if overwrite or follow_symlinks:
             raise ValueError("only exclusive copies without links are supported")
+        if container_dest.endswith("/"):
+            # The caller requires an existing directory. Never silently turn
+            # a missing one into a renamed file.
+            container_dest += Path(host_path).name
         async with self._exclusive() as agent:
             await agent.copy_in(host_path, container_dest)
 

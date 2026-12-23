@@ -108,12 +108,15 @@ jobs:
       - name: Migrate pinned async and blocking BoxLite examples
         run: |
           folder=.build/boxlite-v0.17.4/examples/python/01_getting_started
-          mkdir -p "$folder"
-          for name in run_simplebox run_simplebox_sync run_codebox run_codebox_sync; do
+          mkdir -p "$folder" "$folder/../02_features"
+          for name in run_simplebox run_simplebox_sync run_codebox run_codebox_sync list_boxes; do
             curl -fsSL --proto '=https' --max-time 45 --retry 3 \
               "https://raw.githubusercontent.com/boxlite-ai/boxlite/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/01_getting_started/$name.py" \
               -o "$folder/$name.py"
           done
+          curl -fsSL --proto '=https' --max-time 45 --retry 3 \
+            "https://raw.githubusercontent.com/boxlite-ai/boxlite/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/02_features/copy_files.py" \
+            -o "$folder/../02_features/copy_files.py"
           .venv/bin/python -m pip download --only-binary=:all: --no-deps \
             --dest .build/wheelhouse pip==26.3.1 idna==3.11
           for suite in wheels compatibility; do
