@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
-from check_endurance import PLANS, verify, verify_counts  # noqa: E402
+from check_endurance import PLANS, verify, verify_counts, verify_file  # noqa: E402
 
 
 def sample(strategy):
@@ -33,6 +33,17 @@ class EnduranceReportTests(unittest.TestCase):
                 self.assertEqual(verify(records, self.plan, strategy), records[-1])
                 with self.assertRaises(ValueError):
                     verify(records, PLANS["linux4h"], strategy)
+
+    def test_short_plans_bind_the_expected_machine(self):
+        self.assertEqual(replace(self.plan, arch="aarch64"), PLANS["arm45"])
+        records = HERE.parent / "docs/evidence/1.1-3d6b8d4"
+        for correct, other in (("ci45", "arm45"), ("arm45", "ci45")):
+            for mode in ("replace", "snapshot"):
+                file = records / f"{PLANS[correct].arch}-{mode}.jsonl"
+                with self.subTest(arch=correct, mode=mode):
+                    verify_file(file, PLANS[correct], mode)
+                    with self.assertRaisesRegex(ValueError, "unexpected environment"):
+                        verify_file(file, PLANS[other], mode)
 
     def test_incomplete_out_of_order_and_concatenated(self):
         events = self.events

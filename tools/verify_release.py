@@ -10,6 +10,7 @@ import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
+from check_endurance import PLANS, verify_file
 from package_release import PAYLOAD, ROOT, manifest, output, sha256
 
 MACHINES = {"aarch64": 183, "x86_64": 62}  # ELF e_machine
@@ -113,7 +114,24 @@ def node_package(data, version):
     require(not files, "incomplete Node package")
 
 
-def verify(folder, version, commit, write):
+def check_evidence(folder, builds):
+    """Bind both short pool runs to each archived daemon and stock Guest."""
+    plans = {"aarch64": PLANS["arm45"], "x86_64": PLANS["ci45"]}
+    for release in builds:
+        arch = release["arch"]
+        for strategy in ("replace", "snapshot"):
+            log = folder / f"{arch}-{strategy}.jsonl"
+            require(log.is_file() and not log.is_symlink(), f"missing evidence for {log.name}")
+            try:
+                env = verify_file(log, plans[arch], strategy)["environment"]
+                require(env["daemon_sha256"] == release["daemon_sha256"], "daemon mismatch")
+                require(env["image"] == release["image_digest"], "Guest mismatch")
+                require(env["runtime_version"] == release["version"], "version mismatch")
+            except (ValueError, TypeError, KeyError, IndexError) as exc:
+                raise ValueError(f"invalid evidence for {log.name} ({exc})") from exc
+
+
+def verify(folder, version, commit, write, evidence=None):
     hosts = {f"agentbox-{version}-linux-{arch}.tar.gz": arch for arch in MACHINES}
     client = f"agentbox_runtime-{version}-py3-none-any.whl"
     node = f"agentbox-runtime-{version}.tgz"
@@ -132,6 +150,8 @@ def verify(folder, version, commit, write):
     builds = [host_archive(files[name], arch, version, commit) for name, arch in hosts.items()]
     wheel(files[client], version)
     node_package(files[node], version)
+    if evidence is not None:
+        check_evidence(evidence, builds)
     if write:
         with sums.open("xb") as stream:
             stream.write(checks)
@@ -142,18 +162,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, help="directory containing only the release assets")
     parser.add_argument("--write-checksums", action="store_true", help="create a new SHA256SUMS")
+    parser.add_argument(
+        "--evidence",
+        type=Path,
+        help="also verify {aarch64,x86_64}-{replace,snapshot}.jsonl against the binaries",
+    )
     args = parser.parse_args()
     if output("git", "status", "--porcelain"):
         parser.error("use a clean checkout and an ignored or external release directory")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
     try:
         builds = verify(
-            args.folder, version, output("git", "rev-parse", "HEAD"), args.write_checksums
+            args.folder,
+            version,
+            output("git", "rev-parse", "HEAD"),
+            args.write_checksums,
+            args.evidence,
         )
     except (KeyError, ValueError, OSError, tarfile.TarError, zipfile.BadZipFile) as error:
         parser.error(str(error))
     for release in builds:
         print(release["arch"], release["commit"], release["daemon_sha256"])
+    if args.evidence is not None:
+        print("Verified both pool policies against each packaged daemon and Guest")
     print(f"Verified both Linux archives, Python wheel and Node package for v{version}")
 
 

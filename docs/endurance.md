@@ -46,6 +46,8 @@ agentbox_endurance --strategy replace --seconds 72000 --period-ms 7300 \
 
 | 计划 | 策略 | 时长 | 最少轮数 | 最小间隔 ms | 控制面中断间隔（轮） | 每台重置上限 | 检查点间隔 s |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ci45` | x86-64 两种策略各自运行 | 45 秒 | 4 | 0 | 4 | 3 或 0 | 15 |
+| `arm45` | AArch64 两种策略各自运行 | 45 秒 | 4 | 0 | 4 | 3 或 0 | 15 |
 | `linux30m-snapshot` | 快照 | 30 分钟 | 300 | 0 | 50 | 1 | 60 |
 | `arm30m-snapshot` | 快照 | 30 分钟 | 180 | 3900 | 50 | 1 | 60 |
 | `linux4h-rotation` | 快照 | 4 小时 | 1200 | 0 | 250 | 1 | 300 |
@@ -55,7 +57,7 @@ agentbox_endurance --strategy replace --seconds 72000 --period-ms 7300 \
 | `arm20h-snapshot` | 快照 | 20 小时 | 11500 | 4750 | 500 | 1000 | 300 |
 | `arm20h-replace` | 单次 | 20 小时 | 7500 | 7300 | 0 | 0 | 300 |
 
-`linux` 计划用于 x86_64 Linux KVM，`arm` 计划用于 AArch64 Linux KVM。单次租用时省略 `--max-resets`，其生效值固定为零。
+`ci45` 和 `linux` 计划用于 x86_64 Linux KVM，`arm` 计划用于 AArch64 Linux KVM。单次租用时 `--max-resets` 的生效值固定为零。45 秒短测与长时计划独立记录。[发布验收](../CONTRIBUTING.md#assemble-a-release)需要按架构选择计划，证据文件必须匹配实际的守护进程与 Guest。
 
 ```sh
 agentbox_endurance --strategy snapshot --seconds 1800 --max-resets 1 \
@@ -92,7 +94,7 @@ python3 tools/check_endurance.py measurements.jsonl --plan linux4h --strategy sn
   --daemon target/release/agentboxd --image-file .build/x86_64/digest
 ```
 
-[检查工具](../tools/check_endurance.py) 支持上表各计划和 `ci45` 短测。需要与实际策略和参数匹配。程序检查首尾记录、检查点顺序和间隔、强制隔离选项、轮换次数、交接数、时间和资源预算及清场条件。可选参数 `--daemon` 和 `--image-file` 对照实际可执行文件和 Guest 摘要文件。CI 同时核对两者。检查通过表示数据与计划一致，来源可信度取决于运行环境。仅凭汇总值无法还原每条 CPU 区间。负向测试使用[实测短样本](../tests/test_endurance_report.py)逐项更改单个字段，确认检查工具能拒绝不一致的数据。
+[检查工具](../tools/check_endurance.py) 支持上表各计划。需要与实际策略和参数匹配。程序检查首尾记录、检查点顺序和间隔、强制隔离选项、轮换次数、交接数、时间和资源预算及清场条件。可选参数 `--daemon` 和 `--image-file` 对照实际可执行文件和 Guest 摘要文件。CI 同时核对两者。检查通过表示数据与计划一致，来源可信度取决于运行环境。仅凭汇总值无法还原每条 CPU 区间。负向测试使用[实测短样本](../tests/test_endurance_report.py)逐项更改单个字段，确认检查工具能拒绝不一致的数据。
 
 ## 如何解读输出
 

@@ -12,6 +12,8 @@ Each Linux archive includes `release.json` with the exact commit, architecture, 
 
 Build the Guest locally. The [stock pins](../guest/digests.json) and [optional image pins](../guest/profiles.digests.json) cover separate images. Use Guest protocol 7 with the 1.1 daemon. An operator-built OCI application has its own identity. Keep an inventory of its inputs and expected policy.
 
+The optional `--evidence` check binds four short KVM measurements to the distribution. For each CPU architecture it verifies separate single-use and snapshot runs. The x86-64 `ci45` and AArch64 `arm45` plans require the same duration, sample floor, restart frequency, rotation policy and cleanup checks. Each plan rejects the other architecture. The verifier compares each measured executable, Guest and runtime version against the archive before generating a checksum manifest.
+
 ## What ran during development
 
 The following runs are checkpoints on the way to 1.1. See the release for results against the exact distributed executables.
@@ -25,6 +27,19 @@ The following runs are checkpoints on the way to 1.1. See the release for result
 | Apple silicon, QEMU HVF development mode | Interactive browser control and the reference BoxLite 0.17.4 workspace application | [Browser behavior](1.1.md#run-chromium-or-a-virtual-desktop) · [application comparison](1.1.md#reproduce-the-framework-comparison) |
 
 The Linux suites use short-lived credentials, service state and test data. The [main VM suite](../tests/run.py) starts 25 suites, each with its own service. Other checks use separate fixtures, including previous binaries, optional images and installed package environments. The [manual endurance workflow](endurance.md) is excluded from release acceptance.
+
+### Replay the short measurements
+
+The [four JSONL records](evidence/1.1-3d6b8d4/) come from candidate [3d6b8d4](https://github.com/aeilot/AgentBox/commit/3d6b8d4d92bddcdc12065f9039d8fb11bc767e22). They retain the measurements without terminal prefixes. The [x86-64 run](https://github.com/aeilot/AgentBox/actions/runs/51415900121/job/158871726361) used the native Linux build. The AArch64 run used the executable installed from the cross-compiled archive. A separate x86-64 cross-build of the same commit had a different executable digest. The release check rejected that substitution.
+
+| Architecture | Policy | Leases | Verified resets | Same-VM transfers across Groups | Unknown CPU intervals |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [x86-64](evidence/1.1-3d6b8d4/x86_64-replace.jsonl) | Single-use | 42 | 0 | 0 | 0 |
+| [x86-64](evidence/1.1-3d6b8d4/x86_64-snapshot.jsonl) | Snapshot | 54 | 42 | 39 | 0 |
+| [AArch64](evidence/1.1-3d6b8d4/aarch64-replace.jsonl) | Single-use | 120 | 0 | 0 | 0 |
+| [AArch64](evidence/1.1-3d6b8d4/aarch64-snapshot.jsonl) | Snapshot | 144 | 108 | 108 | 0 |
+
+Each run lasted at least 45 seconds. A returned VM counts as a same-VM transfer only after a new Group receives it. The two machines used different kernels and QEMU versions. Use the counts for reconciliation only. Replay these records offline with `python3 -m unittest discover -s tests -p test_endurance_report.py`. For new executables, collect fresh measurements using the [release procedure](../CONTRIBUTING.md#assemble-a-release).
 
 ## Check the workload boundary
 

@@ -26,6 +26,7 @@ class Plan:
 # Do not infer the requested duration, sample floor or rotation policy from the report.
 PLANS = {
     "ci45": Plan("x86_64", 45, 4, 0, 15, 4, 3),
+    "arm45": Plan("aarch64", 45, 4, 0, 15, 4, 3),
     "linux30m-snapshot": Plan("x86_64", 1800, 300, 0, 60, 50, 1, "snapshot"),
     "linux4h-rotation": Plan("x86_64", 14400, 1200, 0, 300, 250, 1, "snapshot"),
     "linux4h": Plan("x86_64", 14400, 1200, 0, 300, 250, 250),
@@ -241,6 +242,11 @@ def verify(events, plan, strategy):
     return report
 
 
+def verify_file(log, plan, strategy):
+    with log.open() as stream:
+        return verify([json.loads(line) for line in stream], plan, strategy)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
@@ -250,8 +256,7 @@ def main():
     parser.add_argument("--image-file", type=Path, help="check the measured image digest")
     args = parser.parse_args()
     try:
-        with args.log.open() as stream:
-            report = verify([json.loads(line) for line in stream], PLANS[args.plan], args.strategy)
+        report = verify_file(args.log, PLANS[args.plan], args.strategy)
         env = report["environment"]
         if args.daemon:
             digest = hashlib.sha256(args.daemon.read_bytes()).hexdigest()

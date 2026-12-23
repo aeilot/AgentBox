@@ -327,6 +327,7 @@ jobs:
                 --handoff-every 4 --max-resets 3 --progress-s 15 | tee "$RUNNER_TEMP/$mode.jsonl"
               python3 tools/check_endurance.py "$RUNNER_TEMP/$mode.jsonl" --plan ci45 \
                 --strategy "$mode" --daemon target/release/agentboxd --image-file .build/x86_64/digest
+              install -Dm644 "$RUNNER_TEMP/$mode.jsonl" "target/dist/evidence/x86_64-$mode.jsonl"
             done
           elif test "$GITHUB_EVENT_NAME" = push; then
             echo '::error::Main branch acceptance requires KVM. No hardware verification was performed.'

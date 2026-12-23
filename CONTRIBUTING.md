@@ -55,14 +55,42 @@ For AArch64, use the corresponding target, linker, C compiler and `--arch aarch6
 
 ## Assemble a release
 
-Use a clean checkout of the tested commit. Place only the two tested Linux archives, the wheel and the Node tarball in `.build/dist`. Build the latter with `npm pack --ignore-scripts --pack-destination .build/dist ./sdk/node` and exercise the [native clients](docs/bindings.md#run-the-external-programs). Compare the daemon hashes printed below with the files that passed the KVM checks. Keep the CI job links and the scope of testing in the release notes.
+Use a clean checkout of the tested commit. Place only the two tested Linux archives, the wheel and the Node tarball in `.build/dist`. Build the latter with `npm pack --ignore-scripts --pack-destination .build/dist ./sdk/node` and exercise the [native clients](docs/bindings.md#run-the-external-programs). Keep the CI job links and the scope of testing in the release notes.
+
+On each dedicated Linux KVM test host, extract the archive under `.build/unpacked` and build the matching primary Guest under `.build/$(uname -m)`. Follow the [real VM prerequisites](#exercise-real-vms). The snapshot run belongs on a single-trust test host only. The x86-64 CI artifact also includes its two checked files under `evidence/`.
 
 ```sh
-python3 tools/verify_release.py .build/dist --write-checksums
-python3 tools/verify_release.py .build/dist
+set -eu
+arch=$(uname -m)
+case "$arch" in
+  x86_64) plan=ci45 ;;
+  aarch64) plan=arm45 ;;
+  *) exit 1 ;;
+esac
+daemon="$PWD/.build/unpacked/agentbox-1.1.0-linux-$arch/agentboxd"
+mkdir -p .build/evidence
+for mode in replace snapshot; do
+  log=".build/evidence/$arch-$mode.jsonl"
+  sudo systemd-run --quiet --wait --collect --pipe --uid="$(id -u)" \
+    --property=SupplementaryGroups=kvm \
+    --property=Delegate=yes --property=DelegateSubgroup=control \
+    --working-directory="$PWD" /usr/bin/python3 -I deploy/delegated.py run \
+    /usr/bin/python3 -u tests/endurance.py \
+    --daemon "$daemon" --strategy "$mode" --seconds 45 --handoff-every 4 \
+    --max-resets 3 --progress-s 15 >"$log"
+  python3 tools/check_endurance.py "$log" --plan "$plan" --strategy "$mode" \
+    --daemon "$daemon" --image-file ".build/$arch/digest"
+done
 ```
 
-The first command creates `SHA256SUMS` once all four builds agree with the checkout. The second verifies the set, including the manifest. Repeat the second command on a fresh download of the five release assets, then compare its `SHA256SUMS` byte for byte with the original. The tool checks consistency of trusted builds. Verify the origin of the inputs separately.
+Collect the four JSONL files in `.build/evidence` outside the release assets. Use `--evidence` to check both strategies on both architectures against the packaged daemon SHA-256, Guest pin and runtime version before writing checksums.
+
+```sh
+python3 tools/verify_release.py .build/dist --evidence .build/evidence --write-checksums
+python3 tools/verify_release.py .build/dist --evidence .build/evidence
+```
+
+The first command creates `SHA256SUMS` once all four builds agree with the checkout and measurements. The second verifies the set, including the manifest. Repeat the second command on a fresh download of the five release assets, then compare its `SHA256SUMS` byte for byte with the original. For a download-only consistency check, omit `--evidence`. Verify the origin of the inputs separately. The measurements are short tests. Only an explicit operator decision should start an extended qualification run.
 
 ## Before submitting
 

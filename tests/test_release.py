@@ -153,6 +153,55 @@ class Release(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checksums"):
             release.verify(self.folder, VERSION, COMMIT, write=False)
 
+    def test_pool_reports_must_match_both_archived_binaries(self):
+        with tempfile.TemporaryDirectory() as temp:
+            evidence = Path(temp)
+
+            def check():
+                release.verify(self.folder, VERSION, COMMIT, write=True, evidence=evidence)
+
+            # Synthetic package identities over the sample counters, for verifier tests only.
+            for arch in release.MACHINES:
+                name = f"agentbox-{VERSION}-linux-{arch}"
+                with tarfile.open(self.folder / f"{name}.tar.gz") as archive:
+                    meta = json.load(archive.extractfile(f"{name}/release.json"))
+                for strategy in ("replace", "snapshot"):
+                    fixture = ROOT / "tests/fixtures" / f"ci45-{strategy}.jsonl"
+                    events = [json.loads(line) for line in fixture.read_text().splitlines()]
+                    for event in (events[0], events[-1]):
+                        event["environment"].update(
+                            arch=arch,
+                            runtime_version=VERSION,
+                            image=meta["image_digest"],
+                            daemon_sha256=meta["daemon_sha256"],
+                        )
+                    file = evidence / f"{arch}-{strategy}.jsonl"
+                    file.write_text("".join(json.dumps(row) + "\n" for row in events))
+            target = evidence / "aarch64-snapshot.jsonl"
+            original = target.read_text()
+            target.unlink()
+            with self.assertRaisesRegex(ValueError, "missing evidence"):
+                check()
+            for field, replacement in (
+                ("daemon_sha256", "b" * 64),
+                ("image", "sha256:" + "0" * 64),
+                ("runtime_version", "0.0.0"),
+                ("arch", "x86_64"),
+            ):
+                rows = [json.loads(line) for line in original.splitlines()]
+                for row in (rows[0], rows[-1]):
+                    row["environment"][field] = replacement
+                target.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                with (
+                    self.subTest(field=field),
+                    self.assertRaisesRegex(ValueError, "invalid evidence"),
+                ):
+                    check()
+                self.assertFalse(self.sums.exists())
+            target.write_text(original)
+            check()
+            self.assertTrue(self.sums.exists())
+
     def test_refuse_mixed_commits_and_wrong_architecture(self):
         self.make_host("aarch64", commit="b" * 40)
         with self.assertRaisesRegex(ValueError, "commit"):
