@@ -40,7 +40,9 @@ impl Runtime {
             if let Some(cached) = key.resumable(db)? {
                 return Ok((Some(cached), None));
             }
-            let target = store::stop_target(db, owner, gid, agent)?;
+            store::group(db, owner, gid, false)?;
+            let lease = crate::session::resolve(db, gid, agent)?;
+            let target = store::stop_target(db, owner, gid, &lease)?;
             if let Some(s) = &target {
                 store::draining(db, s)?;
                 return Ok((None, Some(store::slot(db, &s.id)?)));
@@ -50,6 +52,10 @@ impl Runtime {
         if let Some(cached) = cached {
             return Ok(cached);
         }
+        let lease = slot
+            .as_ref()
+            .and_then(|s| s.agent.clone())
+            .unwrap_or_else(|| agent.to_owned());
         if let Some(slot) = slot {
             self.release(slot);
         }
@@ -60,7 +66,7 @@ impl Runtime {
                 }
                 let charged = db.query_row(
                     "SELECT EXISTS(SELECT 1 FROM slots WHERE charged_to=? AND agent=?)",
-                    [gid, agent],
+                    [gid, &lease],
                     |r| r.get::<_, bool>(0),
                 )?;
                 if charged {
@@ -156,7 +162,7 @@ impl Runtime {
                     && !db.read(store::pool_gate)?.blocked;
                 Response::Ok(json!({
                     "version": wire::VERSION,
-                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1, "profiles": 1},
+                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1, "profiles": 1, "retained_sessions": 1},
                     "workspace_limits": {"tree_bytes":agentbox::tree::MAX_TREE, "chunk_bytes":wire::MAX_ARTIFACT},
                     "runtime_version": env!("CARGO_PKG_VERSION"),
                     "artifact_limits": {
@@ -223,6 +229,7 @@ impl Runtime {
                     key,
                     names: &names,
                     machine: self.cfg.catalog.select(&profile)?,
+                    retention: None,
                     pooled: profile.reuse != Reuse::None,
                     warm,
                     lease_s,
@@ -276,7 +283,8 @@ impl Runtime {
                 let execution = wire::id();
                 let s = db.write(|db| {
                     store::group(db, owner, &group, true)?;
-                    let slot = store::current(db, &group, &agent)?;
+                    let lease = crate::session::resolve(db, &group, &agent)?;
+                    let slot = store::current(db, &group, &lease)?;
                     if !context.is_empty() && self.cfg.catalog.for_slot(&slot).is_none() {
                         return Err(Error::new(
                             "Unsupported",
@@ -295,7 +303,7 @@ impl Runtime {
                     store::audit(
                         db,
                         "exec",
-                        json!({"agent":agent,"execution":execution,"group":group}),
+                        json!({"agent":lease,"execution":execution,"group":group}),
                     )?;
                     Ok(slot)
                 })?;

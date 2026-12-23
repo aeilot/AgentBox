@@ -39,6 +39,19 @@ pub struct Agent {
     group: Group,
 }
 
+#[derive(Clone)]
+pub struct Session {
+    pub agent: Agent,
+    pub resumed: bool,
+    pub idle_s: u32,
+}
+
+impl Session {
+    pub async fn park(&self, key: &str) -> Result<i64> {
+        self.agent.park(key).await
+    }
+}
+
 pub struct Execution {
     input: ExecutionInput,
     output: ExecutionOutput,
@@ -253,6 +266,40 @@ impl Group {
             .pop()
             .ok_or_else(Error::unknown)
     }
+    pub async fn open_session(
+        &self,
+        thread: &str,
+        profile: Profile,
+        lease_s: u32,
+        idle_s: u32,
+        require_existing: bool,
+        key: &str,
+    ) -> Result<Session> {
+        self.client.require("retained_sessions").await?;
+        let command = crate::protocol::SessionCommand::OpenSession {
+            group: self.id.clone(),
+            thread: thread.into(),
+            profile,
+            lease_s,
+            idle_s,
+            timeout_s: 60,
+            require_existing,
+        };
+        let (result, _) = timeout(
+            Duration::from_secs(90),
+            self.client.begin(command, Some(key.into())),
+        )
+        .await
+        .map_err(|_| Error::unknown())??;
+        Ok(Session {
+            agent: self.handles(&result)?.pop().ok_or_else(Error::unknown)?,
+            resumed: result["resumed"].as_bool().ok_or_else(Error::unknown)?,
+            idle_s: result["idle_s"]
+                .as_u64()
+                .and_then(|v| v.try_into().ok())
+                .ok_or_else(Error::unknown)?,
+        })
+    }
     fn handles(&self, result: &Value) -> Result<Vec<Agent>> {
         result["agents"]
             .as_array()
@@ -369,6 +416,22 @@ impl Group {
 }
 
 impl Agent {
+    pub async fn park(&self, key: &str) -> Result<i64> {
+        self.group.client.require("retained_sessions").await?;
+        let command = crate::protocol::SessionCommand::ParkSession {
+            group: self.group.id.clone(),
+            agent: self.id.clone(),
+        };
+        let (reply, _) = timeout(
+            Duration::from_secs(30),
+            self.group.client.begin(command, Some(key.into())),
+        )
+        .await
+        .map_err(|_| Error::unknown())??;
+        reply["retained_until_ms"]
+            .as_i64()
+            .ok_or_else(Error::unknown)
+    }
     /// Read a validated guest tree without interpreting its names on the host.
     pub async fn export_tree(&self, source: &str, key: &str) -> Result<crate::FileTree> {
         let bytes = self.transfer("pack", source, None, key).await?;

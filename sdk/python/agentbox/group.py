@@ -228,6 +228,33 @@ class Group:
     async def spawn(self, name: str, **kwargs) -> "Agent":
         return (await self.spawn_many([name], **kwargs))[0]
 
+    async def open_session(
+        self,
+        thread: str,
+        *,
+        lease_s: int = 900,
+        idle_s: int = 120,
+        timeout_s: int = 60,
+        require_existing: bool = False,
+        request_id: str | None = None,
+        **spec,
+    ) -> "Session":
+        """Check out a private thread VM. Resuming never extends its hard deadline."""
+        require_capability(await self._client.info(), "retained_sessions")
+        result = await self._request(
+            "open_session",
+            thread=thread,
+            profile=profile(**spec),
+            lease_s=lease_s,
+            idle_s=idle_s,
+            timeout_s=timeout_s,
+            require_existing=require_existing,
+            request_id=request_id,
+        )
+        a = result["agents"][0]
+        agent = Agent(self, a["id"], a["name"], a["expires_ms"], a["batch"])
+        return Session(agent, result["resumed"], result["idle_s"])
+
     @asynccontextmanager
     async def lease(self, name: str, **kwargs) -> AsyncIterator["Agent"]:
         """Stop a single Agent on scope exit and wait for its final receipt."""
@@ -364,3 +391,22 @@ class Agent:
 
     async def stop(self, *, request_id=None) -> None:
         await self.group._request("stop", agent=self.id, request_id=request_id)
+
+    async def park(self, *, request_id=None) -> int:
+        """Fence this session handle while retaining the charged private VM."""
+        require_capability(await self.group._client.info(), "retained_sessions")
+        result = await self.group._request("park_session", agent=self.id, request_id=request_id)
+        return result["retained_until_ms"]
+
+
+@dataclass(frozen=True)
+class Session:
+    agent: Agent
+    resumed: bool
+    idle_s: int
+
+    async def park(self, *, request_id=None) -> int:
+        return await self.agent.park(request_id=request_id)
+
+    async def stop(self, *, request_id=None) -> None:
+        await self.agent.stop(request_id=request_id)

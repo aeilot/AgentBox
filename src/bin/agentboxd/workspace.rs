@@ -215,7 +215,8 @@ fn change(
     let conflict = || Error::conflict("workspace version or writer changed");
     match action {
         Action::Acquire { agent } => {
-            authorize(agent)?;
+            let agent = crate::session::resolve(db, gid, agent)?;
+            authorize(&agent)?;
             ensure!(
                 current["busy"] == false,
                 Error::new("Busy", "workspace already has a writer")

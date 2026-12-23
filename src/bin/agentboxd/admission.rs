@@ -119,6 +119,7 @@ pub struct Batch<'a> {
     pub key: &'a Key,
     pub names: &'a [String],
     pub machine: &'a Machine,
+    pub retention: Option<crate::session::Intent<'a>>,
     pub pooled: bool,
     pub warm: Warm,
     pub timeout_s: u32,
@@ -195,6 +196,7 @@ impl Runtime {
         slots: &[Slot],
         machine: &Machine,
         missing: usize,
+        demand: bool,
         candidate: impl Fn(&Slot) -> bool,
     ) -> Result<()> {
         let mut used = projected(slots, now_ms());
@@ -205,6 +207,18 @@ impl Runtime {
             }
             evict.push(s);
             used.subtract(s);
+        }
+        let parked = if demand && self.cfg.free(machine, used) < missing {
+            crate::session::parked(db)?
+        } else {
+            vec![]
+        };
+        for s in &parked {
+            if self.cfg.free(machine, used) >= missing {
+                break;
+            }
+            used.subtract(s);
+            evict.push(s);
         }
         // If active leases prevent admission, keep useful warm inventory.
         if self.cfg.free(machine, used) >= missing {
@@ -247,7 +261,7 @@ impl Runtime {
             // A timed-out private request can leave an unleased VM behind.
             // Once private waiters have gone, reclaim only the shortfall.
             if missing > free {
-                self.make_room(db, &slots, machine, missing, |s| !s.pooled)?;
+                self.make_room(db, &slots, machine, missing, false, |s| !s.pooled)?;
             }
             let starting = slots.iter().filter(|s| s.state == "preparing").count();
             need = need.min(3_usize.saturating_sub(starting));
@@ -327,6 +341,62 @@ impl Runtime {
         Ok(())
     }
 
+    fn group_room(&self, db: &rusqlite::Connection, b: &Batch<'_>, evict: bool) -> Result<bool> {
+        let error = match store::check_budget(
+            db,
+            b.owner,
+            b.group,
+            b.names,
+            b.machine.slot_mib,
+            b.machine.image.vcpus,
+        ) {
+            Ok(()) => return Ok(true),
+            Err(e)
+                if e.downcast_ref::<Error>()
+                    .is_some_and(|e| e.code == "CapacityExceeded") =>
+            {
+                e
+            }
+            Err(e) => return Err(e),
+        };
+        let g = store::group(db, b.owner, b.group, true)?;
+        let required = b.names.len() as u64;
+        let mut allocated = store::usage(db, b.group)?;
+        let fits = |(cpu, mib): (u64, u64)| {
+            cpu + required * u64::from(b.machine.image.vcpus) <= g["cpu"].as_u64().unwrap()
+                && mib + required * b.machine.slot_mib <= g["memory_mib"].as_u64().unwrap()
+        };
+        for slot in store::slots(db)?.iter().filter(|s| {
+            s.group.as_deref() == Some(b.group)
+                && s.state == "retiring"
+                && now_ms().saturating_sub(s.changed_ms) < 5000
+        }) {
+            allocated.0 -= u64::from(slot.vcpus);
+            allocated.1 -= slot.reserved_mib;
+        }
+        let mut candidates = Vec::new();
+        for slot in crate::session::parked(db)?
+            .into_iter()
+            .filter(|s| s.group.as_deref() == Some(b.group))
+        {
+            if fits(allocated) {
+                break;
+            }
+            allocated.0 -= u64::from(slot.vcpus);
+            allocated.1 -= slot.reserved_mib;
+            candidates.push(slot.id);
+        }
+        if !fits(allocated) {
+            return Err(error);
+        }
+        if evict {
+            for sid in candidates {
+                store::retire(db, &sid)?;
+            }
+        }
+        Ok(false)
+    }
+
     fn choose(&self, b: &Batch<'_>, ticket: &Waiting<'_>, epoch: u64) -> Result<Decision> {
         if self.cfg.storage_pressure()? {
             return Err(Error::new("StoragePressure", "host storage below watermark").into());
@@ -336,14 +406,9 @@ impl Runtime {
                 return Err(Error::denied().into());
             }
             let count = b.names.len();
-            store::check_budget(
-                db,
-                b.owner,
-                b.group,
-                b.names,
-                b.machine.slot_mib,
-                b.machine.image.vcpus,
-            )?;
+            if !self.group_room(db, b, true)? {
+                return Ok(Decision::Wait);
+            }
             let g = store::group(db, b.owner, b.group, true)?;
             let active = store::usage(db, b.group)?.0;
             if active
@@ -406,7 +471,7 @@ impl Runtime {
             let missing = count.saturating_sub(ready.len() + upcoming);
             let free = self.cfg.free(b.machine, used);
             if missing > free {
-                self.make_room(db, &slots, b.machine, missing, |s| !matching(&s))?;
+                self.make_room(db, &slots, b.machine, missing, true, |s| !matching(&s))?;
                 return Ok(Decision::Wait);
             }
             if missing == 0 {
@@ -465,7 +530,12 @@ impl Runtime {
                 store::pool_epoch(db)?;
             }
             ensure!(expires > now_ms(), "expired before commit");
-            store::activate(db, b.key, b.group, bindings, expires)
+            let reply = store::activate(db, b.key, b.group, bindings, expires)?;
+            if let Some(intent) = &b.retention {
+                ensure!(bindings.len() == 1 && !b.pooled, "invalid retained lease");
+                intent.register(db, b.group, &bindings[0].agent)?;
+            }
+            Ok(reply)
         })
     }
     async fn wait_for_batch(self: &Arc<Self>, b: &Batch<'_>, epoch: u64) -> Result<Response> {
@@ -534,14 +604,7 @@ impl Runtime {
             if let Some(cached) = b.key.cached(db)? {
                 return Ok(Some(cached));
             }
-            store::check_budget(
-                db,
-                b.owner,
-                b.group,
-                b.names,
-                b.machine.slot_mib,
-                b.machine.image.vcpus,
-            )?;
+            self.group_room(db, &b, false)?;
             if b.pooled {
                 epoch = store::pool_epoch(db)?;
             }

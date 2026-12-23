@@ -40,6 +40,11 @@ pub enum Control {
         until_ms: i64,
         credential: [u8; 32],
     },
+    Rotate {
+        lease: String,
+        previous: String,
+        next: String,
+    },
     Run {
         lease: String,
         argv: Vec<String>,
@@ -64,6 +69,8 @@ pub struct Status {
     pub shim_pid: u32,
     pub until_ms: Option<i64>,
     pub lease: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
     pub proof: Proof,
 }
 
@@ -176,6 +183,7 @@ struct Worker {
     guard: crate::guard::Guard,
     phase: &'static str,
     lease: Option<String>,
+    handle: Option<String>,
     cutoff: Instant,
     wall_deadline: Option<i64>,
     session: Option<Session>,
@@ -219,11 +227,14 @@ impl Worker {
             shim_pid: std::process::id(),
             until_ms: self.wall_deadline,
             lease: self.lease.clone(),
+            handle: self.handle.clone(),
             proof: self.vm.proof.clone(),
         }
     }
     fn active(&self, lease: &str) -> bool {
-        self.lease.as_deref() == Some(lease) && self.phase == "leased" && !self.expired()
+        self.handle.as_deref().or(self.lease.as_deref()) == Some(lease)
+            && self.phase == "leased"
+            && !self.expired()
     }
     fn expired(&self) -> bool {
         Instant::now() >= self.cutoff || self.wall_deadline.is_some_and(|d| super::now_ms() >= d)
@@ -266,6 +277,17 @@ impl Worker {
                     .await?;
                 self.vm.resume().await?;
                 self.phase = "leased";
+            }
+            Control::Rotate {
+                lease,
+                previous,
+                next,
+            } if !self.boot.pooled
+                && self.lease.as_ref() == Some(&lease)
+                && self.active(&previous)
+                && self.session.is_none() =>
+            {
+                self.handle = Some(next);
             }
             Control::Run {
                 lease,
@@ -340,6 +362,7 @@ impl Worker {
             {
                 self.vm.reset(progress).await?;
                 self.lease = None;
+                self.handle = None;
                 self.phase = "ready";
                 self.cutoff = Instant::now() + Duration::from_secs(self.boot.idle_s as u64);
             }
@@ -549,6 +572,7 @@ pub async fn serve(boot: Boot) -> Result<()> {
         cutoff: Instant::now() + Duration::from_secs(boot.idle_s as u64),
         phase: "ready",
         lease: None,
+        handle: None,
         wall_deadline: None,
         session: None,
         boot,

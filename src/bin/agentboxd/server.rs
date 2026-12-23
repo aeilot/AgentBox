@@ -31,6 +31,7 @@ enum Incoming {
     Basic(Command),
     Extended(ExtendedCommand),
     Group(GroupCommand),
+    Session(agentbox::protocol::SessionCommand),
 }
 
 pub fn failure(error: anyhow::Error) -> Response {
@@ -64,6 +65,18 @@ async fn serve_connection(
         );
         let (command, context) = match request.command {
             Incoming::Basic(command) => (command, ExecOptions::default()),
+            Incoming::Session(command) => {
+                let _permit = waits.try_acquire().map_err(|_| Error::capacity())?;
+                return runtime
+                    .session_command(
+                        &who,
+                        &request.token,
+                        &command,
+                        request.id.as_deref().unwrap_or_default(),
+                    )
+                    .await
+                    .map(Some);
+            }
             Incoming::Extended(ExtendedCommand::Exec {
                 group,
                 agent,

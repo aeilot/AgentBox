@@ -34,6 +34,8 @@ class Slot:
     limit: int
     vcpus: int = 1
     policy: str | None = None
+    retained: bool = False
+    parked: bool = False
     state: str = "preparing"
     proof: dict | None = None
     agent: str | None = None
@@ -206,6 +208,26 @@ class Replay:
             self.reserve(data)
         elif kind == "leased":
             self.activate(data)
+        elif kind in {"session_open", "session_resume", "session_park"}:
+            matches = [
+                s
+                for s in self.live.values()
+                if s.state == "leased" and s.agent == data["agent"] and s.group == data["group"]
+            ]
+            require(
+                len(matches) == 1 and not matches[0].pooled,
+                "retention requires an exclusive private lease",
+            )
+            session = matches[0]
+            if kind == "session_open":
+                require(not session.retained and 1 <= data["idle_s"] <= 3600, "invalid retention")
+                session.retained = True
+            elif kind == "session_park":
+                require(session.retained and not session.parked, "invalid park")
+                session.parked = True
+            else:
+                require(session.parked, "resume without park")
+                session.parked = False
         elif kind in {"exec", "workspace"}:
             if kind == "workspace":
                 gid = data["group"]
@@ -218,7 +240,10 @@ class Replay:
                     return
             require(
                 any(
-                    s.state == "leased" and s.agent == data["agent"] and s.group == data["group"]
+                    s.state == "leased"
+                    and not s.parked
+                    and s.agent == data["agent"]
+                    and s.group == data["group"]
                     for s in self.live.values()
                 ),
                 "execution outside lease",
@@ -324,6 +349,20 @@ class Replay:
                 s.cpu == row["cpu_start" if s.group else "pool_start"], "open CPU interval mismatch"
             )
         require(len(self.live) == slots, "missing reservation")
+        retained = {
+            s.agent: (s.group, s.parked)
+            for s in self.live.values()
+            if s.state == "leased" and s.retained
+        }
+        actual = {}
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='retained'"
+        ).fetchone():
+            actual = {
+                r["agent"]: (r["gid"], r["parked_ms"] is not None)
+                for r in db.execute("SELECT * FROM retained")
+            }
+        require(actual == retained, "retained inventory mismatch")
         staged = 0
         if db.execute("PRAGMA user_version").fetchone()[0] >= 4:
             observed = {}

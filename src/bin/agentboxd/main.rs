@@ -12,6 +12,7 @@ mod linux;
 mod metrics;
 mod runtime;
 mod server;
+mod session;
 mod shim;
 mod stats;
 mod store;

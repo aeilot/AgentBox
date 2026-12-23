@@ -47,6 +47,23 @@ CREATE TABLE IF NOT EXISTS agents (
     closed_ms INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS by_batch ON agents(gid, batch);
+-- Retention is a charged private lease. The public handle changes on each
+-- handoff while the shim and accounting retain the original Agent identity.
+CREATE TABLE IF NOT EXISTS retained (
+    gid TEXT NOT NULL REFERENCES groups(id),
+    thread_key TEXT NOT NULL,
+    agent TEXT UNIQUE NOT NULL REFERENCES agents(id),
+    handle TEXT UNIQUE NOT NULL,
+    idle_s INTEGER NOT NULL CHECK(idle_s BETWEEN 1 AND 3600),
+    parked_ms INTEGER,
+    switching_ms INTEGER,
+    PRIMARY KEY(gid, thread_key),
+    CHECK(parked_ms IS NULL OR switching_ms IS NULL)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS forget_retained AFTER UPDATE OF phase ON agents
+WHEN NEW.phase <> 'leased' BEGIN
+    DELETE FROM retained WHERE agent=OLD.id;
+END;
 CREATE UNIQUE INDEX IF NOT EXISTS live_name ON agents(gid,name)
     WHERE phase IN ('binding','leased','draining');
 -- A durable workspace is optional. Its write fence belongs to one live lease.

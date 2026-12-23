@@ -3,7 +3,7 @@ pub mod client;
 pub mod protocol;
 pub mod tree;
 pub use client::{
-    Agent, Artifact, Client, Completed, Execution, ExecutionInput, ExecutionOutput, Group,
+    Agent, Artifact, Client, Completed, Execution, ExecutionInput, ExecutionOutput, Group, Session,
     Workspace, WorkspaceInfo,
 };
 pub use protocol::{Error, ExecOptions, Profile, Result, Reuse, Warm, id as request_id};

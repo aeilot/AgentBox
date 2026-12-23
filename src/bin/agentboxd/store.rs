@@ -20,6 +20,10 @@ pub struct Key {
 }
 
 impl Key {
+    pub fn admission(mut self) -> Self {
+        self.admitting = true;
+        self
+    }
     pub fn group(
         owner: &str,
         gid: &str,
@@ -325,7 +329,10 @@ pub fn groups(db: &Connection, owner: &str) -> Result<Value> {
 }
 pub fn agents(db: &Connection, gid: &str) -> Result<Value> {
     let mut stmt = db.prepare(
-        "SELECT id,name,phase,expires_ms,batch FROM agents WHERE gid=? AND phase='leased' ORDER BY rowid",
+        "SELECT coalesce(r.handle,a.id),a.name,a.phase,a.expires_ms,a.batch
+         FROM agents a LEFT JOIN retained r ON r.agent=a.id
+         WHERE a.gid=? AND a.phase='leased' AND r.parked_ms IS NULL
+           AND r.switching_ms IS NULL ORDER BY a.rowid",
     )?;
     let rows:Vec<Value>=stmt.query_map([gid],|row|Ok(json!({"id":row.get::<_,String>(0)?,
         "name":row.get::<_,String>(1)?,"phase":row.get::<_,String>(2)?,"expires_ms":row.get::<_,i64>(3)?,"batch":row.get::<_,String>(4)?})))?

@@ -170,7 +170,7 @@ pub fn request(
     }
     Ok(())
 }
-fn validate_profile(
+pub fn validate_profile(
     cfg: &Config,
     identity: &Identity,
     profile: &wire::Profile,

@@ -54,6 +54,11 @@ impl Runtime {
         }
         let (assigned, reserved) = store::usage(db, gid)?;
         let (objects, storage) = crate::artifacts::usage(db, gid)?;
+        let parked: u64 = db.query_row(
+            "SELECT count(*) FROM retained WHERE gid=? AND parked_ms IS NOT NULL",
+            [gid],
+            |r| r.get(0),
+        )?;
         let resetting: u64 = db.query_row(
             "SELECT count(*) FROM agents WHERE gid=? AND phase='resetting'",
             [gid],
@@ -64,7 +69,7 @@ impl Runtime {
                 "memory_current_bytes":memory_complete.then_some(bytes),
                 "memory_peak_sampled_bytes":enforced.then_some(peak),"reserved_bytes":reserved*1048576,
                 "storage_bytes":storage,"artifact_count":objects,"complete":complete && memory_complete},
-            "leases":{"binding":binding,"leased":leased,"draining":draining,"resetting":resetting},
+            "leases":{"binding":binding,"parked":parked,"leased":leased,"draining":draining,"resetting":resetting},
             "allocated_cpu":assigned,"frozen_cpu":store::freezing(db,gid)?,
         }))
     }

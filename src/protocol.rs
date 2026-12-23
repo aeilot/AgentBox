@@ -187,6 +187,25 @@ pub enum ExtendedCommand {
     },
 }
 
+/// Private, principal-scoped VM retention. The original lease deadline never moves.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SessionCommand {
+    OpenSession {
+        group: String,
+        thread: String,
+        profile: Profile,
+        lease_s: u32,
+        idle_s: u32,
+        timeout_s: u32,
+        require_existing: bool,
+    },
+    ParkSession {
+        group: String,
+        agent: String,
+    },
+}
+
 /// Additional Group operations share request identity with v1 Group mutations.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]

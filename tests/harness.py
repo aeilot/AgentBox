@@ -15,9 +15,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SDK = ROOT / "sdk/python"
 sys.path.insert(0, str(SDK))
-from agentbox import AgentBoxError, Client, Group  # noqa: E402
+from agentbox import AgentBoxError, Client, Group, Workspace  # noqa: E402
 
-__all__ = ["AgentBoxError", "Client", "Group", "Host", "ROOT", "options"]
+__all__ = ["AgentBoxError", "Client", "Group", "Host", "ROOT", "Workspace", "options"]
 
 
 def options(extend=None):
