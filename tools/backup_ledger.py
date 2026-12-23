@@ -37,7 +37,7 @@ def sync_directory(path):
 def check(db):
     db.execute("PRAGMA trusted_schema=OFF")
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    require(version in (2, 3, 4, 5, 6), "expected AgentBox schema 2 through 6")
+    require(version in (2, 3, 4, 5, 6, 7), "expected AgentBox schema 2 through 7")
     require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "integrity check failed")
     require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "foreign key check failed")
     require(db.execute("SELECT 1 FROM slots LIMIT 1").fetchone() is None, "drain all slots first")
@@ -75,6 +75,32 @@ def check(db):
                 total += len(block)
                 hasher.update(block)
             require(total == size and hasher.hexdigest() == digest, "workspace digest mismatch")
+    if version >= 7:
+        total = db.execute("SELECT bytes FROM volume_usage WHERE singleton=1").fetchone()
+        actual, orphan = db.execute(
+            "SELECT coalesce(sum(length(body)),0),count(*) FILTER (WHERE NOT EXISTS("
+            "SELECT 1 FROM volume_chunks c WHERE c.gid=b.gid AND c.hash=b.hash)) FROM volume_blocks b"
+        ).fetchone()
+        require(not orphan and total and actual == total[0], "volume block accounting mismatch")
+        for gid, volume, size, digest, state in db.execute(
+            "SELECT v.gid,v.id,v.bytes,v.sha256,g.state FROM volumes v JOIN groups g ON v.gid=g.id"
+        ):
+            require(state == "open", "orphan volume")
+            pos, hasher = 0, hashlib.sha256()
+            for offset, key, body in db.execute(
+                "SELECT offset,c.hash,b.body FROM volume_chunks c JOIN volume_blocks b "
+                "ON b.gid=c.gid AND b.hash=c.hash WHERE c.gid=? AND c.volume=? ORDER BY offset",
+                (gid, volume),
+            ):
+                require(
+                    offset == pos and len(body) == min(128 << 10, size - pos), "volume chunk order"
+                )
+                require(hashlib.sha256(body).hexdigest() == key, "volume block digest")
+                hasher.update(body)
+                pos += len(body)
+            require(
+                pos == size and (not size or hasher.hexdigest() == digest), "volume digest mismatch"
+            )
     return version
 
 

@@ -17,6 +17,7 @@ def main():
         "files",
         "workspaces",
         "archives",
+        "volumes",
         "profiles",
         "resources",
         "oci",

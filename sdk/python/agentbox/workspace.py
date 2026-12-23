@@ -18,7 +18,7 @@ CHUNK = 128 << 10
 PROJECT = "/workspace/project"
 
 
-async def download(group: Group, metadata: dict) -> bytes:
+async def download(group: Group, metadata: dict, *, volume: str | None = None) -> bytes:
     size = metadata["bytes"]
     if size == 0:
         raise AgentBoxError("NotFound", "workspace has no saved version")
@@ -26,7 +26,12 @@ async def download(group: Group, metadata: dict) -> bytes:
         raise AgentBoxError("InvalidData", "invalid workspace size")
     data = bytearray()
     while len(data) < size:
-        part = await group._workspace("read", version=metadata["version"], offset=len(data))
+        if volume is None:
+            part = await group._workspace("read", version=metadata["version"], offset=len(data))
+        else:
+            part = await group._volume(
+                "read", volume=volume, version=metadata["version"], offset=len(data)
+            )
         block = base64.b64decode(part["data"], validate=True)
         if len(block) != min(CHUNK, size - len(data)):
             raise AgentBoxError("InvalidData", "invalid workspace chunk")

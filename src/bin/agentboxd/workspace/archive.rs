@@ -71,8 +71,42 @@ fn publish(db: &Connection, group: &str, source: Option<(&str, u64)>) -> Result<
     Ok(current)
 }
 
+/// Called only after validation, authorization and acquiring a bounded import permit.
+pub(crate) async fn receive_project(
+    socket: &mut UnixStream,
+    bytes: usize,
+    sha256: &str,
+) -> Result<Vec<u8>> {
+    ensure!(
+        (1..=tree::MAX_TREE).contains(&bytes),
+        Error::invalid("invalid archive size")
+    );
+    let mut data = vec![0; bytes];
+    timeout(Duration::from_secs(30), async {
+        send(socket, &Response::Ok(json!({"ready":bytes}))).await?;
+        socket
+            .read_exact(&mut data)
+            .await
+            .map_err(|_| Error::invalid("short archive"))?;
+        ensure!(
+            socket.read(&mut [0u8; 1]).await? == 0,
+            Error::invalid("unexpected archive suffix")
+        );
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .map_err(|_| Error::invalid("archive transfer timeout"))??;
+    let digest = sha256.to_owned();
+    let data = tokio::task::spawn_blocking(move || {
+        validate_project(&data, &digest)?;
+        Ok::<_, anyhow::Error>(data)
+    })
+    .await??;
+    Ok(data)
+}
+
 impl Runtime {
-    fn check_archive_space(&self) -> Result<()> {
+    pub(crate) fn check_archive_space(&self) -> Result<()> {
         ensure!(
             !self.cfg.storage_pressure()?,
             Error::new("StoragePressure", "host storage below watermark")
@@ -156,27 +190,7 @@ impl Runtime {
                 }
                 self.check_archive_space()?;
                 let _permit = self.imports.try_acquire().map_err(|_| Error::capacity())?;
-                let mut data = vec![0; *bytes];
-                timeout(Duration::from_secs(30), async {
-                    send(socket, &Response::Ok(json!({"ready":bytes}))).await?;
-                    socket
-                        .read_exact(&mut data)
-                        .await
-                        .map_err(|_| Error::invalid("short archive"))?;
-                    ensure!(
-                        socket.read(&mut [0u8; 1]).await? == 0,
-                        Error::invalid("unexpected archive suffix")
-                    );
-                    Ok::<_, anyhow::Error>(())
-                })
-                .await
-                .map_err(|_| Error::invalid("archive transfer timeout"))??;
-                let digest = sha256.clone();
-                let data = tokio::task::spawn_blocking(move || {
-                    validate_project(&data, &digest)?;
-                    Ok::<_, anyhow::Error>(data)
-                })
-                .await??;
+                let data = receive_project(socket, *bytes, sha256).await?;
                 ensure!(
                     config::authenticate(&self.cfg.state, token)?.principal == *owner,
                     Error::denied()

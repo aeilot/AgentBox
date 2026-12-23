@@ -104,7 +104,7 @@ impl Runtime {
                     .and_then(|slot| self.cfg.catalog.for_slot(slot));
                 a["isolation"] = json!(machine.map_or("microvm", |m| m.isolation()));
             }
-            Ok(json!({"config":config,"workspace":crate::workspace::info(db,gid)?,"usage":sample["usage"],"leases":sample["leases"],"agents":agents["agents"]}))
+            Ok(json!({"config":config,"workspace":crate::workspace::info(db,gid)?,"volumes":crate::volume::usage(db,gid)?,"usage":sample["usage"],"leases":sample["leases"],"agents":agents["agents"]}))
         })
     }
 }

@@ -368,6 +368,46 @@ pub enum JobInput {
 /// Additional Group operations share request identity with v1 Group mutations.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VolumeCommand {
+    Volume { group: String, action: VolumeAction },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VolumeAction {
+    List,
+    Info {
+        volume: String,
+    },
+    Create {
+        name: String,
+    },
+    Fork {
+        volume: String,
+        version: u64,
+        name: String,
+        sealed: bool,
+    },
+    Delete {
+        volume: String,
+        version: u64,
+    },
+    Read {
+        volume: String,
+        version: u64,
+        offset: usize,
+    },
+    Publish {
+        volume: String,
+        version: u64,
+        bytes: usize,
+        sha256: String,
+        agent: Option<String>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GroupCommand {
     Workspace {
         group: String,

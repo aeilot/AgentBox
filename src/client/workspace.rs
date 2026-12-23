@@ -59,21 +59,30 @@ impl Group {
         version: u64,
         key: &str,
     ) -> Result<WorkspaceInfo> {
-        use tokio::io::AsyncWriteExt;
         self.client.require("workspace_archive").await?;
+        let request = ArchiveCommand::ImportWorkspace {
+            group: self.id.clone(),
+            version,
+            bytes: tree.as_bytes().len(),
+            sha256: tree.digest(),
+        };
+        metadata(self.upload_archive(tree, version, key, request).await?)
+    }
+
+    pub(super) async fn upload_archive(
+        &self,
+        tree: &FileTree,
+        version: u64,
+        key: &str,
+        request: impl serde::Serialize,
+    ) -> Result<Value> {
+        use tokio::io::AsyncWriteExt;
         if tree.entries()?[0].kind != crate::tree::Kind::Directory || version >= i64::MAX as u64 {
             return Err(Error::invalid(
                 "expected a directory and a valid destination version",
             ));
         }
         let bytes = tree.as_bytes().len();
-        let sha256 = tree.digest();
-        let request = ArchiveCommand::ImportWorkspace {
-            group: self.id.clone(),
-            version,
-            bytes,
-            sha256: sha256.clone(),
-        };
         timeout(Duration::from_secs(40), async {
             let (mut reply, mut io) = self.client.begin(request, Some(key.into())).await?;
             if reply["ready"].as_u64() == Some(bytes as u64) {
@@ -94,14 +103,13 @@ impl Group {
                     .await?
                     .result()?;
             }
-            let info = metadata(reply)?;
-            if info.version != version + 1
-                || info.bytes != bytes
-                || info.sha256.as_deref() != Some(&sha256)
+            if reply["version"].as_u64() != Some(version + 1)
+                || reply["bytes"].as_u64() != Some(bytes as u64)
+                || reply["sha256"].as_str() != Some(&tree.digest())
             {
                 return Err(Error::unknown());
             }
-            Ok(info)
+            Ok(reply)
         })
         .await
         .map_err(|_| Error::unknown())?
@@ -132,33 +140,56 @@ impl Group {
 
     /// Export exactly one version, failing on a concurrent publication.
     pub async fn export_workspace(&self, info: &WorkspaceInfo) -> Result<FileTree> {
-        if info.bytes == 0 {
+        self.fetch_archive(info.bytes, info.version, info.sha256.as_deref(), None)
+            .await
+    }
+
+    pub(super) async fn fetch_archive(
+        &self,
+        size: usize,
+        version: u64,
+        sha256: Option<&str>,
+        volume: Option<&str>,
+    ) -> Result<FileTree> {
+        if size == 0 {
             return Err(Error::not_found());
         }
-        if info.bytes > crate::tree::MAX_TREE {
-            return Err(Error::invalid("invalid workspace size"));
+        if size > crate::tree::MAX_TREE {
+            return Err(Error::invalid("invalid archive size"));
         }
-        let mut bytes = Vec::with_capacity(info.bytes);
-        while bytes.len() < info.bytes {
-            let part = self
-                .project(
-                    Action::Read {
-                        version: info.version,
-                        offset: bytes.len() as u64,
+        let mut bytes = Vec::with_capacity(size);
+        while bytes.len() < size {
+            let offset = bytes.len();
+            let part = if let Some(volume) = volume {
+                self.volume_command(
+                    VolumeAction::Read {
+                        volume: volume.into(),
+                        version,
+                        offset,
                     },
                     &id(),
                 )
-                .await?;
+                .await?
+            } else {
+                self.project(
+                    Action::Read {
+                        version,
+                        offset: offset as u64,
+                    },
+                    &id(),
+                )
+                .await?
+            };
             let block = STANDARD
                 .decode(string(&part, "data")?)
                 .map_err(|_| Error::unknown())?;
-            if block.len() != (info.bytes - bytes.len()).min(MAX_ARTIFACT) {
+            if block.len() != (size - offset).min(MAX_ARTIFACT) {
                 return Err(Error::unknown());
             }
             bytes.extend(block);
         }
         let tree = FileTree::from_bytes(bytes)?;
-        if info.sha256.as_deref() != Some(&tree.digest()) {
+        if sha256 != Some(&tree.digest()) {
             return Err(Error::unknown());
         }
         Ok(tree)

@@ -103,9 +103,7 @@ pub fn pool_status(state: &Path) -> Result<Value> {
     } else {
         None
     };
-    Ok(json!({
-        "workspace":crate::workspace::totals(&conn)?,"workspace_budget_bytes":config["workspace_budget_bytes"],
-        "artifact_bytes":used, "artifact_budget_bytes":config["artifact_budget_bytes"],
+    let mut report = json!({
         "runtime_version":config["runtime_version"],
         "checked_ms":now,"writer_locked":writer_locked,
         "paused":crate::config::pool_paused(state),
@@ -126,7 +124,18 @@ pub fn pool_status(state: &Path) -> Result<Value> {
         "quarantines_last_1000_events":recent,"last_seq":seq,
         "last_quarantine_seq":last_quarantine,"last_unknown_cpu_seq":last_gap,
         "pending_admissions":pending,"ledger_bytes":ledger_bytes(state)?
-    }))
+    });
+    report["workspace"] = crate::workspace::totals(&conn)?;
+    report["volumes"] = crate::volume::totals(&conn)?;
+    report["artifact_bytes"] = json!(used);
+    for key in [
+        "workspace_budget_bytes",
+        "volume_budget_bytes",
+        "artifact_budget_bytes",
+    ] {
+        report[key] = config[key].clone();
+    }
+    Ok(report)
 }
 
 pub fn inspect(state: &Path) -> Result<Value> {
@@ -239,7 +248,7 @@ pub fn inspect(state: &Path) -> Result<Value> {
     };
     Ok(
         json!({"checked_ms":now_ms(),"ledger":"ok","slots":slots,"states":by_state,
-        "artifact_bytes":used,"workspace":crate::workspace::totals(&conn)?,
+        "artifact_bytes":used,"workspace":crate::workspace::totals(&conn)?,"volumes":crate::volume::totals(&conn)?,
         "pooled_slots":pooled,"snapshot_slots":snapshots,"pool_paused":crate::config::pool_paused(state),
         "pool_draining":crate::config::pool_draining(state) || crate::store::pool_gate(&conn)?.blocked,
         "storage_available_mib":free.mib,"storage_available_inodes":free.inodes,

@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-mod archive;
+pub(crate) mod archive;
 
 pub fn totals(db: &Connection) -> Result<Value> {
     if db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))? < 4 {
@@ -55,7 +55,7 @@ pub fn info(db: &Connection, gid: &str) -> Result<Value> {
         }))
 }
 
-fn validate_project(data: &[u8], hash: &str) -> Result<()> {
+pub(crate) fn validate_project(data: &[u8], hash: &str) -> Result<()> {
     ensure!(
         hex::encode(Sha256::digest(data)) == hash,
         Error::invalid("workspace digest mismatch")

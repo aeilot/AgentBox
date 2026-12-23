@@ -10,6 +10,8 @@ use tokio::{io::BufReader, net::UnixStream, time::timeout};
 
 mod jobs;
 pub use jobs::{Job, JobOptions, JobStatus, OutputFrame, OutputPage};
+mod volume;
+pub use volume::{Volume, VolumeCheckout, VolumeInfo};
 mod workspace;
 pub use workspace::{Workspace, WorkspaceInfo};
 
@@ -38,6 +40,7 @@ pub struct Agent {
     pub name: String,
     pub batch_id: String,
     pub expires_ms: i64,
+    pub shared: bool,
     group: Group,
 }
 
@@ -348,6 +351,7 @@ impl Group {
                     id: string(v, "id")?,
                     name: string(v, "name")?,
                     batch_id: string(v, "batch")?,
+                    shared: v["sharing"] == "shared",
                     expires_ms: v["expires_ms"].as_i64().ok_or_else(Error::unknown)?,
                     group: self.clone(),
                 })

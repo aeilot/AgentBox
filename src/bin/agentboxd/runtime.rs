@@ -94,6 +94,7 @@ impl Runtime {
                 json!({"boot":boot,"policy":cfg.catalog.primary.policy,"image":cfg.catalog.primary.image.digest,
                 "runtime_version":env!("CARGO_PKG_VERSION"),"artifact_budget_bytes":cfg.artifact_budget_bytes,
                 "workspace_budget_bytes":cfg.workspace_budget_bytes,
+                "volume_budget_bytes":cfg.volume_budget_bytes,
                 "min_available_memory_mib":cfg.min_available_memory_mib,
                 "hardened":cfg.catalog.primary.image.hardened,"capacity":cfg.slots,"slot_mib":cfg.catalog.primary.slot_mib,
                 "profiles":cfg.catalog.describe(None), "host_vcpus":cfg.host_vcpus, "host_memory_mib":cfg.host_mib,

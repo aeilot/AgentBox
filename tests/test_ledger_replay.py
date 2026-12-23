@@ -1,5 +1,6 @@
 """Replay normal and incomplete CPU intervals, then change one fact per test."""
 
+import hashlib
 import json
 import sqlite3
 import subprocess
@@ -147,6 +148,53 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(report["unknown_intervals"], 0)
         self.assertEqual(report["active_reservations"], 0)
         self.assertEqual(self.file.read_bytes(), original)
+
+    def test_volume_block_ownership_and_accounting(self):
+        item = dict(group="red", volume="cache", version=0, sealed=False, bytes=0, sha256=None)
+        self.add("volume_create", **item)
+        digest = hashlib.sha256(b"a").hexdigest()
+        item.update(version=1, bytes=1, sha256=digest)
+        self.add("volume_publish", **item)
+        self.add(
+            "volume_fork",
+            **dict(item, volume="fork", sealed=True, source="cache", source_version=1),
+        )
+        self.save()
+        with closing(sqlite3.connect(self.file)) as db:
+            db.execute("INSERT INTO volume_blocks VALUES(?,?,?)", ("red", digest, b"a"))
+            for name in ("cache", "fork"):
+                db.execute(
+                    "INSERT INTO volumes(id,gid,name,version,sealed,bytes,sha256) VALUES(?,?,?,1,?,1,?)",
+                    (name, "red", name, int(name == "fork"), digest),
+                )
+                db.execute("INSERT INTO volume_chunks VALUES(?,?,0,?)", ("red", name, digest))
+            db.commit()
+        report = replay(self.file)
+        self.assertEqual(report["volume_bytes"], 1)
+        self.assertEqual(report["volume_logical_bytes"], 2)
+        for sql in (
+            "UPDATE volume_blocks SET body=x'62'",
+            "UPDATE volume_usage SET bytes=2",
+            "UPDATE volume_chunks SET gid='blue' WHERE volume='fork'",
+            "UPDATE volumes SET sealed=0 WHERE id='fork'",
+            "UPDATE volume_chunks SET offset=131072 WHERE volume='fork'",
+        ):
+            with self.subTest(sql=sql):
+                with closing(sqlite3.connect(self.file)) as db:
+                    db.execute(sql)
+                    db.commit()
+                with self.assertRaises(InvalidLedger):
+                    replay(self.file)
+                with closing(sqlite3.connect(self.file)) as db:
+                    db.execute("UPDATE volume_blocks SET body=x'61'")
+                    db.execute("UPDATE volume_usage SET bytes=1")
+                    db.execute("UPDATE volume_chunks SET gid='red',offset=0")
+                    db.execute("UPDATE volumes SET sealed=1 WHERE id='fork'")
+                    db.commit()
+        self.nth("volume_fork")["source_version"] = 2
+        self.save()
+        with self.assertRaisesRegex(InvalidLedger, "invalid volume fork"):
+            replay(self.file)
 
     def test_cross_check_object_total(self):
         with closing(sqlite3.connect(self.file)) as db:

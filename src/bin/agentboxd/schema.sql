@@ -187,4 +187,46 @@ CREATE INDEX IF NOT EXISTS live_agent ON agents(gid, phase, closed_ms);
 CREATE INDEX IF NOT EXISTS recent_close ON agents(gid, closed_ms) WHERE closed_ms IS NOT NULL;
 CREATE INDEX IF NOT EXISTS pending_admissions ON requests(admitting) WHERE admitting=1 AND reply IS NULL;
 CREATE INDEX IF NOT EXISTS unfinished ON agents(gid) WHERE phase NOT IN ('reset_verified','destroyed');
-PRAGMA user_version = 6;
+-- Volumes use optimistic publication. The same block in two Groups has
+-- independent storage, authorization, billing and deletion lifetimes.
+CREATE TABLE IF NOT EXISTS volumes (
+    id TEXT PRIMARY KEY,
+    gid TEXT NOT NULL REFERENCES groups(id),
+    name TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),
+    sealed INTEGER NOT NULL DEFAULT 0 CHECK(sealed IN (0,1)),
+    bytes INTEGER NOT NULL DEFAULT 0 CHECK(bytes BETWEEN 0 AND 16777216),
+    sha256 TEXT,
+    UNIQUE(gid,id),
+    UNIQUE(gid,name),
+    CHECK((version=0 AND sha256 IS NULL AND bytes=0 AND sealed=0) OR
+          (version>0 AND sha256 IS NOT NULL AND length(sha256)=64 AND bytes>0))
+) STRICT;
+CREATE TABLE IF NOT EXISTS volume_blocks (
+    gid TEXT NOT NULL REFERENCES groups(id),
+    hash TEXT NOT NULL CHECK(length(hash)=64),
+    body BLOB NOT NULL CHECK(length(body) BETWEEN 1 AND 131072),
+    PRIMARY KEY(gid,hash)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS volume_chunks (
+    gid TEXT NOT NULL,
+    volume TEXT NOT NULL,
+    offset INTEGER NOT NULL CHECK(offset>=0 AND offset<16777216 AND offset%131072=0),
+    hash TEXT NOT NULL,
+    PRIMARY KEY(volume,offset),
+    FOREIGN KEY(gid,volume) REFERENCES volumes(gid,id) ON DELETE CASCADE,
+    FOREIGN KEY(gid,hash) REFERENCES volume_blocks(gid,hash)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS volume_block_refs ON volume_chunks(gid,hash);
+CREATE TABLE IF NOT EXISTS volume_usage (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    bytes INTEGER NOT NULL CHECK(bytes>=0)
+) STRICT;
+INSERT INTO volume_usage(singleton,bytes) SELECT 1,0 WHERE NOT EXISTS (SELECT 1 FROM volume_usage);
+CREATE TRIGGER IF NOT EXISTS charge_block AFTER INSERT ON volume_blocks BEGIN
+    UPDATE volume_usage SET bytes=bytes+length(NEW.body) WHERE singleton=1;
+END;
+CREATE TRIGGER IF NOT EXISTS refund_block AFTER DELETE ON volume_blocks BEGIN
+    UPDATE volume_usage SET bytes=bytes-length(OLD.body) WHERE singleton=1;
+END;
+PRAGMA user_version = 7;

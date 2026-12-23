@@ -10,6 +10,9 @@ from harness import ROOT, Client, Group, Host, options
 from lifecycle import expect, isolation, project, rows
 from policies import operator
 
+# isort: split
+from agentbox import WorkspaceArchive
+
 
 def backup(*args, success=True):
     result = subprocess.run(
@@ -28,6 +31,12 @@ async def exercise(args):
     with Host(args, slots=1, pool=False, target=1) as source:
         group = await project(source, "owner")
         await group.put("note", b"before", request_id="store")
+        data = source.root / "cached"
+        data.mkdir()
+        (data / "file").write_bytes(b"before")
+        tree = WorkspaceArchive.pack(data)
+        base = await (await group.create_volume("cache")).publish(tree)
+        sealed = await base.fork("saved", sealed=True)
         original = await group.spawn(
             "worker", image=source.digest, reuse="fresh", warm="required", request_id="before"
         )
@@ -45,7 +54,7 @@ async def exercise(args):
 
         target = Host(args, slots=1, pool=False, target=1)
         report = backup(*save)
-        assert report["schema"] == 6 and archive.stat().st_mode & 0o777 == 0o600
+        assert report["schema"] == 7 and archive.stat().st_mode & 0o777 == 0o600
         backup(*save, success=False)
         restore = ["restore", "--backup", archive, "--state-dir", target.db, "--sha256"]
         assert b"digest mismatch" in backup(*restore, "0" * 64, success=False)
@@ -61,6 +70,9 @@ async def exercise(args):
             current = await Group.open(group.id, client=replacement)
             assert await current.get("note") == b"before"
             assert not await current.agents()
+            snapshot = await current.open_volume(sealed.id)
+            assert snapshot.sealed and await snapshot.download() == tree
+            assert (await current.stats())["volumes"]["stored_bytes"] == len(tree.data)
             assert (await current.stats())["usage"] == totals
             assert (await current.wait_reclaimed("before")).destroyed == 1
             await expect("Conflict", current.put("note", b"changed", request_id="store"))

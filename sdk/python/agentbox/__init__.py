@@ -6,6 +6,7 @@ from .jobs import Job, OutputFrame, OutputPage
 from .remote import RemoteClient
 from .transport import AgentBoxError, Client, Completed, Execution
 from .visual import Browser, Desktop
+from .volume import Volume, VolumeCheckout
 from .workspace import Workspace
 
 __version__ = "1.1.0"
@@ -26,6 +27,8 @@ __all__ = [
     "ReclaimReport",
     "RemoteClient",
     "Session",
+    "Volume",
+    "VolumeCheckout",
     "Workspace",
     "WorkspaceArchive",
     "__version__",

@@ -142,6 +142,9 @@ pub struct Options {
     /// Committed and staged Group workspaces have their own host budget.
     #[arg(long, default_value_t = 1024, value_parser=clap::value_parser!(u64).range(1..=1_048_576))]
     workspace_budget_mib: u64,
+    /// Total bytes of distinct persistent volume blocks, in MiB.
+    #[arg(long, default_value_t = 1024, value_parser=clap::value_parser!(u64).range(1..=1_048_576))]
+    volume_budget_mib: u64,
     /// Retire an instance after this many successful restores.
     #[arg(long, default_value_t = 1000, value_parser=clap::value_parser!(u64).range(1..=1_000_000))]
     max_snapshot_resets: u64,
@@ -179,6 +182,7 @@ pub struct Config {
     pub min_available_memory_mib: u64,
     pub artifact_budget_bytes: u64,
     pub workspace_budget_bytes: u64,
+    pub volume_budget_bytes: u64,
     pub idle_s: u32,
     pub cgroup: Option<PathBuf>,
 }
@@ -424,6 +428,7 @@ impl Options {
             "memory watermark requires Linux MemAvailable"
         );
         Ok(Config {
+            volume_budget_bytes: self.volume_budget_mib * 1048576,
             state,
             socket,
             catalog,

@@ -35,6 +35,7 @@ enum Incoming {
     Session(agentbox::protocol::SessionCommand),
     Job(agentbox::protocol::JobCommand),
     Archive(agentbox::protocol::ArchiveCommand),
+    Volume(agentbox::protocol::VolumeCommand),
     Network(agentbox::protocol::NetworkCommand),
 }
 
@@ -69,6 +70,18 @@ async fn serve_connection(
         );
         let (command, context) = match request.command {
             Incoming::Basic(command) => (command, ExecOptions::default()),
+            Incoming::Volume(command) => {
+                return runtime
+                    .volume_command(
+                        &who,
+                        &request.token,
+                        &command,
+                        request.id.as_deref().unwrap_or_default(),
+                        &mut socket,
+                    )
+                    .await
+                    .map(Some);
+            }
             Incoming::Resource(command) => {
                 return runtime
                     .resource_command(&who, &command, request.id.as_deref().unwrap_or_default())

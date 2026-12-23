@@ -237,7 +237,7 @@ impl Store {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 6, "unsupported ledger version {version}");
+        ensure!(version <= 7, "unsupported ledger version {version}");
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;")?;
         let migration = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if version == 1 {
@@ -263,6 +263,7 @@ impl Store {
         crate::resources::migrate(&migration)?;
         crate::artifacts::check_total(&migration)?;
         crate::workspace::verify(&migration)?;
+        crate::volume::verify(&migration)?;
         migration.commit()?;
         Ok(Self(Mutex::new(db)))
     }
@@ -778,6 +779,8 @@ pub fn finish_deletes(db: &Connection) -> Result<()> {
     for gid in ids {
         db.execute("DELETE FROM artifacts WHERE gid=?", [&gid])?;
         db.execute("DELETE FROM workspaces WHERE gid=?", [&gid])?;
+        db.execute("DELETE FROM volumes WHERE gid=?", [&gid])?;
+        db.execute("DELETE FROM volume_blocks WHERE gid=?", [&gid])?;
         db.execute("UPDATE groups SET state='deleted' WHERE id=?", [&gid])?;
         audit(db, "deleted", json!({"group":gid}))?;
     }

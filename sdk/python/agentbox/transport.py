@@ -243,7 +243,9 @@ class Client:
             raise
 
     async def request(self, op: str, *, request_id: str | None = None, **args) -> dict:
-        if op in {"exec", "connect_port", "import_workspace"}:
+        if op in {"exec", "connect_port", "import_workspace"} or (
+            op == "volume" and args.get("action", {}).get("kind") == "publish"
+        ):
             raise ValueError("use the streaming SDK method for this operation")
         result, _, writer = await self._begin(dict(op=op, **args), request_key(request_id))
         await close(writer)

@@ -11,6 +11,7 @@ from uuid import uuid4
 from . import AgentBoxError, Client, Group, Workspace, WorkspaceArchive, __version__
 from .group import select_profile
 from .transport import require_capability
+from .volume import publish as publish_volume
 
 OBJECT_LIMIT = 128 * 1024
 INPUT_LIMIT = 16 * 1024 * 1024
@@ -43,6 +44,29 @@ def parser() -> argparse.ArgumentParser:
     verify.add_argument("archive")
     verify.add_argument("--sha256", required=True)
     verify.add_argument("--extract", metavar="NEW_DIR")
+    for command, help_text in (
+        ("volume-list", "list the Group's named volumes"),
+        ("volume-create", "create an empty named volume"),
+        ("volume-fork", "create a branch or sealed snapshot"),
+        ("volume-delete", "delete an exact volume version"),
+        ("volume-backup", "save one version to a new portable archive"),
+        ("volume-import", "publish a verified archive to a volume"),
+    ):
+        op = commands.add_parser(command, help=help_text)
+        op.add_argument("group", metavar="GROUP_ID")
+        if command not in {"volume-list", "volume-create"}:
+            op.add_argument("volume", metavar="VOLUME_ID")
+            op.add_argument("--version", required=True, type=int)
+        if command not in {"volume-list", "volume-backup"}:
+            op.add_argument("--request-id")
+        if command in {"volume-create", "volume-fork"}:
+            op.add_argument("name")
+        if command == "volume-fork":
+            op.add_argument("--sealed", action="store_true", help="prevent later writes")
+        if command in {"volume-backup", "volume-import"}:
+            op.add_argument("archive")
+        if command == "volume-import":
+            op.add_argument("--sha256", required=True)
     for command, help_text in (
         ("stats", "show limits, leases and measured usage"),
         ("resize", "change a Group budget"),
@@ -246,6 +270,31 @@ async def run(client: Client, args: argparse.Namespace, data: bytes) -> int:
             await group.delete(force=True)
 
 
+async def volume_control(group: Group, args: argparse.Namespace):
+    require_capability(await group._client.info(), "volumes")
+    cmd = args.command
+    if cmd == "volume-list":
+        return (await group._volume("list"))["volumes"]
+    if cmd == "volume-create":
+        return await group._volume("create", name=args.name, request_id=args.request_id)
+    if cmd == "volume-backup":
+        head = await group.open_volume(args.volume)
+        if head.version != args.version:
+            raise AgentBoxError("Conflict", "volume version changed")
+        archive = await head.download()
+        await asyncio.to_thread(archive.write, args.archive)
+        return dict(archive.summary(), version=head.version, volume=head.id)
+    if cmd == "volume-import":
+        archive = await asyncio.to_thread(WorkspaceArchive.read, args.archive, sha256=args.sha256)
+        return await publish_volume(group, args.volume, args.version, archive, args.request_id)
+    params = dict(volume=args.volume, version=args.version, request_id=args.request_id)
+    if cmd == "volume-fork":
+        return await group._volume("fork", name=args.name, sealed=args.sealed, **params)
+    if cmd == "volume-delete":
+        return await group._volume("delete", **params)
+    raise ValueError("unknown volume command")
+
+
 async def control(client: Client, args: argparse.Namespace, data: bytes):
     cmd = args.command
     if cmd == "info":
@@ -267,6 +316,8 @@ async def control(client: Client, args: argparse.Namespace, data: bytes):
             "delete", group=args.group, force=args.force, request_id=args.request_id
         )
     group = await Group.open(args.group, client=client)
+    if cmd.startswith("volume-"):
+        return await volume_control(group, args)
     if cmd == "workspace-backup":
         return await group.backup_workspace(args.archive)
     if cmd == "workspace-import":

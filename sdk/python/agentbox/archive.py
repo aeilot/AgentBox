@@ -69,14 +69,14 @@ class WorkspaceArchive:
             os.fsync(parent)
 
 
-async def upload(group, archive, version, key):
+async def upload(group, archive, version, key, *, command=None):
     if not isinstance(archive, WorkspaceArchive):
         raise TypeError("expected a WorkspaceArchive")
     if type(version) is not int or version < 0:
         raise ValueError("expected a non-negative destination version")
     client = group._client
-    require_capability(await client.info(), "workspace_archive")
-    command = dict(
+    require_capability(await client.info(), "workspace_archive" if command is None else "volumes")
+    command = command or dict(
         op="import_workspace",
         group=group.id,
         version=version,

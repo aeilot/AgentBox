@@ -15,6 +15,7 @@ from .archive import WorkspaceArchive, upload
 from .jobs import Job
 from .network import publish
 from .transport import AgentBoxError, Client, Completed, Execution, request_key, require_capability
+from .volume import Volume
 from .workspace import Workspace, download
 
 
@@ -167,6 +168,23 @@ class Group:
 
     async def stats(self) -> dict:
         return await self._request("stats")
+
+    async def _volume(self, kind, *, request_id=None, **fields):
+        return await self._request(
+            "volume", action=dict(kind=kind, **fields), request_id=request_id
+        )
+
+    async def volumes(self) -> list[Volume]:
+        require_capability(await self._client.info(), "volumes")
+        return [Volume(self, **item) for item in (await self._volume("list"))["volumes"]]
+
+    async def open_volume(self, volume_id: str) -> Volume:
+        require_capability(await self._client.info(), "volumes")
+        return Volume(self, **await self._volume("info", volume=volume_id))
+
+    async def create_volume(self, name: str, *, request_id: str | None = None) -> Volume:
+        require_capability(await self._client.info(), "volumes")
+        return Volume(self, **await self._volume("create", name=name, request_id=request_id))
 
     async def _workspace(self, kind, *, request_id=None, **fields):
         return await self._request(

@@ -24,6 +24,7 @@ mod store;
 mod transfer;
 mod validate;
 mod vm;
+mod volume;
 mod workspace;
 
 use clap::Parser;
@@ -98,6 +99,7 @@ async fn main() -> anyhow::Result<()> {
                 "min_free_mib":cfg.min_free_mib,"min_free_inodes":cfg.min_free_inodes(),
                 "artifact_budget_bytes": cfg.artifact_budget_bytes,
                 "workspace_budget_bytes": cfg.workspace_budget_bytes,
+                "volume_budget_bytes": cfg.volume_budget_bytes,
                 "storage_pressure":cfg.storage_pressure()?,
                 "memory_pressure":memory.blocked(),"memory_available_mib":memory.available,
                 "min_available_memory_mib":memory.threshold,

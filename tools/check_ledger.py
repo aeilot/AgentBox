@@ -112,6 +112,8 @@ class Replay:
         self.budgets = {}
         self.policies = {}
         self.versions = {}
+        self.volumes = {}
+        self.volume_ids = set()
         self.workspaces = {}
         self.workspace_digests = {}
         self.members = {}
@@ -233,6 +235,79 @@ class Replay:
             del s.members[member]
             require(s.members, "last member released without physical teardown")
 
+    def volume(self, kind, data):
+        gid, volume = data["group"], data["volume"]
+        number, sealed = data["version"], data["sealed"]
+        size, digest = data["bytes"], data["sha256"]
+        require(gid in self.budgets, "volume without a Group")
+        require(natural(number) and natural(size) and type(sealed) is bool, "invalid volume head")
+        if number:
+            require(
+                0 < size <= 16 << 20 and re.fullmatch("[0-9a-f]{64}", digest),
+                "invalid volume publication",
+            )
+        else:
+            require(not size and digest is None and not sealed, "invalid empty volume")
+        head = (gid, number, sealed, size, digest)
+        if kind in ("volume_create", "volume_fork"):
+            require(volume not in self.volume_ids, "reused volume identity")
+            self.volume_ids.add(volume)
+            if kind == "volume_create":
+                require(number == 0, "volume created with data")
+            else:
+                parent = self.volumes[data["source"]]
+                require(
+                    number == 1
+                    and data["source_version"] > 0
+                    and parent[:2] == (gid, data["source_version"])
+                    and parent[3:] == head[3:],
+                    "invalid volume fork",
+                )
+        elif kind == "volume_publish":
+            require(
+                number > 0 and not sealed and self.volumes[volume][:3] == (gid, number - 1, False),
+                "invalid volume publication sequence",
+            )
+        elif kind == "volume_delete":
+            require(self.volumes.pop(volume) == head, "volume deletion mismatch")
+            return
+        else:
+            raise InvalidLedger("unknown volume event")
+        self.volumes[volume] = head
+
+    def verify_volumes(self, db):
+        if db.execute("PRAGMA user_version").fetchone()[0] < 7:
+            require(not self.volume_ids, "unexpected volume history")
+            return 0
+        observed, counts = {}, Counter()
+        for volume, gid, number, sealed, size, digest in db.execute(
+            "SELECT id,gid,version,sealed,bytes,sha256 FROM volumes"
+        ):
+            observed[volume] = (gid, number, sealed, size, digest)
+            counts[gid] += 1
+            require(counts[gid] <= 16, "too many volumes")
+            hasher, pos = hashlib.sha256(), 0
+            for offset, key, body in db.execute(
+                "SELECT offset,c.hash,b.body FROM volume_chunks c JOIN volume_blocks b "
+                "ON b.gid=c.gid AND b.hash=c.hash WHERE c.gid=? AND c.volume=? ORDER BY offset",
+                (gid, volume),
+            ):
+                require(
+                    offset == pos and len(body) == min(128 << 10, size - pos), "volume chunk order"
+                )
+                require(hashlib.sha256(body).hexdigest() == key, "volume block digest")
+                hasher.update(body)
+                pos += len(body)
+            require(pos == size and (not size or hasher.hexdigest() == digest), "volume digest")
+        require(observed == self.volumes, "volume history mismatch")
+        used, orphan = db.execute(
+            "SELECT coalesce(sum(length(body)),0),count(*) FILTER (WHERE NOT EXISTS("
+            "SELECT 1 FROM volume_chunks c WHERE c.gid=b.gid AND c.hash=b.hash)) FROM volume_blocks b"
+        ).fetchone()
+        total = db.execute("SELECT bytes FROM volume_usage WHERE singleton=1").fetchone()
+        require(not orphan and total and used == total[0], "volume block accounting mismatch")
+        return used
+
     def record(self, seq, kind, data):
         require(seq == self.seq + 1, "missing audit event")
         self.seq = seq
@@ -266,7 +341,10 @@ class Replay:
             self.versions[gid] += 1
             require(data["version"] == self.versions[gid], "unexpected policy version")
             self.policies[gid] = resource_policy(data["policy"])
+        elif kind.startswith("volume_"):
+            self.volume(kind, data)
         elif kind == "deleted":
+            self.volumes = {key: v for key, v in self.volumes.items() if v[0] != data["group"]}
             self.workspaces.pop(data["group"], None)
             self.workspace_digests.pop(data["group"], None)
             del self.budgets[data["group"]]
@@ -543,6 +621,8 @@ class Replay:
             require(observed == self.workspaces, "workspace history mismatch")
             require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "orphan reference")
         return {
+            "volume_bytes": self.verify_volumes(db),
+            "volume_logical_bytes": sum(v[3] for v in self.volumes.values()),
             "workspace_bytes": sum(size for _, size in self.workspaces.values()),
             "workspace_staged_bytes": staged,
             "events": self.seq,
@@ -566,7 +646,7 @@ def replay(path):
         db.row_factory = sqlite3.Row
         db.executescript("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        require(version in (2, 3, 4, 5, 6), "requires ledger version 2 through 6")
+        require(version in (2, 3, 4, 5, 6, 7), "requires ledger version 2 through 7")
         if version >= 3:
             total = db.execute("SELECT bytes FROM artifact_usage WHERE singleton=1").fetchone()
             used = db.execute("SELECT coalesce(sum(length(body)),0) FROM artifacts").fetchone()[0]

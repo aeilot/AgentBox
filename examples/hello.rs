@@ -72,6 +72,23 @@ async fn use_guest(group: &Group, profile: Profile) -> Result<()> {
         .import_workspace(&project, version + 1, &request_id())
         .await?;
     assert_eq!(receipt.sha256.as_deref(), Some(project.digest().as_str()));
+    let volume = group.create_volume("cache", &request_id()).await?;
+    let base = volume.publish(&project, &request_id()).await?;
+    let pinned = base.fork("pinned", true, &request_id()).await?;
+    let mut copy = base
+        .checkout(&agent, "/workspace/cache", &request_id())
+        .await?;
+    let result = copy
+        .exec(&["touch", "new"], 10, &request_id())
+        .await?
+        .collect()
+        .await?;
+    assert_eq!(result.code, 0);
+    assert_eq!(copy.save(&request_id()).await?.info().version, 2);
+    assert_eq!(pinned.download().await?.digest(), project.digest());
+    assert_eq!(group.volumes().await?.len(), 2);
+    pinned.delete(&request_id()).await?;
+    copy.volume().delete(&request_id()).await?;
     group.put("output", &answer.stdout, &request_id()).await?;
     agent.stop(&request_id()).await?;
     let report = group.wait_reclaimed(&agent.batch_id, 30).await?;
