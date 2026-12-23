@@ -715,11 +715,13 @@ pub async fn serve(boot: Boot) -> Result<()> {
     if boot.image.hardened {
         crate::linux::confine(&boot.image)?;
     }
+    let mut progress = Progress::default();
     let vm = timeout(
         Duration::from_secs(50),
-        Vm::boot(&boot.image, boot.reusable),
+        Vm::boot(&boot.image, boot.reusable, &mut progress),
     )
-    .await??;
+    .await
+    .with_context(|| format!("boot timeout at {:?}", progress.stalled()))??;
     let mut worker = Worker {
         guard: crate::guard::Guard::inherited(boot.image.hardened)?,
         cutoff: Instant::now() + Duration::from_secs(boot.idle_s as u64),

@@ -22,6 +22,15 @@ const GUEST_PROTOCOL: u32 = 7;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
+    ConnectGuest,
+    ConnectQmp,
+    Greeting,
+    Capabilities,
+    Accelerator,
+    Ready,
+    PrepareWrite,
+    Prepared,
+    Save,
     Quiesce,
     DrainPause,
     Disarm,
@@ -246,7 +255,7 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
                 "virtio-serial-device"
             },
             "-device",
-            "virtserialport,chardev=rpc,name=org.agentbox.rpc",
+            "virtserialport,nr=1,chardev=rpc,name=org.agentbox.rpc",
         ])
         .arg("-kernel")
         .arg(image.dir.join("kernel"))
@@ -258,7 +267,7 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
             "-chardev",
             "socket,id=network,path=network.sock,server=on,wait=off",
             "-device",
-            "virtserialport,chardev=network,name=org.agentbox.network",
+            "virtserialport,nr=2,chardev=network,name=org.agentbox.network",
         ]);
     }
     if reusable {
@@ -318,7 +327,7 @@ fn launch(image: &Image, reusable: bool) -> Result<Child> {
 }
 
 impl Vm {
-    pub async fn boot(image: &Image, reusable: bool) -> Result<Self> {
+    pub async fn boot(image: &Image, reusable: bool, progress: &mut Progress) -> Result<Self> {
         ensure!(
             image_id(&image.dir)? == image.digest,
             "image changed on disk"
@@ -344,8 +353,16 @@ impl Vm {
         }
         let mut child = launch(image, reusable)?;
         let vm_pid = child.id().context("missing VMM pid")?;
-        let guest = BufReader::new(connect("vmm/guest.sock", &mut child).await?);
-        let qmp = BufReader::new(connect("vmm/qmp.sock", &mut child).await?);
+        let guest = BufReader::new(
+            progress
+                .during(Stage::ConnectGuest, connect("vmm/guest.sock", &mut child))
+                .await?,
+        );
+        let qmp = BufReader::new(
+            progress
+                .during(Stage::ConnectQmp, connect("vmm/qmp.sock", &mut child))
+                .await?,
+        );
         let mut vm = Self {
             child,
             qmp,
@@ -361,29 +378,59 @@ impl Vm {
                 baseline_sha256: None,
             },
         };
-        let greeting: Value = Decoder::default().receive(&mut vm.qmp).await?;
+        let greeting: Value = progress
+            .during(Stage::Greeting, async {
+                Ok(Decoder::default().receive(&mut vm.qmp).await?)
+            })
+            .await?;
         ensure!(greeting["QMP"].is_object(), "missing QMP greeting");
-        vm.qmp("qmp_capabilities", json!({})).await?;
+        progress
+            .during(Stage::Capabilities, vm.qmp("qmp_capabilities", json!({})))
+            .await?;
         if image.accel == "kvm" {
             ensure!(
-                vm.qmp("query-kvm", json!({})).await?["enabled"] == true,
+                progress
+                    .during(Stage::Accelerator, vm.qmp("query-kvm", json!({})))
+                    .await?["enabled"]
+                    == true,
                 "KVM unavailable"
             );
         }
-        let ready: Value = vm.decoder.receive(&mut vm.guest).await?;
+        let ready: Value = progress
+            .during(Stage::Ready, async {
+                // Leave room in a normal admission window to retire a stalled
+                // accelerator boot and start a different, never-bound VM.
+                let receive = vm.decoder.receive(&mut vm.guest);
+                if image.accel == "tcg" {
+                    Ok(receive.await?)
+                } else {
+                    Ok(timeout(Duration::from_secs(22), receive)
+                        .await
+                        .context("guest init timeout")??)
+                }
+            })
+            .await?;
         ensure!(
             ready == json!({"event":"ready","version":GUEST_PROTOCOL}),
             "invalid guest handshake"
         );
-        send(
-            vm.guest.get_mut(),
-            &json!({"op":"prepare","version":GUEST_PROTOCOL}),
-        )
-        .await?;
-        let prepared: Value = vm.decoder.receive(&mut vm.guest).await?;
+        progress
+            .during(Stage::PrepareWrite, async {
+                Ok(send(
+                    vm.guest.get_mut(),
+                    &json!({"op":"prepare","version":GUEST_PROTOCOL}),
+                )
+                .await?)
+            })
+            .await?;
+        let prepared: Value = progress
+            .during(Stage::Prepared, async {
+                Ok(vm.decoder.receive(&mut vm.guest).await?)
+            })
+            .await?;
         let mut expected = json!({"event":"prepared","version":GUEST_PROTOCOL});
         if let Some(role) = &image.tools {
-            ensure!(!reusable, "interactive images need a private lease");
+            ensure!(!reusable, "tool images need a private lease");
             expected["tools"] = json!(role);
         }
         ensure!(prepared == expected, "guest preparation failed");
@@ -398,18 +445,18 @@ impl Vm {
                     .is_err(),
                 "guest channel not quiet before snapshot"
             );
-            vm.pause().await?;
+            progress.during(Stage::Pause, vm.pause()).await?;
             vm.quiet_channel()?;
-            vm.snapshot("save").await?;
-            vm.detach_state().await?;
+            progress.during(Stage::Save, vm.snapshot("save")).await?;
+            progress.during(Stage::Detach, vm.detach_state()).await?;
             vm.proof.baseline_sha256 = Some(copy_state(Path::new(WORKING), Path::new(BASELINE))?);
             fs::set_permissions(BASELINE, fs::Permissions::from_mode(0o400))?;
             fs::remove_file(WORKING)?;
             vm.quiet_channel()?;
-            vm.resume().await?;
+            progress.during(Stage::Resume, vm.resume()).await?;
         }
-        vm.initialize(&mut Progress::default()).await?;
-        vm.pause().await?;
+        vm.initialize(progress).await?;
+        progress.during(Stage::Pause, vm.pause()).await?;
         vm.quiet_channel()?;
         Ok(vm)
     }
