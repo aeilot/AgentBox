@@ -70,14 +70,23 @@ def sha256(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def blob(root, desc, allowed, limit=MAX_JSON):
-    require(isinstance(desc, dict) and desc.get("mediaType") in allowed, "unknown OCI media type")
-    require(not any(k in desc for k in ("data", "urls", "artifactType")), "nonlocal descriptor")
-    digest, size = desc.get("digest"), desc.get("size")
+def check_digest(digest):
     require(
         isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest), "invalid digest"
     )
+
+
+def descriptor(desc, allowed, limit=MAX_JSON):
+    require(isinstance(desc, dict) and desc.get("mediaType") in allowed, "unknown OCI media type")
+    require(not any(k in desc for k in ("data", "urls", "artifactType")), "nonlocal descriptor")
+    digest, size = desc.get("digest"), desc.get("size")
+    check_digest(digest)
     require(type(size) is int and 0 < size <= limit, "invalid blob size")
+    return digest, size
+
+
+def blob(root, desc, allowed, limit=MAX_JSON):
+    digest, size = descriptor(desc, allowed, limit)
     data = read(root, ["blobs", "sha256", digest[7:]], size)
     require(len(data) == size and sha256(data) == digest, "blob digest mismatch")
     return data
@@ -219,7 +228,22 @@ def apply(tree, raw, remaining):
     return count
 
 
+def descriptors(manifest):
+    layers = manifest.get("layers")
+    require(
+        manifest.get("schemaVersion") == 2
+        and "artifactType" not in manifest
+        and "subject" not in manifest
+        and manifest.get("mediaType", MANIFEST) == MANIFEST
+        and isinstance(layers, list)
+        and 1 <= len(layers) <= 32,
+        "unsupported OCI manifest",
+    )
+    return manifest.get("config"), layers
+
+
 def install(fs, root, pinned, arch):
+    """Validate the complete layout, optionally copying it into a guest archive."""
     layout = metadata(read(root, ["oci-layout"], MAX_JSON))
     require(layout == {"imageLayoutVersion": "1.0.0"}, "unsupported OCI layout")
     index = metadata(read(root, ["index.json"], MAX_JSON))
@@ -234,22 +258,13 @@ def install(fs, root, pinned, arch):
     desc = selected[0]
     platform(desc.get("platform"), arch)
     manifest = metadata(blob(root, desc, {MANIFEST}))
-    require(
-        manifest.get("schemaVersion") == 2
-        and "artifactType" not in manifest
-        and "subject" not in manifest
-        and manifest.get("mediaType", MANIFEST) == MANIFEST,
-        "unsupported OCI manifest",
-    )
-    config = metadata(blob(root, manifest.get("config"), {CONFIG}))
+    config_desc, layers = descriptors(manifest)
+    config = metadata(blob(root, config_desc, {CONFIG}))
     platform(config, arch)
     defaults = process(config.get("config"))
-    layers = manifest.get("layers")
     rootfs = config.get("rootfs")
     require(
-        isinstance(layers, list)
-        and 1 <= len(layers) <= 32
-        and isinstance(rootfs, dict)
+        isinstance(rootfs, dict)
         and rootfs.get("type") == "layers"
         and isinstance(rootfs.get("diff_ids"), list)
         and len(layers) == len(rootfs["diff_ids"]),
@@ -268,6 +283,8 @@ def install(fs, root, pinned, arch):
     program = path_of(defaults["entrypoint"][0][1:])
     mode = tree.get(program, (0, None))[0]
     require(stat.S_ISREG(mode) and mode & 0o001, "missing executable Entrypoint")
+    if fs is None:
+        return
     for name, (mode, data) in tree.items():
         fs.add(f"{ROOT}/{name}", data, mode)
     for name in ("workspace", "tmp"):

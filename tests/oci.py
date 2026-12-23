@@ -3,16 +3,82 @@
 import asyncio
 import io
 import json
+import ssl
 import subprocess
 import sys
 import tarfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from harness import ROOT, Host, options
 from lifecycle import project
 from test_oci import layout
+from tls_fixtures import issue
 
 sys.path.insert(0, str(ROOT / "tools"))
 from build_guest import fetch  # noqa: E402
+from oci_layout import MANIFEST  # noqa: E402
+
+
+def mirror(args, source, manifest):
+    """Exercise the packaged CLI against a TLS registry with no external services."""
+    root = source.parent
+    dest = root / "downloaded"
+    issue(root)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(root / "gateway.pem", root / "gateway.key")
+    resources = {
+        f"/v2/demo/app/{'manifests' if item.name == manifest[7:] else 'blobs'}/sha256:{item.name}": item
+        for item in (source / "blobs/sha256").iterdir()
+    }
+    seen = []
+
+    class Mirror(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            data = resources[self.path].read_bytes()
+            media = MANIFEST if "/manifests/" in self.path else "application/octet-stream"
+            assert self.headers["Accept"] == media and "Authorization" not in self.headers
+            seen.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", media)
+            self.send_header("Docker-Content-Digest", self.path.split("/")[-1])
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with HTTPServer(("127.0.0.1", 0), Mirror) as server:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        try:
+            command = [
+                sys.executable,
+                "-I",
+                ROOT / "tools/fetch_oci.py",
+                "--registry",
+                f"https://127.0.0.1:{server.server_port}",
+                "--repository",
+                "demo/app",
+                "--manifest",
+                manifest,
+                "--arch",
+                args.arch,
+                "--output",
+                dest,
+            ]
+            untrusted = subprocess.run(command, timeout=10, capture_output=True)
+            assert untrusted.returncode and not dest.exists() and not seen, untrusted
+            output = subprocess.check_output(
+                [*command, "--ca-file", root / "ca.pem"], text=True, timeout=20
+            )
+            assert output.strip() == manifest and sorted(seen) == sorted(resources)
+        finally:
+            server.shutdown()
+            thread.join()
+    return dest
 
 
 def build(args, host):
@@ -38,6 +104,7 @@ def build(args, host):
     assert len(binaries) == 2
     root = host.root / "layout"
     manifest = layout(root, arch=args.arch, binaries=binaries)
+    root = mirror(args, root, manifest)
     dest = host.root / "built-image"
     image = subprocess.check_output(
         [
@@ -107,7 +174,7 @@ async def exercise(host, image, args):
     )
     assert result.returncode == 0 and result.stdout == b"cli:verified:/workspace\n", result
     host.verify_history(host.inspect(), empty=True)
-    print("PASS  pinned two-layer OCI, entrypoint, Cmd, uid, workspace, CLI and cleanup")
+    print("PASS  HTTPS mirror, offline OCI build, entrypoint, Cmd, uid, workspace, CLI and cleanup")
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@ PAYLOAD = (
     "sdk/python/agentbox/tree.py",
     "tools/backup_ledger.py",
     "tools/build_guest.py",
+    "tools/fetch_oci.py",
     "tools/oci_layout.py",
     "tools/check_ledger.py",
     "third_party/musl/COPYRIGHT",
