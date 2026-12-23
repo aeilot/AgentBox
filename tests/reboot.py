@@ -97,6 +97,7 @@ async def recover(host, spec):
     assert result["ledger"] == "ok" and result["created"] == result["destroyed"] == 2
     assert not result["slots"] and not result["reserved_mib"]
     assert result["settled_cpu_us"]["unknown_intervals"] == 1
+    assert host.verify_history(result, empty=True)["unknown_intervals"] == 1
     print(
         "PASS  new boot, pool fenced, durable object, no replay, one unknown CPU interval and fresh VM"
     )

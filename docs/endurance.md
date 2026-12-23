@@ -76,6 +76,8 @@ agentbox_endurance --strategy snapshot --seconds 1800 --max-resets 1 \
 - [资源采样](../tests/telemetry.py) 在全部实例就绪时采集。检查内存上限、禁用交换、CPU 带宽、进程限制、seccomp、非 root、快照分离和 cgroup OOM 事件。相对首次就绪，Daemon 的文件描述符数增幅上限为 8，三台 shim 或三台 VMM 的合计增幅各为 12。Daemon 和全部 shim 的驻留内存增幅各不得超过 64 MiB。这些是该固定负载的回归预算。VMM 按叶节点限额约束并记录采样，数据库保留量单列。
 - 收尾时检查所有组的持久化标记和 CPU 计量，删除六个组，暂停全局池，确认实例、叶节点和预留全部归零。执行 `PRAGMA integrity_check`、外键检查及 `inspect`。必须看到进程成功退出和 `event="verified"` 终态。单条 `checkpoint` 不构成通过证据。
 
+在引入[历史复核](../tools/check_ledger.py)后的运行中，测试结束时另用一个进程只读打开完整账本，逐条重建所有槽位，从 `leased` 事件独立计算实际交接数。要求核对清场、事件总数、计量、交接数和自动排空状态后才能报告成功。该检查在计时结束后进行，不改变单轮耗时的统计口径。早期运行只有上述在线增量核对，无法对已销毁的临时账本追加检查。
+
 ## 独立复核输出
 
 将单次进程的标准输出单独保存为 JSON Lines，保留退出状态，标准错误另存。使用 `tee` 时需在 Bash 中开启 `set -o pipefail`。先确认运行环境和进程均成功退出，再复核导出的数据。例如下列命令针对 Linux x86_64 四小时验收。

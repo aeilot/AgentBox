@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Replay a complete 0.2 ledger in one read transaction. Emit only aggregate results."""
+
+import argparse
+import json
+import re
+import sqlite3
+import sys
+from collections import Counter
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+
+
+class InvalidLedger(ValueError):
+    """A fixed diagnostic that never includes an identity or raw event."""
+
+
+def require(ok, message):
+    if not ok:
+        raise InvalidLedger(message)
+
+
+def natural(number):
+    return type(number) is int and number >= 0
+
+
+@dataclass
+class Slot:
+    pooled: bool
+    reusable: bool
+    size: int
+    limit: int
+    state: str = "preparing"
+    proof: dict | None = None
+    agent: str | None = None
+    group: str | None = None
+    batch: str | None = None
+    previous: str | None = None
+    cpu: int | None = 0
+
+    @property
+    def generation(self):
+        return self.proof["generation"] if self.proof else 0
+
+    def owner(self, event):
+        require(self.agent == event["agent"] and self.group == event["group"], "owner mismatch")
+
+    def ready(self, event, initial):
+        require(self.state == ("preparing" if initial else "resetting"), "unexpected proof")
+        require(self.group is None and self.agent == event["agent"], "unsettled handover")
+        proof = event["proof"]
+        for field in ("guest_identity", "boot_id", "verification"):
+            require(re.fullmatch("[0-9a-f]{32}", proof[field]), "invalid proof identity")
+        require(natural(proof["vm_pid"]) and proof["vm_pid"] > 1, "invalid VMM")
+        require(natural(proof["generation"]), "invalid generation")
+        digest = proof["baseline_sha256"]
+        if self.reusable:
+            require(re.fullmatch("[0-9a-f]{64}", digest), "invalid baseline")
+        else:
+            require(digest is None, "one-shot VM has a baseline")
+        if initial:
+            require(proof["generation"] == 0 and self.proof is None, "wrong initial generation")
+        else:
+            require(self.reusable and self.proof, "reset on a one-shot VM")
+            require(proof["generation"] == self.generation + 1 <= self.limit, "wrong reset count")
+            for key in ("vm_pid", "boot_id", "baseline_sha256"):
+                require(proof[key] == self.proof[key], "VMM or baseline changed")
+            for key in ("guest_identity", "verification"):
+                require(proof[key] != self.proof[key], "generation identity did not change")
+        self.state, self.proof, self.agent, self.batch = "ready", proof, None, None
+
+
+class Replay:
+    def __init__(self):
+        self.seq = 0
+        self.config = None
+        self.live = {}
+        self.reservations = set()
+        self.budgets = {}
+        self.cpu = Counter()
+        self.incomplete = set()
+        self.pool_cpu = self.unknown = self.transfers = self.resets = 0
+        self.fault = None
+        self.follow = None
+        self.quarantine = None
+
+    def interval(self, slot, event, group=None):
+        end, value = event["cpu_end"], event["cpu_us"]
+        require(end is None or natural(end), "invalid CPU counter")
+        if slot.cpu is None or end is None:
+            require(value is None, "unmeasured CPU charged as known")
+            self.unknown += 1
+            if group is not None:
+                self.incomplete.add(group)
+        else:
+            require(natural(value) and value == end - slot.cpu, "inconsistent CPU interval")
+            if group is None:
+                self.pool_cpu += value
+            else:
+                self.cpu[group] += value
+        slot.cpu = end
+
+    def reserve(self, data):
+        key, cfg = data["slot"], self.config
+        require(cfg and "strategy" in cfg, "requires 0.2 history from first reservation")
+        require(key not in self.reservations and len(self.live) < cfg["capacity"], "bad inventory")
+        pooled, reusable = data["pooled"], data["reusable"]
+        require(type(pooled) is bool and type(reusable) is bool, "invalid pool class")
+        require(not pooled or (not self.fault and cfg["strategy"] != "off"), "pool closed")
+        require(reusable == (pooled and cfg["strategy"] == "snapshot"), "invalid reuse policy")
+        require(data["reserved_mib"] == cfg["slot_mib"] > 0, "invalid reservation size")
+        self.live[key] = Slot(pooled, reusable, data["reserved_mib"], cfg["max_resets"])
+        self.reservations.add(key)
+
+    def budget(self, gid):
+        count, memory = self.budgets[gid]
+        sizes = [s.size for s in self.live.values() if s.group == gid]
+        require(len(sizes) <= count and sum(sizes) <= memory, "group over budget")
+
+    def activate(self, data):
+        ids = [entry["id"] for entry in data["agents"]]
+        slots = [
+            s
+            for s in self.live.values()
+            if s.state == "binding" and (s.group, s.batch) == (data["group"], data["batch"])
+        ]
+        require(ids and len(ids) == len(set(ids)) == len(slots), "partial activation")
+        require(set(ids) == {s.agent for s in slots}, "wrong batch")
+        for s in slots:
+            require(not (s.pooled and self.fault), "activation after pool fault")
+            if s.previous and s.previous != s.group:
+                require(s.reusable and s.generation > 0, "unverified cross-group handover")
+                self.transfers += 1
+            s.state, s.previous = "leased", s.group
+
+    def record(self, seq, kind, data):
+        require(seq == self.seq + 1, "missing audit event")
+        self.seq = seq
+        key = data.get("slot")
+        # pool_cpu and terminal revoked are part of two-record transfers.
+        if self.follow or kind in ("bind", "destroyed"):
+            require(self.follow == (kind, key), "missing CPU handoff")
+            self.follow = None
+        if self.quarantine and kind != "pool_reset_fault":
+            require((kind, key) == ("retiring", self.quarantine), "quarantine not retired")
+            self.quarantine = None
+        if kind == "start":
+            self.config = data
+        elif kind in ("create", "resize"):
+            gid = data["group"]
+            require((gid not in self.cpu) == (kind == "create"), "invalid group creation")
+            if kind == "create":
+                self.cpu[gid] = 0
+            else:
+                require(gid in self.budgets, "resize after deletion")
+            self.budgets[gid] = data["cpu"], data["memory_mib"]
+            self.budget(gid)
+        elif kind == "deleted":
+            del self.budgets[data["group"]]
+            require(
+                all(s.group != data["group"] for s in self.live.values()), "deleted while charged"
+            )
+        elif kind == "pool_reset_fault":
+            require(
+                self.quarantine
+                and self.live[self.quarantine].state == "resetting"
+                and data["quarantine_seq"] == seq - 1,
+                "orphan reset fault",
+            )
+            self.fault = seq
+            self.follow = ("retiring", self.quarantine)
+        elif kind == "pool_resume_fence":
+            require(not any(s.pooled for s in self.live.values()), "resumed with global inventory")
+            require(data.get("reset_fault_seq") == self.fault, "unacknowledged reset fault")
+            self.fault = None
+        elif kind == "reserve":
+            self.reserve(data)
+        elif kind == "leased":
+            self.activate(data)
+        elif kind == "exec":
+            require(
+                any(
+                    s.state == "leased" and s.agent == data["agent"] and s.group == data["group"]
+                    for s in self.live.values()
+                ),
+                "execution outside lease",
+            )
+        elif key is not None:
+            self.instance(key, kind, data)
+        else:
+            require(
+                kind
+                in {"batch_aborted", "interrupted_admissions", "deleting", "replenish", "prewarm"},
+                "unknown audit event",
+            )
+
+    def instance(self, key, kind, data):
+        s = self.live[key]
+        if kind in ("prepared", "reset_ok"):
+            s.ready(data, kind == "prepared")
+            self.resets += kind == "reset_ok"
+        elif kind == "pool_cpu":
+            require(s.state in ("ready", "retiring") and s.group is None, "wrong pool payer")
+            require(data["cpu_start"] == s.cpu, "pool CPU discontinuity")
+            self.interval(s, data)
+            self.follow = ("bind" if s.state == "ready" else "destroyed", key)
+        elif kind == "bind":
+            require(s.state == "ready" and data["generation"] == s.generation, "stale binding")
+            require(not (s.pooled and self.fault), "binding after pool fault")
+            require(s.size == data["reserved_mib"] and data["cpu_start"] == s.cpu, "bad charge")
+            s.state, s.agent, s.group, s.batch = (
+                "binding",
+                data["agent"],
+                data["group"],
+                data["batch"],
+            )
+            self.budget(s.group)
+        elif kind == "draining":
+            s.owner(data)
+            require(s.state in ("binding", "leased"), "invalid drain")
+            s.state = "draining"
+        elif kind == "revoked":
+            s.owner(data)
+            require(s.state in ("draining", "retiring") and s.group, "invalid revocation")
+            self.interval(s, data, s.group)
+            if s.state == "retiring":
+                self.follow = ("destroyed", key)
+            else:
+                s.state, s.group = "resetting", None
+        elif kind == "quarantine":
+            require(data["generation"] == s.generation, "stale quarantine")
+            self.quarantine = key
+        elif kind == "host_restart":
+            require(data["pooled"] == s.pooled and data["generation"] == s.generation, "wrong boot")
+        elif kind == "retiring":
+            s.owner(data)
+            require(s.state != "retiring" and data["from"] == s.state, "invalid retirement")
+            s.state = "retiring"
+        elif kind == "destroyed":
+            s.owner(data)
+            require(s.state == "retiring" and s.size == data["reserved_mib"], "invalid teardown")
+            del self.live[key]
+        else:
+            raise InvalidLedger("unknown slot event")
+
+    def finish(self, db):
+        require(self.config and self.follow is None and self.quarantine is None, "unfinished audit")
+        groups = 0
+        for row in db.execute("SELECT id,cpu_us,complete,state,cpu,memory_mib FROM groups"):
+            group = row["id"]
+            groups += 1
+            require(group in self.cpu and row["cpu_us"] == self.cpu[group], "group CPU mismatch")
+            require(
+                row["complete"] == (group not in self.incomplete), "group completeness mismatch"
+            )
+            expected = None if row["state"] == "deleted" else (row["cpu"], row["memory_mib"])
+            require(self.budgets.get(group) == expected, "group budget mismatch")
+        require(len(self.cpu) == groups, "missing group")
+        slots = 0
+        for row in db.execute("SELECT * FROM slots"):
+            s = self.live[row["id"]]
+            slots += 1
+            proof = json.loads(row["proof"]) if row["proof"] else None
+            require(
+                s.state == row["state"]
+                and s.proof == proof
+                and s.generation == row["generation"]
+                and s.pooled == row["pooled"]
+                and s.reusable == row["reusable"],
+                "inventory mismatch",
+            )
+            require(
+                s.agent == row["agent"]
+                and s.group == row["charged_to"]
+                and s.size == row["reserved_mib"],
+                "current charge mismatch",
+            )
+            require(
+                s.cpu == row["cpu_start" if s.group else "pool_start"], "open CPU interval mismatch"
+            )
+        require(len(self.live) == slots, "missing reservation")
+        return {
+            "events": self.seq,
+            "reservations": len(self.reservations),
+            "active_reservations": slots,
+            "groups_mib": sum(s.size for s in self.live.values() if s.group is not None),
+            "pool_mib": sum(s.size for s in self.live.values() if s.group is None),
+            "verified_resets": self.resets,
+            "cross_group_transfers": self.transfers,
+            "reset_blocked": self.fault is not None,
+            "measured_group_cpu_us": sum(self.cpu.values()),
+            "measured_pool_cpu_us": self.pool_cpu,
+            "unknown_intervals": self.unknown,
+        }
+
+
+def replay(path):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.executescript("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;")
+        require(db.execute("PRAGMA user_version").fetchone()[0] == 2, "requires ledger version 2")
+        history = Replay()
+        try:
+            for seq, kind, raw in db.execute("SELECT seq,kind,details FROM audit ORDER BY seq"):
+                history.record(seq, kind, json.loads(raw))
+            return history.finish(db)
+        except InvalidLedger as exc:
+            raise InvalidLedger(f"at event {history.seq}: {exc}") from None
+        except (TypeError, ValueError, KeyError, IndexError, AttributeError, RecursionError):
+            raise InvalidLedger(f"malformed or incomplete history at event {history.seq}") from None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ledger", type=Path)
+    parser.add_argument("--require-empty", action="store_true", help="require complete teardown")
+    args = parser.parse_args()
+    try:
+        result = replay(args.ledger)
+    except InvalidLedger as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    except (sqlite3.Error, OSError):
+        print("cannot read ledger or schema", file=sys.stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    if args.require_empty and result["active_reservations"]:
+        print("reservations still present", file=sys.stderr)
+        return 1
+    if result["unknown_intervals"]:
+        print("CPU measurement incomplete", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

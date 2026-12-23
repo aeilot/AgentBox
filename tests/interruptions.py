@@ -131,6 +131,7 @@ async def exercise(host):
     await tenant.delete()
     report = host.inspect()
     assert report["ledger"] == "ok" and report["created"] == report["destroyed"] == 4
+    assert host.verify_history(report, empty=True)["reset_blocked"]
     assert report["slots"] == report["reset_verified"] == report["reserved_mib"] == 0
     assert len(rows(host, "quarantine")) == 3 and len(rows(host, "revoked")) == 3
     if (await host.client("holder").info())["enforced"]:

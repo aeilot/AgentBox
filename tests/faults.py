@@ -307,6 +307,7 @@ async def suite(host):
     await forced_delete(host)
     await fail_third_binding(host)
     await shim_death(host)
+    assert not host.verify_history(host.inspect(), empty=True)["reset_blocked"]
 
 
 if __name__ == "__main__":

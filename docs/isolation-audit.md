@@ -115,6 +115,10 @@ done
 
 上面命令使用当前公告库和本机 `apk`。固定基线的摘要和版本适用于本次审计。构建器校验锁文件中的 SHA-256，更新锁文件前另行复核发行方签名、包内数据摘要和归档来源。管理员必须保护受信安装路径，文件哈希检查无法防御特权管理员在检查与打开之间替换文件。
 
+## 历史账本复查
+
+[离线工具](../tools/check_ledger.py)复算已提交的换代、跨组交接、槽位归属与 CPU 区间，分别检查有活动预留、故障排空和全部释放的状态。[负向样本](../tests/test_ledger_replay.py)覆盖缺失的序号、重编号后丢失的结算、改变基线或 VMM、重复代次身份、错误承担方、错误 CPU 总值与未测区间。用法及限制见[运维指南](operations/host.md)。
+
 ## 生产前仍需验证
 
 - 在实际部署的内核、QEMU、设备和镜像组合上复查 [QEMU 安全支持范围](https://www.qemu.org/docs/master/system/security.html) 和 [Landlock 的覆盖与限制](https://docs.kernel.org/userspace-api/landlock.html)。保留必要的系统更新和双人变更审核。

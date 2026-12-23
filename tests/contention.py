@@ -100,6 +100,7 @@ async def mixed(host, waves, snapshot):
         await group.delete()
     report = host.inspect()
     assert report["ledger"] == "ok" and report["reserved_mib"] == 0
+    assert not host.verify_history(report, empty=True)["reset_blocked"]
     assert report["created"] == report["destroyed"]
     warm_count = sum(size for kind, size in REQUESTS if kind == "warm")
     assert report["reset_verified"] == (warm_count * waves if snapshot else 0)

@@ -115,6 +115,7 @@ async def reset_fault(host):
     host.crash()
     status = host.pool_status()
     assert status["reset_blocked"] and status["draining"] and not status["paused"]
+    assert host.verify_history(host.inspect())["reset_blocked"]
     assert metrics(host)["agentbox_pool_reset_blocked"] == 1
     assert status["reset_fault_seq"] > status["last_quarantine_seq"]
     (fault,) = rows(host, "pool_reset_fault")
@@ -148,6 +149,7 @@ async def reset_fault(host):
     operator(host, "pool-drain")
     await eventually(lambda: host.inspect()["slots"] == 0)
     await asyncio.gather(*(g.delete() for g in (first, second, third)))
+    assert not host.verify_history(host.inspect(), empty=True)["reset_blocked"]
     print("PASS  reset failure blocks refill and queued work across restart, live peer preserved")
 
 

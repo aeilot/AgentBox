@@ -208,6 +208,9 @@ async def run(host, args, history):
     await eventually(history.empty)
     report = host.inspect()
     history.finish(report, turn, restarts)
+    replay = host.verify_history(report, empty=True)
+    assert replay["events"] == history.seq and not replay["reset_blocked"]
+    assert replay["cross_group_transfers"] == history.transfers
     assert not list((host.db / "slots").iterdir()) and not list(args.cgroup_root.glob("abx-*"))
     return {
         "environment": env,

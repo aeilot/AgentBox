@@ -151,6 +151,25 @@ class Host:
         data = subprocess.check_output([self.daemon, "audit", "--state-dir", self.db])
         return [json.loads(row) for row in data.splitlines()]
 
+    def verify_history(self, snapshot, *, empty=False):
+        """Use at a stable barrier, since inspect and replay read two snapshots."""
+        command = [sys.executable, ROOT / "tools/check_ledger.py", self.db / "ledger.sqlite"]
+        if empty:
+            command.append("--require-empty")
+        checked = subprocess.run(command, stdout=subprocess.PIPE, check=False)
+        cpu = snapshot["settled_cpu_us"]
+        assert checked.returncode == (2 if cpu["unknown_intervals"] else 0)
+        report = json.loads(checked.stdout)
+        assert report["reservations"] == snapshot["created"]
+        assert report["verified_resets"] == snapshot["reset_verified"]
+        assert report["active_reservations"] == snapshot["slots"]
+        assert report["groups_mib"] == snapshot["groups_mib"]
+        assert report["pool_mib"] == snapshot["pool_mib"]
+        assert report["measured_group_cpu_us"] == cpu["groups"]
+        assert report["measured_pool_cpu_us"] == cpu["pool"]
+        assert report["unknown_intervals"] == cpu["unknown_intervals"]
+        return report
+
     def __enter__(self):
         try:
             self.start()
