@@ -4,6 +4,8 @@
 
 Group 持有预算与数据，Agent 提交工作，Sandbox 提供执行边界，宿主通过有期限的租约把三者关联起来。
 
+[English architecture](architecture.md) · [接口参考](sdk.md) · [宿主操作](operations/host.md)
+
 ## 一次请求如何落到宿主
 
 ![Group 的逻辑归属、宿主控制面、独立执行面和全局预热池](architecture.zh-CN.svg)

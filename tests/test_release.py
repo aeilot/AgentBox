@@ -3,6 +3,9 @@
 import contextlib
 import io
 import json
+import os
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -18,6 +21,54 @@ import verify_release as release  # noqa: E402
 
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"]
 COMMIT = "a" * 40
+
+
+class InstallationDocs(unittest.TestCase):
+    def test_release_versions(self):
+        python = tomllib.loads((ROOT / "sdk/python/pyproject.toml").read_text())
+        node = json.loads((ROOT / "sdk/node/package.json").read_text())
+        self.assertEqual(python["project"]["version"], VERSION)
+        self.assertEqual(node["version"], VERSION)
+        self.assertIn(
+            f'__version__ = "{VERSION}"', (ROOT / "sdk/python/agentbox/__init__.py").read_text()
+        )
+        self.assertIn(
+            f"agentbox_runtime-{VERSION}-py3-none-any.whl", (ROOT / "README.md").read_text()
+        )
+        self.assertIn(f"agentbox-runtime-{VERSION}.tgz", (ROOT / "sdk/node/README.md").read_text())
+
+    @unittest.skipUnless(shutil.which("sha256sum"), "requires sha256sum")
+    def test_check_downloaded_assets_before_install(self):
+        # Only exercise the verification block, never install packages or start a service.
+        code = (ROOT / "deploy/INSTALL.md").read_text().split("```sh\n", 1)[1].split("```", 1)[0]
+        script, end, _ = code.partition("python3 -m venv")
+        self.assertTrue(end)
+        host = f"agentbox-{VERSION}-linux-{os.uname().machine}.tar.gz"
+        wheel = f"agentbox_runtime-{VERSION}-py3-none-any.whl"
+        node = f"agentbox-runtime-{VERSION}.tgz"
+        files = {host: b"host", wheel: b"python", node: b"node"}
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+
+            def check(sums, expected):
+                (folder / "SHA256SUMS").write_bytes(sums)
+                result = subprocess.run(
+                    ["sh", "-c", script], cwd=folder, capture_output=True, timeout=5
+                )
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+
+            for name in (host, wheel):
+                (folder / name).write_bytes(files[name])
+            complete = package.manifest(files)
+            check(complete, True)
+            check(package.manifest({host: files[host]}), False)
+            check(complete + package.manifest({host: files[host]}), False)
+            (folder / node).write_bytes(b"changed")
+            check(complete, False)
+            (folder / node).write_bytes(files[node])
+            check(complete, True)
+            (folder / host).write_bytes(b"changed")
+            check(complete, False)
 
 
 class Release(unittest.TestCase):

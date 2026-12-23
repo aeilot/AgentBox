@@ -1,36 +1,49 @@
-# AgentBox v1 release checks
+# AgentBox 1.1 release checks
 
-**Scope** · Linux KVM, one dedicated host, fixed diskless guest, one VM per Agent, no NIC, host filesystem mounts or passthrough. Evaluation date is 2026-12-23 UTC. The [v1.0.0 release](https://github.com/aeilot/AgentBox/releases/tag/v1.0.0) links to the [main workflow](https://github.com/aeilot/AgentBox/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush) for the tagged commit. Each host archive includes the full commit, daemon SHA-256 and guest digest in `release.json`.
+## TL;DR
 
-**Deployment decision** · Start with private execution. Single-use warming is available to explicitly authorized clients. Same-VM snapshot recycling remains experimental. Long-duration qualification was paused. This internal review does not clear mutually untrusted production tenants or establish a latency or availability guarantee.
+AgentBox 1.1 targets controlled workloads on dedicated Linux KVM hosts. Start with private offline execution. The tests below cover selected deployments and migrations. Independent review and long-duration qualification remain open.
 
-## What ran
+[Release files and final build checks](https://github.com/aeilot/AgentBox/releases/tag/v1.1.0) · [Installation](../deploy/INSTALL.md) · [Behavior and limits](1.1.md) · [Historical 1.0 results](qualification-1.0.md)
 
-| Environment | Completed checks |
+## Identify the build
+
+Each Linux archive includes `release.json` with the exact commit, architecture, Rust compiler, daemon SHA-256 and primary Guest digest. Match these values to the release before running a service. The [release validator](../tools/verify_release.py) compares the host payloads, binary architecture, checksums, license inventory, wheel and Node.js package to a clean checkout. The [release procedure](../CONTRIBUTING.md#assemble-a-release) repeats the checks after download.
+
+Build the Guest locally. The [stock pins](../guest/digests.json) and [optional image pins](../guest/profiles.digests.json) cover separate images. Use Guest protocol 7 with the 1.1 daemon. An operator-built OCI application has its own identity. Keep an inventory of its inputs and expected policy.
+
+## What ran during development
+
+The following runs are checkpoints on the way to 1.1. See the release for results against the exact distributed executables.
+
+| Environment | Check | Evidence |
+| --- | --- | --- |
+| x86-64 Linux, Ubuntu hosted runner, real KVM | Packaged musl daemon, installed systemd unit, reload during an active command, packaged clients, the VM suite and emergency pause | [Host and service CI](https://github.com/aeilot/AgentBox/actions/runs/51409419080) · [workflow](../.github/workflows/ci.yml) |
+| x86-64 Linux KVM | Browser and desktop images, runc, gVisor, DeerFlow lease manager, offline dependency installation and adapted BoxLite scripts | [Interactive job](https://github.com/aeilot/AgentBox/actions/runs/51413648422/job/158863995486) |
+| AArch64 Linux 6.18.70-0-virt, QEMU 10.1.5, nested KVM | Delegated cgroup v2, non-root worker, independent daemon restart, resource policies, both older ledger migrations, private sessions, shared members and volume accounting | [Resource readback](../tests/resources.py) · [upgrade](../tests/upgrade.py) · [sessions](../tests/sessions.py) · [shared members](../tests/shared.py) · [volumes](../tests/volumes.py) |
+| AArch64 KVM, one slot, two alternating Groups | 20 private leases, 20 single-use leases and 20 same-trust snapshot returns. All completed. Final reconciliation reported zero unknown CPU intervals | [Measurements](latency.md) and [raw observations](evidence/1.1-aarch64-latency.json) |
+| Apple silicon, QEMU HVF development mode | Interactive browser control and the reference BoxLite 0.17.4 workspace application | [Browser behavior](1.1.md#run-chromium-or-a-virtual-desktop) · [application comparison](1.1.md#reproduce-the-framework-comparison) |
+
+The Linux suites use short-lived credentials, service state and test data. The [main VM suite](../tests/run.py) starts 25 suites, each with its own service. Other checks use separate fixtures, including previous binaries, optional images and installed package environments. The [manual endurance workflow](endurance.md) is excluded from release acceptance.
+
+## Check the workload boundary
+
+| Requirement | Observed behavior |
 | --- | --- |
-| [x86-64 Ubuntu 24.04 installation check](https://github.com/aeilot/AgentBox/actions/runs/51251267837/job/158310989519), Linux 7.0.0-1018-aws, QEMU 8.2.2, KVM | Installed the release candidate under systemd. The separate client UID retained a live stream across reload. The installed wheel printed `42`. Global drain, emergency pause, private execution, resume, Prometheus validation and storage exhaustion recovery passed |
-| AArch64 Linux 6.18.70-0-virt, QEMU 10.1.5, nested KVM on Apple Silicon | Non-root execution, cgroup v2, seccomp, Landlock scopes, both SDKs, command-line client, both pool policies, control-plane loss, cleanup failures and independent ledger reconciliation. The functional harness and service tests exited successfully |
-| AArch64 Linux KVM with a separate ext4 state volume | Two abrupt virtual host stops, one per policy. In both runs, the new boot paused the pool, preserved the Group object, rejected replay, recorded one missing CPU interval and used a new VM after operator recovery |
-| AArch64 Linux KVM, [0.2 daemon](https://github.com/aeilot/AgentBox/tree/2ccd422a8f14ddc38e811fd726d3473847a3ffdc) and v1 daemon | [Actual upgrade and rollback](../tests/upgrade.py) preserved usage, bytes and spent request IDs. The old executable refused schema 3. A separately restored schema 2 copy retained the original data. Newer writes stayed on the v1 ledger |
-| macOS Apple Silicon, QEMU HVF development mode | Python and Rust examples, CLI byte streams and exit status, object quota and backup checks. The [README sample](../tests/clients.py) printed `45` across two private VMs. Development mode validates functionality only |
+| Three exclusive roles | The [AI Pipeline](ai-pipeline.md) keeps coder, reviewer and tester in separate VMs. Two Groups use six distinct leased VMs with three prebooted replacements under the single-use policy. Under the experimental snapshot policy the original three VMs complete six verified resets with no replacements |
+| Three Agents with a shared pair | [The mixed example](../examples/mixed_group.py) reports three Agents on two VMs and a total of 60. All compute reservations return to zero. The [client test](../tests/clients.py) also executes the README example |
+| Reopen a project | The [Pydantic AI application](../examples/workspace_migration.py) produced exits `1 → 19 → 0` and identical repaired file bytes on the two backends. The selected framework contract run passed 34 tests, skipped 5 and deselected 9 |
+| Retain live state | [DeerFlow](../tests/retention_provider.py) exercises two holders, two users, a restart, separate file scopes, timeout and late cleanup. Parked VMs remain charged. An expired lease cannot recover a live process |
+| Port Python callers | [21 selected upstream cases](../tests/compatibility.py) use six pinned scripts, changed imports, explicit image mappings and bounded paths. The complete suite includes extra cancellation and cleanup checks and verifies 23 VM destructions |
+| Move data and connect clients | [File archives](../tests/archives.py), [local bindings](../tests/bindings.py) and the [scoped gateway](../tests/remote.py) exercise distinct application contracts. Full VM image import and a general BoxLite REST API are outside this scope |
 
-The AArch64 KVM harness used a disposable Linux host with four vCPUs and 4 GiB RAM. The reboot checks used separate two-vCPU, 2 GiB hosts with a 768 MiB state volume. The packaged AArch64 daemon passed 42 functional checks including upgrade, both SDKs, the README example and service recovery. Its SHA-256 is `2155eca01e72e17d30622785bff76b4972f48717032145a39defda9371010716`. The same binary ran both reboot checks. These tests exercised the Linux daemon through a delegated cgroup. The complete systemd installation was tested on x86-64. [Guest digests](../guest/digests.json) are checked separately for each architecture.
+## Check failures and rollback
 
-## Workload and failure handling
+- [Upgrade](../tests/upgrade.py) creates a Group with data and a spent lease on the old daemon, verifies it on schema 7, checks refusal by the older daemon and restores a private copy of the original backup. The 1.0 path also runs the earlier wheel. Reconcile writes made after a backup separately.
+- [Interrupted handoffs](../tests/interruptions.py) cover uncertain transitions, quarantine and admission control. [Pool policy checks](../tests/policies.py) verify credential revocation, offline pause, maintenance and continued operation of private leases. An unknown CPU interval stays visible.
+- An [x86-64 candidate](https://github.com/aeilot/AgentBox/actions/runs/51411722048/job/158857334601) passed its VM suite but failed while reserving inodes on a disposable tmpfs. That job is excluded. The [fixture](../tests/storage.py) now measures the remaining balance before declaring the filesystem full and bounds allocations to the verified 256-inode mount. [Regression tests](../tests/test_storage_fixture.py) model a late release and refuse unstable balances. Three AArch64 runs then demonstrated offline drain, pause and recovery with both blocks and inodes exhausted.
+- Earlier builds encountered intermittent startup and initial snapshot-restore timeouts. The [historical review](isolation-audit.md) records the affected configurations. Successful short runs do not establish a long-term failure rate or a definitive cause for every timeout.
 
-- On [c7ac70a](https://github.com/aeilot/AgentBox/commit/c7ac70a78d03bf715eeee2da9dc2edb57bb511f6), the x86-64 short runs passed [independent log checks](../tools/check_endurance.py). Single-use inventory served 45 leases in 15 rounds over 47.11 seconds. Snapshot reuse served 51 leases in 17 rounds over 48.14 seconds, with 39 confirmed resets and 36 transfers. Both logs reconciled without unknown CPU intervals. These figures describe a candidate run before build path remapping. See the release notes for the final package run.
-- The [pipeline suite](../tests/pipeline.py) checks two principals and three exclusive MicroVMs per round. The single-use run used six distinct leased VMs and three prebooted replacements. The snapshot run used three original VMs, six verified resets and zero replacements. One round-to-round transfer occurred per original VM. The [migration verifier](../tools/verify_migration.py) checks the patch and all five upstream handlers.
-- [Mixed contention](../tests/contention.py) submitted ten leases from six principals for three physical slots. The AArch64 single-wave runs completed seven resets under the snapshot policy and zero under single use. All measured CPU intervals reconciled in each run.
-- [Interrupted transitions](../tests/interruptions.py) and [pool policy tests](../tests/policies.py) check revocation, unconfirmed reset, restart, queued requests, maintenance and continued operation of independent leases. Automatic draining keeps new global leases blocked after a reset failure.
-- [Storage and recovery](../tests/recovery.py) verify refusal of live backups, existing targets and changed digests. The [CLI suite](../tests/cli.py) checks a full host object budget, daemon restart, non-growing changes, Group deletion and reuse of a completed removal ID.
-- The [internal isolation review](isolation-audit.md) records earlier failures, dependency checks and remaining risks. The v1 Rust lockfile was also checked against [RustSec 29d9e4e](https://github.com/RustSec/advisory-db/tree/29d9e4e844651b31bd6068413007e75158cdb6e4). The check covered 97 dependencies, with no advisory matches or warnings at that revision.
+## What still needs deployment-specific evidence
 
-## What did not pass or finish
-
-The [first v1 packaging run](https://github.com/aeilot/AgentBox/actions/runs/51249176755/job/158304065811) passed VM tests and storage-pressure recovery, then failed the installed-service step. The installer refused the runner’s `/opt` directory. The [second run](https://github.com/aeilot/AgentBox/actions/runs/51250732886/job/158309222939) showed that `/usr/local/bin` was writable by all users on that runner. The [revised unit](https://github.com/aeilot/AgentBox/commit/c7ac70a78d03bf715eeee2da9dc2edb57bb511f6) loads the daemon and helper directly from `/usr/local/lib/agentbox/current` and limits PATH to system directories. It retains the ownership and permission checks. Both failed jobs are excluded from release acceptance.
-
-Earlier pre-release builds encountered a connection refusal during shim startup and intermittent timeouts during a VM’s first snapshot restore. The host now publishes a listening socket, confirms bidirectional guest readiness before sealing and probes the restored channel before issuing a fresh challenge. No definitive root cause for the intermittent timeout was established. Short successful runs cannot determine its long-term recurrence rate.
-
-Two early AArch64 tests on [8a59c90](https://github.com/aeilot/AgentBox/tree/8a59c90) were deliberately stopped before their planned 20 hours. The last snapshot checkpoint covered 2,473 rounds. The last single-use checkpoint covered 1,582 rounds. Neither had a terminal verification receipt. The corresponding manual x86-64 workflows were cancelled. **No multi-hour run is counted as a v1 pass.** The [endurance plans](endurance.md) remain available for a separately authorized qualification campaign.
-
-Individual virtual host stops exercise recovery from loss of an operating system. They cannot certify persistence through physical media failure. The tests do not cover every device buffer, physical page, timing channel, host compromise or deployment-specific dependency. Read [SECURITY.md](../SECURITY.md) before accepting a workload.
+Use the [security policy](../SECURITY.md) and the actual workload contract before admitting applications. A shared VM requires mutual trust between members. A snapshot inventory requires one trust domain. No check proves erasure of every device buffer, physical page or timing signal. The short measurements do not establish a throughput guarantee, a load SLO or a speed comparison to BoxLite. Multi-hour operation, independent review and production acceptance on the target machines remain separate decisions.

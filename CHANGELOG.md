@@ -1,16 +1,29 @@
 # Changelog
 
-## 1.1.0 · Unreleased
+## 1.1.0 · 2026-12-23
 
-- Keep a project across VMs with a fenced writer, verified versioned saves, an independent
-  host workspace budget and backup validation. The ledger migrates to schema 4.
+A Group can run three Agents on two VMs, preserve a project across new VMs or keep a private session alive between turns. Exclusive offline execution remains the default. See the [1.1 guide](docs/1.1.md) and [release evidence](docs/qualification.md).
 
-- Move bounded binary trees through the SDK and CLI without giving the daemon host paths.
+### Application changes
 
-- Pass a working directory and per-command environment through Python, Rust or the CLI.
-  Empty options preserve v1 request identity. An unsupported host rejects new semantics.
-- Rebuild both guest architectures for internal protocol 5. Drain old leases, back up
-  the ledger and change the daemon and guest pin together. See [the 1.1 guide](docs/1.1.md).
+- Supply per-command `cwd` and `env`. Transfer bounded directory trees, save a versioned project and fork named volumes with Group-local copy-on-write blocks. Export or import verified project files.
+- Opt into shared execution for cooperating Agents. Keep live private sessions with bounded retention. Reattach to jobs with output cursors, a terminal and signals.
+- Migrate selected BoxLite Python operations with scoped async and blocking adapters. Use explicit Pydantic AI and DeerFlow providers for project and session lifetimes.
+- Use approved service routes, a private browser or an offline desktop. A separate, scoped mTLS gateway accepts short remote commands.
+- Add [Go, Node.js and C clients](docs/bindings.md) alongside Python, Rust and the CLI. Release downloads now include a Node.js tarball.
+
+### Host changes
+
+- Configure approved VM shapes and pinned OCI workloads. Optional runc and gVisor images run inside private MicroVMs.
+- Enforce multi-shape capacity, configurable CPU weights, CPU burst and memory protection. Reclaim idle sessions explicitly or under a configured memory watermark.
+- Report host reservations, shared membership, parked leases, workspace staging and volume blocks. Preserve unknown CPU intervals and account for the pool separately.
+- Verify historical ledger upgrades, recheck a full disposable filesystem before exercising offline pause and verify each requested release download.
+
+### Upgrade requirements
+
+[Drain and back up the host](deploy/INSTALL.md#upgrades-and-recovery) before the first start. SQLite schemas 2 and 3 migrate to 7. Rebuild every Guest for internal protocol 7 and change pins together with the host. The public protocol stays at 1. New operations use advertised capabilities. Older daemons require restoration of their matching offline backups.
+
+Same-VM snapshot reuse remains experimental and restricted to one trust domain. Independent review and long-duration qualification remain open.
 
 ## 1.0.0 · 2026-12-23
 

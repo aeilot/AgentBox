@@ -1,6 +1,6 @@
 # 0.1 验证记录
 
-> 这是首版的历史记录。复现该版本请使用 [85160cc](https://github.com/aeilot/AgentBox/tree/85160cc5d278e76f0131ee1afa7a1b3958848636)。当前的镜像、池策略和验证步骤见 [0.2 隔离审计](isolation-audit.md) 和[长稳测试](endurance.md)。
+> 这是首版的历史记录。复现该版本请使用 [85160cc](https://github.com/aeilot/AgentBox/tree/85160cc5d278e76f0131ee1afa7a1b3958848636)。当前镜像与验证步骤见 [1.1 验收](qualification.md)和[池策略](warm-pool.md)。[历史隔离记录](isolation-audit.md)保留当时的限制。
 
 ## 结论与证据边界
 

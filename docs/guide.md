@@ -1,6 +1,6 @@
 # AgentBox 1.1 guide
 
-[Install a host](../deploy/INSTALL.md) · [Detailed 1.1 examples](1.1.md) · [Language bindings](bindings.md) · [Security boundary](../SECURITY.md) · [Release checks](qualification.md) · [中文 SDK 参考](sdk.md)
+[Install a host](../deploy/INSTALL.md) · [Architecture](architecture.md) · [Detailed 1.1 examples](1.1.md) · [Language bindings](bindings.md) · [Security boundary](../SECURITY.md) · [Release checks](qualification.md) · [中文 SDK 参考](sdk.md)
 
 A single Linux daemon owns the machine’s inventory. A **principal** is the local identity named in an operator-issued credential. Each **Group** belongs to one principal and has a stable ID, budgets, configuration and durable data. Each **Agent** gets a time-limited execution handle. By default the handle grants exclusive use of one private, offline VM.
 

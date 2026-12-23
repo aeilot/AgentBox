@@ -6,14 +6,21 @@ Start with controlled applications and disposable data. Keep snapshot reuse off 
 
 ## 1. Verify and build
 
-Download the archive matching `uname -m`, the Python wheel and `SHA256SUMS` from the [same release](https://github.com/aeilot/AgentBox/releases). Verify their origin before running any code. In a new directory containing those three files run the following as a normal user. Replace the version for a different release.
+Download the archive matching `uname -m`, the Python wheel and `SHA256SUMS` from [v1.1.0](https://github.com/aeilot/AgentBox/releases/tag/v1.1.0). The manifest lists both Linux architectures, the Python wheel and the optional Node.js package. Verify their origin before running any code. Start in a new directory with the files you need. Check each downloaded file as a normal user.
 
 ```sh
 set -eu
-host="agentbox-1.0.0-linux-$(uname -m)"
-wheel=agentbox_runtime-1.0.0-py3-none-any.whl
-test -f "$host.tar.gz" && test -f "$wheel"
-sha256sum --check --ignore-missing SHA256SUMS
+host="agentbox-1.1.0-linux-$(uname -m)"
+wheel=agentbox_runtime-1.1.0-py3-none-any.whl
+node=agentbox-runtime-1.1.0.tgz
+verify_asset() {
+  test -f "$1"
+  digest=$(awk -v file="$1" '$2 == file { count++; print $1 } END { if (count != 1) exit 1 }' SHA256SUMS)
+  printf '%s  %s\n' "$digest" "$1" | sha256sum -c -
+}
+verify_asset "$host.tar.gz"
+verify_asset "$wheel"
+if test -f "$node"; then verify_asset "$node"; fi
 python3 -m venv .venv
 .venv/bin/python -m pip install --no-index "$wheel"
 tar -xzf "$host.tar.gz"
@@ -22,7 +29,9 @@ sha256sum -c --quiet SHA256SUMS
 python3 tools/build_guest.py
 ```
 
-The builder requires `curl` and access to the Alpine package mirror on the first build. It verifies locked packages and creates a local kernel and initramfs. The installer checks the combined image identity against the release. Do not edit the pinned digest to resolve a mismatch. Use `--offline --cache PATH` with a verified cache for offline installation.
+The builder requires `curl` and access to the Alpine package mirror on the first build. It verifies locked packages and creates a local kernel and initramfs. The installer checks the combined image identity against the release. Do not edit the pinned digest to resolve a mismatch. Use `--offline --cache PATH` with a verified cache for offline installation. Configure [additional profiles](https://github.com/aeilot/AgentBox/blob/v1.1.0/docs/1.1.md#approve-additional-machine-profiles) separately.
+
+For Node.js 20 or newer, install the verified file in an application project with `npm install --ignore-scripts /absolute/path/to/agentbox-runtime-1.1.0.tgz`. See the [bindings guide](https://github.com/aeilot/AgentBox/blob/v1.1.0/docs/bindings.md) for the API surface and the Go and C source builds.
 
 ## 2. Install the host
 
@@ -69,9 +78,9 @@ Expect `42`, a zero exit status and no remaining slots on this otherwise idle ho
 
 ## Upgrades and recovery
 
-1. Stop new application requests. Run `sudo -u agentbox /usr/local/lib/agentbox/current/agentboxd pool-drain --state-dir /var/lib/agentbox`, wait for global and private work to finish, and check `inspect` for zero slots. Then stop the service. Retain the previous release, its locally built image and the administrator configuration.
+1. Stop new application requests. Run `sudo -u agentbox /usr/local/lib/agentbox/current/agentboxd pool-drain --state-dir /var/lib/agentbox`. Finish pending project saves, stop private work, close all shared Agents and discard parked sessions. Confirm zero slots with `inspect`, then stop the service. Retain the previous release, its locally built images and the administrator configuration.
 2. Save a verified offline copy. Use a private directory owned by the service account outside the state tree. Store the printed digest independently. This file contains application data, history and usage records. Treat it as confidential.
-3. Install the new archive using `--switch` after verifying it and building the image. Reload systemd, start the service and check the state before allowing requests. Schema 2 migrates to 3 on first start. A v0.2 daemon cannot open schema 3.
+3. Build the matching Guest and update image pins. The 1.1 daemon requires Guest protocol 7, including for additional profiles. The public protocol stays at 1. Verify the files and install with `--switch` while stopped. Reload systemd, start the service and check state and capacity before admitting requests. First start migrates 0.2 (schema 2) or 1.0 (schema 3) to schema 7. Both older versions refuse the new ledger. Rebuild warm inventory only after checking the new configuration.
 4. To roll back binaries, use the previous verified installer with `--switch` while stopped. For an incompatible schema, restore the corresponding offline backup into a **new** directory, preserve the failed state separately, and select the restored state before starting. Newer writes require separate reconciliation. Reissue credentials and confirm the pool is paused. Review the audit and storage totals before running `pool-resume`. Restore never overwrites an existing directory.
 
 ```sh
@@ -85,4 +94,4 @@ sudo -u agentbox /usr/bin/python3 -I /usr/local/lib/agentbox/current/tools/backu
   --state-dir /var/backups/agentbox/rehearsal
 ```
 
-For the API, pool policy, monitoring and recovery procedures, see the [operator guide](https://github.com/aeilot/AgentBox/blob/main/docs/guide.md). The host archive contains license notices in `licenses/` and `third_party/`. Build and test dependencies are included in the Cargo inventory. QEMU and generated guest files are not included.
+For the API, pool policy, monitoring and recovery procedures, see the [operator guide](https://github.com/aeilot/AgentBox/blob/v1.1.0/docs/guide.md). The host archive contains license notices in `licenses/` and `third_party/`. Build and test dependencies are included in the Cargo inventory. QEMU and generated guest files are not included.

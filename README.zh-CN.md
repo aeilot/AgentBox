@@ -1,16 +1,20 @@
 # AgentBox
 
-[English](README.md) · [安装发布包](deploy/INSTALL.md) · [1.0 版本说明](CHANGELOG.md)
+[English](README.md) · [安装发布包](deploy/INSTALL.md) · [1.1 版本说明](CHANGELOG.md)
 
-**面向 AI Agent 的单机执行运行时。** Group 持有配额和持久数据，Agent 提交命令，Sandbox 提供隔离。Rust 守护进程统一调度，Python 和 Rust 客户端通过本地 Unix socket 访问服务。
+**在 Linux 上执行 Agent，虚机退出后仍可继续同一个项目。**
 
-1.0 支持 Linux 上的独占 QEMU/KVM MicroVM。每台 VM 有独立内核、1 vCPU、512 MiB 内存、临时文件系统和一个执行 shim。没有网卡、宿主目录挂载或直通设备。客户端断开后，Group 和已提交数据仍可打开。
+AgentBox 是单机沙箱运行时。Group 持有配额、项目和缓存，Agent 执行任务，Sandbox 决定隔离边界。宿主上的 Rust 守护进程负责准入、记账与恢复，QEMU/KVM 和 cgroup v2 落实执行限制。
+
+[混合执行示例](examples/mixed_group.py)让 planner 和 coder 共享环境，tester 独占一台 VM。三个 Agent 从同一 Group 取用资源。迁移自 BoxLite 的 [AI Pipeline](docs/ai-pipeline.md) 则为每个角色都分配独占 VM。
+
+![Group 持有项目，三个 Agent 使用两台 VM，独立的全局预热库存由宿主管理。](docs/architecture.zh-CN.svg)
 
 > **生产边界**　默认关闭全局池。需要低启动延迟时，先在受控主机上试用单次租用的 `replace` 模式。`snapshot` 可在同一信任域内验证原 VM 跨组复用。两者尚未通过独立安全评审，请勿向互不信任的生产租户开放。详见[隔离审计](docs/isolation-audit.md)和[安全边界](SECURITY.zh-CN.md)。
 
 ## 安装与命令行
 
-按[安装说明](deploy/INSTALL.md)建立本地服务和凭据。1.0 提供 Linux x86_64 与 AArch64 宿主包、Python wheel 及文件摘要。安装包不含 Guest 镜像。使用包内工具在本地从已锁定的软件包构建。长时验收仍未完成，已通过和未完成的检查见[验证记录](docs/qualification.md)。
+按[安装说明](deploy/INSTALL.md)建立本地服务和凭据。1.1 提供 Linux x86-64 与 AArch64 宿主包、Python wheel、Node.js 安装包及 SHA-256 校验和。安装包不含 Guest 镜像。使用包内工具在本地从已锁定的软件包构建。长时验收仍未完成，已通过和未完成的检查见[验证记录](docs/qualification.md)。
 
 ```sh
 agentbox info
@@ -18,6 +22,18 @@ agentbox run -- python3 -c 'print(6 * 7)'
 ```
 
 `agentbox run` 默认创建临时 Group，等待 VM 回收后删除该组。若希望保存结果，先执行 `agentbox create demo` 并传入 `--group` 对应的 ID。项目名使用 1–96 个 ASCII 字母、数字、下划线、短横线或点。`group.artifacts()` 和 `group.remove(key)` 可列出和删除对象，单组上限为 512 个对象、8 MiB，宿主正文总预算默认为 1 GiB。
+
+## 按需保留状态
+
+| 需要保留什么 | 入口 | 生命周期 |
+| --- | --- | --- |
+| 已提交的项目文件 | [`group.workspace("editor")`](docs/1.1.md#keep-a-group-project-across-leases) | `await checkout.save()` 发布版本，下一台 VM 按 Group ID 检出 |
+| 缓存分支 | [`group.create_volume("cache")`](docs/1.1.md#keep-named-volumes-and-fork-a-cache) | 组内写时复制，未变更的块只计一次 |
+| 一台活动 VM | [`group.open_session(thread)`](docs/1.1.md#retain-a-live-private-session) | 停放阶段仍占用原 Group 的配额，有空闲期限和硬截止 |
+| 交互命令 | [`agent.start(...)`](docs/1.1.md#reconnect-to-a-command-or-service) | 在有效租约内按执行 ID 和游标重连 |
+| 可信成员之间的环境 | [`isolation="shared"`](docs/1.1.md#when-agents-share-one-environment) | 文件系统和 UID 共享，最后一名成员退出才释放 VM |
+
+默认每个 Agent 使用私有离线 MicroVM。宿主可[登记更多规格、OCI 应用、runc 和 gVisor](docs/1.1.md#approve-additional-machine-profiles)。两种容器运行时均在私有 VM 内执行。[服务通道](docs/1.1.md#connect-an-approved-service)、[浏览器与桌面](docs/1.1.md#run-chromium-or-a-virtual-desktop)和[远程网关](docs/1.1.md#run-a-scoped-remote-command)都需显式配置。
 
 ## 运行一个 Agent
 
@@ -76,7 +92,7 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
 
 ## Host-level Global Warm Sandbox Pool
 
-![两组先后领取三台独占 MicroVM。宿主在撤权后选择单次销毁补建或原机快照重置，核实交接再授权。](docs/architecture.zh-CN.svg)
+![两组先后领取三台独占 MicroVM。宿主在撤权后选择单次销毁补建或原机快照重置，核实交接再授权。](docs/pool-handoff.zh-CN.svg)
 
 宿主管理员为一台机器选定池策略。客户端可进一步收紧要求。全局库存需要 `--global` 凭据。使用快照时，服务启动和凭据签发都要加上 `--allow-snapshot-reuse`。私有执行保持独立。
 
@@ -97,12 +113,21 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
 
 默认每台预留 768 MiB，三台合计 2304 MiB。每个实例终身使用一个固定 cgroup。换租只转移账本上的归属，宿主始终只预留一次。控制面通过文件描述符传递将执行流交给 shim，守护进程重启期间已授权的流仍可继续。
 
-**第一项替代验收**覆盖 [BoxLite 上游示例](https://github.com/boxlite-ai/boxlite/blob/911b12897b92ffbc34fd0d07bc355cc743e23652/examples/python/07_advanced/ai_pipeline/host.py)。coder、reviewer、tester 各自独占一台 VM。两组各跑一轮，快照模式要求三台原 VM 累计完成六次重置，无补建。单次租用模式则核对六台不同的 VM 和三台待用库存。详见[迁移补丁与验收](docs/ai-pipeline.md)。该结果只覆盖指定工作负载。通用 OCI 镜像、共享执行、容器、gVisor、持久卷和 GPU 仍在后续计划内。
+在一次[单槽 AArch64 KVM 短测](docs/latency.md)中，每种策略运行 20 次。私有冷启动中位数为 945 ms，领取就绪的单次实例为 3.66 ms，补货等待为 999 ms。
+
+## 从 BoxLite 迁移
+
+**第一项替代验收**覆盖 [BoxLite 上游示例](https://github.com/boxlite-ai/boxlite/blob/911b12897b92ffbc34fd0d07bc355cc743e23652/examples/python/07_advanced/ai_pipeline/host.py)。coder、reviewer、tester 各自独占一台 VM。两组各跑一轮，快照模式要求三台原 VM 累计完成六次重置，无补建。单次租用模式则核对六台不同的 VM 和三台待用库存。详见[迁移补丁与验收](docs/ai-pipeline.md)。
+
+[Python 适配器](docs/1.1.md#migrate-python-command-callers)覆盖选定的 Box、SimpleBox 和 CodeBox 操作，需要绑定 Group 和镜像映射。Pydantic AI 与 DeerFlow 分别验证跨虚机恢复项目和续领原环境。依赖实时宿主挂载、任意镜像拉取、公网访问或整机导入的应用仍需改造。GPU 和跨机调度不在 1.1 范围内。
 
 ## 设计与运行
 
 | 文档 | 内容 |
 | --- | --- |
+| [1.1 使用示例](docs/1.1.md) | Python、Rust 和 CLI 的参数、限制和升级 |
+| [迁移差距](docs/boxlite-gap-analysis.md) | 按工作负载选择后端和回退路径 |
+| [语言绑定](docs/bindings.md) | Go、Node.js 与 C 的调用和验收 |
 | [隔离审计](docs/isolation-audit.md) | 已修复问题、测试证据和剩余风险 |
 | [长稳测试](docs/endurance.md) | 真实 KVM、跨组交接、资源采样及判定规则 |
 | [实施计划](docs/implementation.md) | 已交付范围、下一步和生产准入条件 |

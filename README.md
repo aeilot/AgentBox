@@ -1,26 +1,28 @@
 # AgentBox
 
 [![Runtime checks](https://github.com/aeilot/AgentBox/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/aeilot/AgentBox/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
-[Releases](https://github.com/aeilot/AgentBox/releases) · [Install](deploy/INSTALL.md) · [Guide](docs/guide.md) · [Security](SECURITY.md) · [简体中文](README.zh-CN.md)
+[Releases](https://github.com/aeilot/AgentBox/releases) · [Install](deploy/INSTALL.md) · [Guide](docs/guide.md) · [Architecture](docs/architecture.md) · [Security](SECURITY.md) · [简体中文](README.zh-CN.md)
 
-**Run AI agents in exclusive Linux MicroVMs. Keep the project alive between runs.**
+**Run AI agents on Linux. Keep their projects when the VMs stop.**
 
-A **Group** owns a CPU budget, memory budget and durable objects. An **Agent** leases a MicroVM to run commands. When the lease ends, the VM can go away. Another process can reopen the Group by ID and read the results.
+AgentBox is a single-host sandbox runtime built on Rust, QEMU/KVM and cgroup v2. Create a **Group** to own budgets, files and caches. Start **Agents** inside it and choose which ones share a **Sandbox**. The host daemon handles admission, accounting and recovery.
 
-AgentBox runs on one Linux host. A Rust daemon coordinates QEMU/KVM, cgroup v2 and a SQLite ledger. The CLI, Python SDK and Rust SDK connect over a local Unix socket.
+The [mixed Group example](examples/mixed_group.py) runs a planner and coder together while the tester gets an exclusive VM. All three Agents draw from one Group budget. The [AI Pipeline](docs/ai-pipeline.md) uses three exclusive VMs.
+
+![A Group owns durable data. Three Agents use two VMs and the host maintains a separate warm pool.](docs/architecture.svg)
 
 > [!IMPORTANT]
-> **v1.0 targets controlled deployments on dedicated hosts.** Private VMs are the default. Single-use prewarming is opt-in. Same-VM snapshot reuse is experimental and limited to one trust domain. Independent security review and long-duration qualification remain open. See the [release checks](docs/qualification.md).
+> **v1.1 targets controlled deployments on dedicated Linux hosts.** Private, offline MicroVMs are the default. Single-use prewarming is opt-in. Snapshot reuse is experimental and limited to one trust domain. Independent security review and long-duration qualification remain open. See the [release checks](docs/qualification.md).
 
 ## Run a command
 
-**Setting up a host?** Follow the [Linux installation guide](deploy/INSTALL.md). Release archives are available for x86-64 and AArch64. They include the daemon, systemd files, verification tools and a builder for the locked guest image.
+**Setting up a host?** Follow the [Linux installation guide](deploy/INSTALL.md). Release archives are available for x86-64 and AArch64. Verify the [release checksums](deploy/INSTALL.md#1-verify-and-build) first. The archives include the daemon, systemd files, verification tools and a builder for the locked guest image.
 
-**Already have access?** Install the [release wheel](https://github.com/aeilot/AgentBox/releases/latest) with Python 3.11+ on the host. Set the socket and credential paths supplied by the operator.
+**Already have access?** Install the [release wheel](https://github.com/aeilot/AgentBox/releases/tag/v1.1.0) with Python 3.11+ on the host. Set the socket and credential paths supplied by the operator.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install --no-index ./agentbox_runtime-1.0.0-py3-none-any.whl
+.venv/bin/python -m pip install --no-index ./agentbox_runtime-1.1.0-py3-none-any.whl
 . .venv/bin/activate
 export AGENTBOX_SOCKET=/run/agentbox/api.sock
 export AGENTBOX_TOKEN_FILE="$HOME/.config/agentbox/demo.key"
@@ -71,9 +73,21 @@ The example deletes its project on exit. To keep a project, save `group.id` and 
 
 [Python example](examples/hello.py) · [Rust example](examples/hello.rs) · [Three-agent AI Pipeline](examples/ai_pipeline.py) · [CLI and SDK reference](docs/guide.md)
 
+## Choose what survives a turn
+
+| Goal | Interface | What happens at the end |
+| --- | --- | --- |
+| Work on the same project in a later VM | [`group.workspace("editor")`](docs/1.1.md#keep-a-group-project-across-leases) | `await checkout.save()` publishes a version. Reopen the Group to check it out |
+| Branch a dependency cache | [`group.create_volume("cache")`](docs/1.1.md#keep-named-volumes-and-fork-a-cache) | A fork shares unchanged blocks within this Group |
+| Keep a live environment between calls | [`group.open_session(thread)`](docs/1.1.md#retain-a-live-private-session) | A parked VM stays charged until resumed, discarded or expired |
+| Reconnect to an interactive command | [`agent.start(...)`](docs/1.1.md#reconnect-to-a-command-or-service) | Attach by ID and cursor while its lease is valid |
+| Share one trusted environment | [`isolation="shared"`](docs/1.1.md#when-agents-share-one-environment) | Members share files and a UID. The last exit releases the VM |
+
+Operators can approve [additional VM shapes, OCI applications, runc and gVisor](docs/1.1.md#approve-additional-machine-profiles). Both container runtimes run inside a private MicroVM. [Named services](docs/1.1.md#connect-an-approved-service), [Chromium and X11](docs/1.1.md#run-chromium-or-a-virtual-desktop) and the [scoped remote gateway](docs/1.1.md#run-a-scoped-remote-command) each require explicit setup.
+
 ## How the warm pool works
 
-The host can prepare VMs ahead of demand. Each VM has a separate kernel, one vCPU, 512 MiB of guest memory and an ephemeral filesystem. It has no network adapter, host directory mounts or passthrough devices.
+The host can prepare VMs before a Group requests them. The primary profile has one vCPU, 512 MiB of guest memory and a 768 MiB host reservation. Each VM has its own kernel. Warm inventory is offline, carries no tenant files and must match the requested profile and policy.
 
 | SDK request | Host policy | After a lease |
 | --- | --- | --- |
@@ -83,18 +97,23 @@ The host can prepare VMs ahead of demand. Each VM has a separate kernel, one vCP
 
 Use `warm="required"` to wait for inventory. A fresh-only request cannot use a snapshot pool. Snapshot reuse requires explicit consent from the operator, the credential and the caller. An unconfirmed reset blocks new global leases and drains inventory until operator recovery.
 
-![Two Groups use three exclusive MicroVMs in sequence. Revoke access, settle CPU usage, replace or verify the VM, then commit the next batch.](docs/architecture.svg)
+![Two Groups use three exclusive MicroVMs in sequence. Revoke access, settle CPU usage, replace or verify the VM, then commit the next batch.](docs/pool-handoff.svg)
 
 Each VM stays in its own cgroup. The host reserves capacity once. A Group is charged from binding until revocation is confirmed. The pool accounts for preparation and reset. Unknown CPU intervals stay visible in the ledger.
+
+In one [AArch64 KVM trial](docs/latency.md), the median private spawn took 945 ms and claiming an already-ready single-use VM took 3.66 ms. The median wait for a ready replacement was 999 ms. The trial used one slot and 20 requests per policy.
 
 ## BoxLite migration
 
 The [AI Pipeline port](docs/ai-pipeline.md) preserves all five handlers in the [pinned upstream example](https://github.com/boxlite-ai/boxlite/blob/911b12897b92ffbc34fd0d07bc355cc743e23652/examples/python/07_advanced/ai_pipeline/host.py). The coder, reviewer and tester each receive their own VM. [Run it with the installed SDK](docs/guide.md#run-the-boxlite-ai-pipeline) or use the integration tests to exercise two independent Groups under both pool policies.
 
-The supported workload uses a fixed, diskless Linux guest. Arbitrary OCI images, network access, persistent guest volumes, shared execution, GPUs and multi-host scheduling are outside v1.
+The [Python migration adapter](docs/1.1.md#migrate-python-command-callers) covers selected Box, SimpleBox and CodeBox operations with an explicit Group and approved image mappings. The [Pydantic AI comparison](docs/1.1.md#reproduce-the-framework-comparison) repairs a project, releases the VM and reopens the files. The [DeerFlow provider](docs/1.1.md#connect-deerflow-to-a-retained-session) retains the original VM between turns.
+
+Applications that depend on live host mounts, unapproved images, arbitrary internet access or full VM import still need changes. GPUs and multi-host scheduling are outside this release.
 
 ## Operate and contribute
 
+- [Explore the 1.1 API](docs/1.1.md) and [Go, Node.js and C clients](docs/bindings.md)
 - [Install, upgrade and roll back](deploy/INSTALL.md)
 - [Manage credentials, budgets, pool recovery and monitoring](docs/guide.md)
 - [Check release evidence and limitations](docs/qualification.md)

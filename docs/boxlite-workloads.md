@@ -2,7 +2,7 @@
 
 ## TL;DR
 
-把同一份输入在两侧跑完，核对业务结果、状态归属和回收，再决定能否迁移。1.0 基线只覆盖 W0 指定范围。后续结果见 [1.1 开发记录](1.1.md)。
+把同一份输入在两侧跑完，核对业务结果、状态归属和回收，再决定能否迁移。1.1 覆盖下表的选定场景。[行为差异](boxlite-gap-analysis.md)决定哪些应用仍需原后端。
 
 ## 基线怎么读
 
@@ -11,9 +11,9 @@
 | 证据 | 已核对的内容 | 适用范围 |
 | --- | --- | --- |
 | [BoxLite 固定样例](https://github.com/boxlite-ai/boxlite/blob/911b12897b92ffbc34fd0d07bc355cc743e23652/examples/python/07_advanced/ai_pipeline/host.py) | 历史实测使用 BoxLite 0.17.1 和 Apple Silicon，观察到测试通过、审查批准及流水线成功 | [原始记录](ai-pipeline.md#实际结果)只覆盖该版本和样例 |
-| [BoxLite v0.17.4 的 host.py](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/07_advanced/ai_pipeline/host.py) | 2026-12-23 重新核对 SHA-256、应用补丁并比较五个处理函数的语法树。文件与固定样例逐字节相同 | 本次没有重跑 v0.17.4 的原生 VM，不能把源码相同推论为运行时等价 |
-| [AgentBox v1.0.0 发布任务](https://github.com/aeilot/AgentBox/actions/runs/51254199644/job/158320567811) | x86-64 KVM 安装版跑通三角色示例。两个独立短测分别完成 45 次单次租用和 48 次快照租用，后者确认 36 次重置和 36 次跨组交接 | 短测租用次数与下方两轮 Pipeline 的计数分开。AArch64 和停机恢复见[验收记录](qualification.md) |
-| [Pydantic AI](https://github.com/pydantic/pydantic-ai/blob/8b126206ad268d6d5c6a7a5247a8ea6844d33064/tests/harness/boxlite_sandbox/test_boxlite_live.py) 和 [DeerFlow](https://github.com/bytedance/deer-flow/blob/46748a72e9219a0ea181f5932741837a9da3ba2d/backend/packages/harness/deerflow/community/boxlite/provider.py) | 选取公开的真实调用代码和测试，分别固定至 `8b12620`、`46748a7` | 作为需求来源。尚未在 AgentBox 上运行这两个框架的完整测试，也未假定它们安装的是同一个 BoxLite 版本 |
+| [BoxLite v0.17.4 的 host.py](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/07_advanced/ai_pipeline/host.py) | 2026-12-23 重新核对 SHA-256、应用补丁并比较五个处理函数的语法树。文件与固定样例逐字节相同 | 没有重跑 v0.17.4 原生 AI Pipeline。该版本的编程工作区对照另见 W3 |
+| [AgentBox v1.0.0 发布任务](https://github.com/aeilot/AgentBox/actions/runs/51254199644/job/158320567811) | x86-64 KVM 安装版跑通三角色示例。两个独立短测分别完成 45 次单次租用和 48 次快照租用，后者确认 36 次重置和 36 次跨组交接 | 短测租用次数与下方两轮 Pipeline 的计数分开。AArch64 和停机恢复见[1.0 验收记录](qualification-1.0.md) |
+| [Pydantic AI](https://github.com/pydantic/pydantic-ai/blob/8b126206ad268d6d5c6a7a5247a8ea6844d33064/tests/harness/boxlite_sandbox/test_boxlite_live.py) 和 [DeerFlow](https://github.com/bytedance/deer-flow/blob/46748a72e9219a0ea181f5932741837a9da3ba2d/backend/packages/harness/deerflow/community/boxlite/provider.py) | 选取公开的真实调用代码和测试，分别固定至 `8b12620`、`46748a7` | 1.1 实测范围分别为指定工作区契约、真实租约管理器与文件调用。没有运行两个框架的完整应用套件 |
 
 在 AgentBox 根目录执行以下命令可以重查 W0 源码。`BOXLITE_SRC` 指向本地 BoxLite 仓库。校验器输出的 `911b12897b92` 是它内置的历史基线。
 
@@ -22,6 +22,21 @@ set -eu
 test "$(git -C "$BOXLITE_SRC" rev-parse HEAD)" = a5002debdb2d0a0ac82a0cb8117b24aef0128225
 python3 tools/verify_migration.py --upstream "$BOXLITE_SRC/examples/python/07_advanced/ai_pipeline/host.py"
 ```
+
+## 1.1 实测范围
+
+| 用例 | 已验证的入口 | 迁移前仍要核对 |
+| --- | --- | --- |
+| W0 | [双主体、两种池策略](../tests/pipeline.py) | 角色必须各自独占，不能套用共享示例 |
+| W1 | [命令、CLI 与 SDK](../tests/context.py) · [上游 Python 示例](../tests/compatibility.py) | `/tmp` 工作目录改到 `/workspace`，用户固定 |
+| W2 | [目录往返](../tests/files.py) · [上游原生复制与改名](../tests/compatibility.py) | 目标路径、大小、类型和禁止覆盖。实时挂载仍无对应入口 |
+| W3 | [版本提交与恢复](../tests/workspaces.py) · [Pydantic AI](../tests/framework.py) | 显式选择项目或适配器。临时目录和已提交目录分开验证 |
+| W4 | [混合规格](../tests/profiles.py) · [OCI](../tests/oci.py) · [离线 pip](../tests/wheels.py) | 镜像和依赖由运维预先批准，拉取和运行分别验收 |
+| W5 | [活动会话](../tests/sessions.py) · [DeerFlow](../tests/retention_provider.py) | 用户绑定、空闲计费、冷启动提示和硬截止 |
+| W6 | [服务路由与端口](../tests/network.py) | 指定的字节通道可用，任意域名和互联网访问仍无对应入口 |
+| W7 | [可重新附着的任务](../tests/jobs.py) | 检查输出缺口、前台与服务各自的时限。普通命令不自动重连 |
+| W8 | [项目归档和克隆](../tests/archives.py) · [命名卷和写时复制](../tests/volumes.py) | 仅搬运文件。旧磁盘、快照和进程需在原系统处理 |
+| W9 | [本机多语言](../tests/bindings.py) · [受限远程调用](../tests/remote.py) · [浏览器和桌面](../tests/visual.py) | 针对实际客户端选择子集。Linux KVM 为交付目标，HVF 仅用于开发 |
 
 ## W0 三个角色各占一台 VM
 
@@ -33,7 +48,7 @@ python3 tools/verify_migration.py --upstream "$BOXLITE_SRC/examples/python/07_ad
 
 ## W1 命令在项目目录内运行
 
-来源为 [SimpleBox 的环境和目录示例](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/01_getting_started/run_simplebox.py#L58-L109)、[逐命令参数](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/sdks/python/boxlite/simplebox.py#L338-L366)及 [Pydantic AI 的命令测试](https://github.com/pydantic/pydantic-ai/blob/8b126206ad268d6d5c6a7a5247a8ea6844d33064/tests/harness/boxlite_sandbox/test_boxlite_live.py#L65-L112)。当前支持 argv、二进制流、限时和取消。缺少逐命令 `env` 和 `cwd`。
+来源为 [SimpleBox 的环境和目录示例](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/01_getting_started/run_simplebox.py#L58-L109)、[逐命令参数](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/sdks/python/boxlite/simplebox.py#L338-L366)及 [Pydantic AI 的命令测试](https://github.com/pydantic/pydantic-ai/blob/8b126206ad268d6d5c6a7a5247a8ea6844d33064/tests/harness/boxlite_sandbox/test_boxlite_live.py#L65-L112)。1.1 支持 argv、二进制流、限时、取消和逐命令 `env`、`cwd`。
 
 | 输入或故障 | 需要观察的结果 |
 | --- | --- |
@@ -42,21 +57,21 @@ python3 tools/verify_migration.py --upstream "$BOXLITE_SRC/examples/python/07_ad
 | 目录不存在、不在允许范围、字段超限，或旧宿主无法理解新参数 | 明确报错，没有悄悄改用默认目录或丢弃参数。验证失败时业务命令没有执行 |
 | 超时、取消、输出到达限制、客户端断开 | 记录已收到的输出和退出原因，确认无残留业务进程。结果不明时不自动重跑。分开核对调用方要求的截断与错误语义 |
 
-第一版可把目录范围限定在 `/workspace`。上游目录示例使用 `/tmp`，该子例在受限实现中仍应标记为有差异。用户切换、TTY 和会话恢复另验。
+目录范围限定在 `/workspace`。上游目录示例使用 `/tmp`，该子例在受限实现中仍应标记为有差异。用户切换、TTY 和会话恢复另验。
 
 ## W2 目录进出与即时挂载
 
 对照 [copy_files.py 的第一个函数](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/02_features/copy_files.py#L51-L87)。它把目录复制进原本不存在的 `/app`，再复制到宿主现有输出目录，读取 `app/hello.txt`。
 
 1. 在临时目录准备 `hello.txt`、空文件、空目录、中文文件名和 1 MiB 的二进制文件。记录相对路径、类型、长度、内容摘要及约定的权限位。
-2. 第一版映射到 `/workspace/app`。在 Guest 读回文件、修改一项并新建一项，再导出。验证目标存在与不存在两种目录布局，并检查原宿主输入保持不变。
+2. 1.1 映射到 `/workspace/app`。在 Guest 读回文件、修改一项并新建一项，再导出。验证目标存在与不存在两种目录布局，并检查原宿主输入保持不变。
 3. 在传输中停止客户端、用尽空间、重复请求。旧版本或完整新版本二者只能看到一个，临时数据可回收，账本能对上。首版只收普通文件和目录，其他类型显式拒绝。
 
 另用 [mount_host_dir.py](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/02_features/mount_host_dir.py#L45-L89)检查实时可见性和只读权限。一次性传输通过后，该项仍保持未支持。
 
 ## W3 释放后按引用找回项目
 
-**现状复现。** 使用[发布版 wheel 和宿主包](https://github.com/aeilot/AgentBox/releases/tag/v1.0.0)，按[安装指南](../deploy/INSTALL.md)配置凭据。在专用测试服务上运行下列 Python 代码。它创建一个随机命名的临时 Group，结束时只删除该组。保留 Python 断言。
+**1.0 原始基线，1.1 默认临时租约保留该行为。** 使用[发布版 wheel 和宿主包](https://github.com/aeilot/AgentBox/releases/tag/v1.0.0)，按[安装指南](../deploy/INSTALL.md)配置凭据。在专用测试服务上运行下列 Python 代码。它创建一个随机命名的临时 Group，结束时只删除该组。保留 Python 断言。
 
 ```python
 import asyncio
@@ -100,13 +115,15 @@ same_lease=kept group_object=kept next_lease_file=absent
 
 宿主共创建和销毁两台 VM，结束时槽位数和对象字节数均为零，账本状态为 `ok`。以上检查应作为默认临时目录的回归保留。
 
-**目标用例。** 另建显式启用持久项目的用例，复用 Pydantic AI 的[停止后重开](https://github.com/pydantic/pydantic-ai/blob/8b126206ad268d6d5c6a7a5247a8ea6844d33064/tests/harness/boxlite_sandbox/test_boxlite_live.py#L114-L130)和[释放后按引用重开](https://github.com/pydantic/pydantic-ai/blob/8b126206ad268d6d5c6a7a5247a8ea6844d33064/tests/harness/boxlite_sandbox/test_boxlite_live.py#L132-L146)断言。
+**1.1 的持久化对照。** [同一段业务代码](../examples/workspace_migration.py)以 BoxLite 0.17.4 和 AgentBox 的工作区适配器各运行一次。先见失败测试，修复文件，在退出 19 时仍保留修改，释放后按引用重开并复测通过。两侧最终文件摘要相同。[版本、平台与命令](1.1.md#reproduce-the-framework-comparison)列出契约测试中的跳过与排除项。
+
+验收时对照 Pydantic AI 的[停止后重开](https://github.com/pydantic/pydantic-ai/blob/8b126206ad268d6d5c6a7a5247a8ea6844d33064/tests/harness/boxlite_sandbox/test_boxlite_live.py#L114-L130)和[释放后按引用重开](https://github.com/pydantic/pydantic-ai/blob/8b126206ad268d6d5c6a7a5247a8ea6844d33064/tests/harness/boxlite_sandbox/test_boxlite_live.py#L132-L146)断言。
 
 - 成功返回写入结果后，调用方无需另调 `group.put`，新进程用原工作区引用启动新 VM，能读回 `kept.txt`。文件未曾写入的另一个 Group 看不到它。
 - 在同一工作区内运行一个只依赖 Python 标准库的多文件项目。第一轮暴露失败测试，第二轮写补丁，第三轮换 VM 复测。交付修复前后退出码、补丁和最终文件清单。
 - 验证客户端退出、两个写者竞争、持久化中断、宿主重启、删除与重试。不能混合两个版本，已确认的写入不能回退。原始 BoxLite 引用不得被当成 AgentBox 的授权凭证。
 
-## W4 到 W9 后续范围
+## W4 到 W9 的完整业务契约
 
 | 用例 | 上游入口和调用方要求 | 通过条件 |
 | --- | --- | --- |
@@ -117,7 +134,9 @@ same_lease=kept group_object=kept next_lease_file=absent
 | W8 状态迁移 | [克隆、导出导入](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/03_lifecycle/clone_export_import.py#L18-L121)、[本地到 REST](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/07_advanced/local_to_rest_migration.py#L103-L158) | 明确迁移文件、磁盘或进程中的哪一层。验证克隆写入互不影响、导入失败不覆盖原项目、可回退。未兼容 `.boxlite` 前只声明文件级迁移 |
 | W9 客户端与平台 | [远程执行](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/08_rest_api/run_commands.py#L40-L78)、[浏览器](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/examples/python/05_browser_desktop/automate_with_playwright.py#L29-L58)、[平台](https://github.com/boxlite-ai/boxlite/blob/a5002debdb2d0a0ac82a0cb8117b24aef0128225/README.md#L237-L252) | 每个目标单独验收。远程客户端运行列举和流式命令，浏览器访问受控页面并核对标题，语言或 OS 兼容须运行该端真实应用 |
 
-**W4 的现状。** 同一次 v1.0.0 KVM 检查中，另建预算为 2 CPU、1536 MiB 的 Group，逐一只变更一个参数。`vcpus=2`、`guest_memory="1GiB"`、`network="enabled"` 和 `image="python:3.12-slim"` 都返回 `IsolationUnavailable`，此时尚未创建任何 VM。调高 Group 配额不能消除这些限制。
+**W4 的 1.0 原始基线。** 同一次 v1.0.0 KVM 检查中，另建预算为 2 CPU、1536 MiB 的 Group，逐一只变更一个参数。`vcpus=2`、`guest_memory="1GiB"`、`network="enabled"` 和 `image="python:3.12-slim"` 都返回 `IsolationUnavailable`，此时尚未创建任何 VM。调高 Group 配额不能消除这些限制。
+
+1.1 在[宿主规格目录](1.1.md#approve-additional-machine-profiles)中按摘要、整核数、内存及策略精确匹配。扩大 Group 预算仍不能替代登记规格。`network="enabled"` 和任意标签不属于支持的参数。
 
 ## 每次迁移要交付的记录
 
