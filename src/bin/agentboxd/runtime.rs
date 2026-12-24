@@ -19,6 +19,7 @@ pub struct Runtime {
     pub cfg: Config,
     pub db: Store,
     pub changed: Notify,
+    retirement: Notify,
     pub imports: tokio::sync::Semaphore,
     pub queue: super::admission::Queue,
     pub backoff: std::sync::Mutex<super::admission::Backoff>,
@@ -50,9 +51,9 @@ fn previous_boot(cfg: &Config, db: &Store, root: &str, boot: &str) -> Result<Vec
         return Ok(Vec::new());
     }
     ensure!(
-        cfg!(target_os = "linux")
+        cfg!(any(target_os = "linux", target_os = "macos"))
             && uuid::Uuid::parse_str(&old_boot)? != uuid::Uuid::parse_str(boot)?,
-        "cannot establish a change of Linux boot"
+        "cannot establish a change of host boot"
     );
     if inventory.iter().any(|slot| slot.pooled) {
         config::update_pool(&cfg.state, config::PoolAction::Pause)?;
@@ -96,6 +97,7 @@ impl Runtime {
                 "workspace_budget_bytes":cfg.workspace_budget_bytes,
                 "volume_budget_bytes":cfg.volume_budget_bytes,
                 "min_available_memory_mib":cfg.min_available_memory_mib,
+                "hvf_managed":cfg.catalog.primary.image.hvf_managed(),
                 "hardened":cfg.catalog.primary.image.hardened,"capacity":cfg.slots,"slot_mib":cfg.catalog.primary.slot_mib,
                 "profiles":cfg.catalog.describe(None), "host_vcpus":cfg.host_vcpus, "host_memory_mib":cfg.host_mib,
                 "strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,"max_resets":cfg.pool.max_resets,
@@ -106,6 +108,7 @@ impl Runtime {
             cfg,
             db,
             changed: Notify::new(),
+            retirement: Notify::new(),
             imports: tokio::sync::Semaphore::new(2),
             queue: Default::default(),
             backoff: Default::default(),
@@ -248,6 +251,9 @@ impl Runtime {
         })?;
         self.changed.notify_waiters();
         if !reset {
+            // Wake the sole reaper after the ledger commit. Notify retains a
+            // permit if a reconciliation pass is already in progress.
+            self.retirement.notify_one();
             return Ok(());
         }
         let result = async {
@@ -387,7 +393,10 @@ impl Runtime {
             } else if let Err(e) = self.replenish() {
                 eprintln!("replenishment: {e:#}");
             }
-            sleep(Duration::from_millis(250)).await;
+            tokio::select! {
+                _ = self.retirement.notified() => (),
+                _ = sleep(Duration::from_millis(250)) => (),
+            }
         }
     }
 }

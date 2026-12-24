@@ -91,7 +91,12 @@ async fn main() -> anyhow::Result<()> {
             println!(
                 "{}",
                 serde_json::json!({"image":cfg.catalog.primary.image.digest,"policy":cfg.catalog.primary.policy,"accel":cfg.catalog.primary.image.accel,
-                "dev":!cfg.catalog.primary.image.hardened,"cgroups":cfg.cgroup.is_some(),
+                "vmm_sha256":cfg.catalog.primary.image.qemu_sha256,
+                "hvf_policy_sha256":cfg.catalog.primary.image.hvf_policy_hash(),
+                "hvf_backend_sha256":cfg.catalog.primary.image.guarded.as_ref().map(|b|&b.sha256),
+                "hvf_backend":cfg.catalog.primary.image.guarded.as_ref().map(|b|&b.report),
+                "hvf_managed":cfg.catalog.primary.image.hvf_managed(),
+                "dev":cfg.catalog.primary.image.development(),"cgroups":cfg.cgroup.is_some(),
                 "global":cfg.pool_admitting() && !inspect::reset_blocked(&cfg.state)?,
                 "pool_strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,
                 "landlock_scoped":cfg.catalog.primary.image.scoped,

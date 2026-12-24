@@ -99,6 +99,9 @@ pub enum Action {
 pub enum Accel {
     Kvm,
     Hvf,
+    /// Apple Silicon, offline guest, QEMU under a mandatory host sandbox.
+    HvfGuarded,
+    Apple,
     Tcg,
 }
 
@@ -117,6 +120,30 @@ pub struct Options {
     arch: String,
     #[arg(long)]
     qemu: Option<PathBuf>,
+    /// Expected lowercase SHA-256 of qemu-system-aarch64 for hvf-guarded.
+    #[arg(long)]
+    hvf_qemu_sha256: Option<String>,
+    /// Independently installed GuardedHVF protocol-1 binary.
+    #[arg(long)]
+    hvf_backend: Option<PathBuf>,
+    /// Expected SHA-256 from the approved GuardedHVF build.
+    #[arg(long)]
+    hvf_backend_sha256: Option<String>,
+    /// Approved GuardedHVF identity covering QEMU and its Mach-O imports.
+    #[arg(long)]
+    hvf_runtime_sha256: Option<String>,
+    /// Approved hash of the host build, policy and system loader profile.
+    #[arg(long)]
+    hvf_policy_sha256: Option<String>,
+    /// Dedicated Apple Silicon host. Exclusive offline VMs, destroy after each lease.
+    #[arg(long, conflicts_with_all = ["dev", "allow_snapshot_reuse", "template_pool"], requires_all = ["qemu", "hvf_policy_sha256"])]
+    hvf_managed: bool,
+    /// Signed native VZ or Containerization worker for --accel apple.
+    #[arg(long)]
+    apple_worker: Option<PathBuf>,
+    /// Attach the pinned read-only runtime.sqfs from the Apple image directory.
+    #[arg(long, requires = "image_digest")]
+    apple_runtime_layer: bool,
     #[arg(long)]
     qemu_img: Option<PathBuf>,
     #[arg(long, value_enum, default_value = "kvm")]
@@ -127,6 +154,9 @@ pub struct Options {
     /// Enable same-process snapshot rollback for controlled testing only.
     #[arg(long)]
     allow_snapshot_reuse: bool,
+    /// Restore new primary snapshot-pool VMs from a verified pre-tenant image.
+    #[arg(long, requires = "allow_snapshot_reuse")]
+    template_pool: bool,
     /// Target number of ready global VMs. Without snapshot reuse these are single-use.
     #[arg(long, default_value_t = 0, value_parser=clap::value_parser!(u32).range(0..=256))]
     warm_target: u32,
@@ -174,6 +204,7 @@ pub struct Config {
     pub state: PathBuf,
     pub socket: PathBuf,
     pub catalog: Catalog,
+    pub template: Option<std::sync::OnceLock<vm::Template>>,
     pub host_vcpus: u64,
     pub host_mib: u64,
     pub pool: Pool,
@@ -329,12 +360,68 @@ impl Options {
             Accel::Hvf if self.dev && cfg!(target_os = "macos") && arch == env::consts::ARCH => {
                 "hvf"
             }
+            Accel::HvfGuarded
+                if (self.dev || self.hvf_managed)
+                    && cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                    && arch == "aarch64" =>
+            {
+                ensure!(
+                    !Uid::effective().is_root()
+                        && self.cgroup_root.is_none()
+                        && self.profiles_file.is_none()
+                        && self.image_digest.is_some()
+                        && self.qemu_img.is_none()
+                        && self.hvf_qemu_sha256.is_some()
+                        && self.hvf_backend.is_some()
+                        && self.hvf_backend_sha256.is_some()
+                        && self.hvf_policy_sha256.is_some()
+                        && self.hvf_runtime_sha256.is_some(),
+                    "hvf-guarded requires an unprivileged offline primary image and explicit guest, backend, QEMU, runtime and host policy pins"
+                );
+                if self.hvf_managed {
+                    ensure!(
+                        !self.dev
+                            && !self.allow_snapshot_reuse
+                            && !self.template_pool
+                            && self.qemu.is_some()
+                            && self.min_available_memory_mib == 0,
+                        "managed HVF requires explicit QEMU, single-use VMs and no Linux memory flags"
+                    );
+                }
+                "hvf-guarded"
+            }
+            Accel::Apple
+                if self.dev
+                    && cfg!(all(target_os = "macos", target_arch = "aarch64"))
+                    && arch == "aarch64" =>
+            {
+                ensure!(
+                    (!self.allow_snapshot_reuse || self.template_pool)
+                        && self.profiles_file.is_none()
+                        && self.qemu.is_none()
+                        && self.qemu_img.is_none(),
+                    "Apple requires the offline primary image and --template-pool for snapshot reuse"
+                );
+                "apple"
+            }
             Accel::Tcg if self.dev => "tcg",
             _ => bail!("unsupported accelerator or missing explicit --dev"),
         };
+        ensure!(
+            accel == "hvf-guarded"
+                || (!self.hvf_managed
+                    && self.hvf_policy_sha256.is_none()
+                    && self.hvf_qemu_sha256.is_none()
+                    && self.hvf_backend.is_none()
+                    && self.hvf_backend_sha256.is_none()
+                    && self.hvf_runtime_sha256.is_none()),
+            "HVF pins require --accel hvf-guarded"
+        );
         let cgroup = self.cgroup_root.map(|p| p.canonicalize()).transpose()?;
-        let scoped = !self.dev && (self.warm_target > 0 || self.allow_snapshot_reuse);
-        if !self.dev {
+        // Only the Linux path supplies cgroups, Landlock and the VMM watchdog.
+        let hardened = !self.dev && !self.hvf_managed;
+        let scoped = hardened && (self.warm_target > 0 || self.allow_snapshot_reuse);
+        if hardened {
             #[cfg(target_os = "linux")]
             crate::linux::check(scoped)?;
             ensure!(
@@ -351,23 +438,61 @@ impl Options {
             crate::limits::check_root(root)?;
         }
         let dir = self.image_dir.canonicalize()?;
-        let digest = vm::image_id(&dir)?;
-        ensure!(
-            self.image_digest.as_ref().is_none_or(|v| v == &digest),
-            "guest digest mismatch"
-        );
-        let qemu = binary(self.qemu, &format!("qemu-system-{arch}"))?;
-        let qemu_img = if self.allow_snapshot_reuse {
+        let qemu = if accel == "apple" {
+            binary(self.apple_worker, "AgentBoxApple")?
+        } else {
+            ensure!(
+                self.apple_worker.is_none()
+                    && (!self.apple_runtime_layer || accel == "hvf-guarded"),
+                "only apple uses --apple-worker, runtime layer requires apple or hvf-guarded"
+            );
+            binary(self.qemu, &format!("qemu-system-{arch}"))?
+        };
+        let qemu_img = if self.allow_snapshot_reuse && !matches!(accel, "apple" | "hvf-guarded") {
             binary(self.qemu_img, "qemu-img")?
         } else {
             PathBuf::new()
         };
-        let qemu_sha256 = vm::checksum(&qemu)?;
-        let qemu_img_sha256 = self
-            .allow_snapshot_reuse
-            .then(|| vm::checksum(&qemu_img))
-            .transpose()?;
+        let (digest, qemu_sha256, apple_files) = if matches!(accel, "apple" | "hvf-guarded") {
+            let (digest, worker, files) =
+                vm::BootFiles::pin(&dir, &qemu, self.apple_runtime_layer)?;
+            (digest, worker, Some(files))
+        } else {
+            (vm::image_id(&dir)?, vm::checksum(&qemu)?, None)
+        };
+        ensure!(
+            self.image_digest.as_ref().is_none_or(|v| v == &digest),
+            "guest digest mismatch"
+        );
+        ensure!(
+            self.hvf_qemu_sha256
+                .as_ref()
+                .is_none_or(|v| v == &qemu_sha256),
+            "guarded QEMU digest mismatch"
+        );
+        let qemu_img_sha256 = (self.allow_snapshot_reuse
+            && !matches!(accel, "apple" | "hvf-guarded"))
+        .then(|| vm::checksum(&qemu_img))
+        .transpose()?;
+        let guarded = if accel == "hvf-guarded" {
+            Some(vm::GuardedBackend::admit(
+                binary(self.hvf_backend, "guarded-hvf")?,
+                self.hvf_backend_sha256.context("missing backend digest")?,
+                &qemu,
+                &qemu_sha256,
+                self.hvf_runtime_sha256
+                    .as_deref()
+                    .context("missing runtime digest")?,
+                self.hvf_policy_sha256
+                    .as_deref()
+                    .context("missing policy digest")?,
+                self.hvf_managed,
+            )?)
+        } else {
+            None
+        };
         let image = Image {
+            guarded,
             network: None,
             tools: None,
             vcpus: 1,
@@ -378,9 +503,10 @@ impl Options {
             qemu,
             qemu_img,
             qemu_sha256,
+            apple_files,
             qemu_img_sha256,
             accel: accel.into(),
-            hardened: !self.dev,
+            hardened,
             scoped,
         };
         let host_vcpus = self.host_vcpus.unwrap_or(u64::from(self.max_slots));
@@ -428,6 +554,8 @@ impl Options {
             "memory watermark requires Linux MemAvailable"
         );
         Ok(Config {
+            // VZ templates are bound to one machine identifier.
+            template: (self.template_pool && accel != "apple").then(Default::default),
             volume_budget_bytes: self.volume_budget_mib * 1048576,
             state,
             socket,

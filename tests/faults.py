@@ -201,7 +201,9 @@ async def fail_third_binding(host):
 
 async def shim_death(host):
     group = await project(host, "shim-loss")
-    if not (await host.client("shim-loss").info())["dev"]:
+    # On Apple Silicon test loss of the private control channel (VZ) or
+    # retirement over the slot-specific QMP socket (guarded HVF).
+    if host.accel in ("apple", "hvf-guarded") or not (await host.client("shim-loss").info())["dev"]:
         agent = await group.spawn("vm", **host.profile)
         slot = rows(host, "bind")[-1]["slot"]
         status = await shim_status(host, slot)
@@ -210,7 +212,8 @@ async def shim_death(host):
         os.kill(status["shim_pid"], signal.SIGKILL)
         report = await group.wait_reclaimed(agent.batch_id, timeout_s=20)
         assert report.destroyed == 1 and report.reset_verified == 0
-        assert host.inspect()["slots"] == 0
+        state = host.inspect()
+        assert state["slots"] == state["reserved_mib"] == 0
         print("PASS  shim SIGKILL retires the VM and settles capacity")
     await group.delete()
 

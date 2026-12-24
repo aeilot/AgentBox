@@ -217,9 +217,10 @@ pub async fn serve(cfg: Config) -> Result<()> {
     let waits = Arc::new(Semaphore::new(64));
     let mut requests = JoinSet::new();
     eprintln!(
-        "listening at {} (dev={}, cgroups={}, pool={})",
+        "listening at {} (dev={}, hvf_managed={}, cgroups={}, pool={})",
         runtime.cfg.socket.display(),
-        !runtime.cfg.catalog.primary.image.hardened,
+        runtime.cfg.catalog.primary.image.development(),
+        runtime.cfg.catalog.primary.image.hvf_managed(),
         runtime.cfg.cgroup.is_some(),
         runtime.cfg.pool.strategy()
     );

@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/usr/bin:/sbin:/usr/sbin LC_ALL=C
+trap 'busybox sync; busybox poweroff -f' EXIT
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+for module in rng-core virtio-rng virtio_blk; do
+    busybox insmod "/$module.ko"
+done
+for _ in $(busybox seq 1 100); do
+    if [ -b /dev/vda ] && [ -b /dev/vdb ]; then break; fi
+    busybox sleep 0.01
+done
+busybox mkdir /tree
+busybox tar -xf /dev/vda -C /tree
+mksquashfs /tree runtime.sqfs -comp zstd -b 32K -processors 2 \
+    -all-time 0 -mkfs-time 0 -all-root -noappend -no-xattrs -no-exports -no-progress
+busybox tar -cf /dev/vdb runtime.sqfs

@@ -57,7 +57,8 @@ impl Machine {
     }
 
     fn matches(&self, profile: &Profile) -> bool {
-        self.image.digest == profile.image
+        (!self.image.hvf_managed() || profile.sharing == "exclusive")
+            && self.image.digest == profile.image
             && self.image.vcpus == profile.vcpus
             && self.image.guest_memory_mib == profile.guest_memory_mib
             && profile.network == self.network()

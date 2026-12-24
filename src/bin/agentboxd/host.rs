@@ -9,7 +9,7 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use std::{fs, path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
     time::{Instant, sleep, timeout},
 };
@@ -20,13 +20,36 @@ pub fn boot_id() -> Result<String> {
         let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         Ok(uuid::Uuid::parse_str(boot.trim())?.to_string())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        // A wall clock or a PID is not evidence that the host rebooted.
+        let mut bytes = [0u8; 64];
+        let mut len = bytes.len();
+        // SAFETY: the destination buffer and its capacity are valid for this
+        // read-only, NUL-terminated sysctl query.
+        let rc = unsafe {
+            libc::sysctlbyname(
+                c"kern.bootsessionuuid".as_ptr(),
+                bytes.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let raw = bytes.get(..len).context("invalid host boot session")?;
+        let boot = std::ffi::CStr::from_bytes_with_nul(raw)?.to_str()?;
+        Ok(uuid::Uuid::parse_str(boot)?.to_string())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         Ok("dev".into())
     }
 }
 
-/// Only called with the writer lock and a confirmed different Linux boot.
+/// Only called with the writer lock and a confirmed different host boot.
 /// Old PIDs and sockets can no longer identify workers on this kernel.
 pub fn discard_previous_boot(
     slots: &std::path::Path,
@@ -50,6 +73,10 @@ pub fn discard_previous_boot(
         Err(e) => return Err(e.into()),
     };
     ensure!(meta.is_dir(), "unexpected reservation path");
+    ensure!(
+        !super::vm::guarded_child_present(&dir)?,
+        "unexpected live VMM after host restart"
+    );
     let path = dir.join("alive.lock");
     let _guard = if path.try_exists()? {
         let file = fs::File::open(path)?;
@@ -137,13 +164,26 @@ impl Config {
         config::private(&dir)?;
         config::private(&dir.join("vmm"))?;
         fs::File::create_new(dir.join("alive.lock"))?;
+        // A cache belongs to one daemon and its exact primary machine policy.
+        // Only snapshot-authorized leases may consume a memory template.
+        let cache = self
+            .template
+            .as_ref()
+            .filter(|_| slot.reusable && slot.policy == self.catalog.primary.policy);
+        let template_digest = cache
+            .and_then(|cell| cell.get())
+            .map(|template| template.stage(&dir))
+            .transpose()?;
         let log = fs::File::create_new(dir.join("worker.log"))?;
         let leaf = self.leaf(slot);
         if let Some(cgroup) = &leaf {
             cgroup.create()?;
         }
-        let guard = if machine.image.hardened {
+        let stdout = if machine.image.hardened {
             crate::guard::start(leaf.as_ref().context("no watchdog leaf")?, &self.state)?
+        } else if machine.image.uses_apple_guest() {
+            // Only the shim writes to this pipe, after publishing the RPC socket.
+            Stdio::piped()
         } else {
             Stdio::null()
         };
@@ -153,11 +193,12 @@ impl Config {
             .current_dir(&dir)
             .process_group(0)
             .stdin(Stdio::piped())
-            .stdout(guard)
+            .stdout(stdout)
             .stderr(log)
             .spawn()?;
         let pid = child.id().context("missing shim pid")?;
         let mut input = child.stdin.take().context("missing shim input")?;
+        let published = child.stdout.take();
         tokio::spawn(async move {
             let _ = child.wait().await;
         });
@@ -166,6 +207,14 @@ impl Config {
             cgroup.attach(pid)?;
         }
         let boot = Boot {
+            trace_vm: machine.image.uses_apple_guest()
+                && std::env::var_os(if machine.image.accel == "apple" {
+                    "AGENTBOX_TRACE_VZ"
+                } else {
+                    "AGENTBOX_TRACE_HVF"
+                })
+                .is_some_and(|s| s == "1"),
+            template_digest,
             image: machine.image.clone(),
             slot: slot.id.clone(),
             idle_s: self.idle_s,
@@ -174,11 +223,21 @@ impl Config {
         };
         input.write_all(&serde_json::to_vec(&boot)?).await?;
         drop(input);
-        while !dir.join("shim.sock").try_exists()? {
-            if !exists(pid)? {
-                bail!("shim exited during boot")
+        if let Some(mut published) = published {
+            let signal = published
+                .read_u8()
+                .await
+                .context("shim exited before publication")?;
+            ensure!(signal == shim::PUBLISHED, "invalid publication signal");
+        } else {
+            let mut delay = 2;
+            while !dir.join("shim.sock").try_exists()? {
+                if !exists(pid)? {
+                    bail!("shim exited during boot")
+                }
+                sleep(Duration::from_millis(delay)).await;
+                delay = (delay * 2).min(12);
             }
-            sleep(Duration::from_millis(25)).await;
         }
         let s = self.rpc(slot, Control::Status).await?;
         ensure!(
@@ -190,6 +249,18 @@ impl Config {
             "invalid boot report"
         );
         self.check_members(slot, &s)?;
+        if let Some(cell) = cache {
+            if let Some(expected) = &boot.template_digest {
+                ensure!(
+                    s.proof.baseline_sha256.as_ref() == Some(expected),
+                    "template digest changed"
+                );
+                eprintln!("slot {} restored from primary template", slot.id);
+            } else if cell.get().is_none() {
+                let template = crate::vm::Template::capture(&dir, &s.proof)?;
+                let _ = cell.set(template);
+            }
+        }
         Ok(s.proof)
     }
 
@@ -236,12 +307,16 @@ impl Config {
                 } else {
                     slot.proof.as_ref().map(|p| p.vm_pid)
                 };
-                if pid.is_none() || !exists(pid.unwrap())? {
+                let live = pid.map(exists).transpose()?.unwrap_or(false);
+                if !(live || cfg!(target_os = "macos") && super::vm::guarded_child_present(&dir)?) {
                     break;
                 }
                 if leaf.is_none() && start.elapsed() > Duration::from_millis(300) && !killed {
-                    let _ = timeout(Duration::from_secs(1), super::vm::quit_orphan(&dir)).await;
-                    killed = true;
+                    // A parked HVF child may still be bringing up the QMP socket.
+                    killed = matches!(
+                        timeout(Duration::from_secs(1), super::vm::quit_orphan(&dir)).await,
+                        Ok(Ok(()))
+                    );
                 }
             }
             if let Some(l) = &leaf
@@ -253,7 +328,12 @@ impl Config {
                 killed = true;
             }
             ensure!(start.elapsed() < budget, "unconfirmed VMM exit");
-            sleep(Duration::from_millis(25)).await;
+            let delay = if start.elapsed() < Duration::from_millis(40) {
+                2
+            } else {
+                25
+            };
+            sleep(Duration::from_millis(delay)).await;
         }
         if let Some(l) = leaf
             && l.dir.try_exists()?

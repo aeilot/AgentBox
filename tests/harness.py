@@ -4,12 +4,14 @@ import argparse
 import json
 import os
 import platform
+import shutil
 import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from hashlib import sha256
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +19,21 @@ SDK = ROOT / "sdk/python"
 sys.path.insert(0, str(SDK))
 from agentbox import AgentBoxError, Client, Group, Workspace  # noqa: E402
 
-__all__ = ["AgentBoxError", "Client", "Group", "Host", "ROOT", "Workspace", "options"]
+__all__ = [
+    "AgentBoxError",
+    "Client",
+    "Group",
+    "Host",
+    "ROOT",
+    "Workspace",
+    "apple_options",
+    "options",
+]
+
+
+def apple_options(parser):
+    parser.add_argument("--worker", type=Path, default=ROOT / ".build/boxlite-bench/test-apple")
+    parser.add_argument("--runtime-layer", action="store_true", help="pinned read-only SquashFS")
 
 
 def options(extend=None):
@@ -28,7 +44,10 @@ def options(extend=None):
         "--arch", default={"arm64": "aarch64"}.get(platform.machine(), platform.machine())
     )
     parser.add_argument("--daemon", type=Path, default=ROOT / "target/debug/agentboxd")
-    parser.add_argument("--accel", choices=["kvm", "hvf", "tcg"], default="kvm")
+    parser.add_argument(
+        "--accel", choices=["kvm", "hvf", "hvf-guarded", "tcg", "apple"], default="kvm"
+    )
+    apple_options(parser)
     parser.add_argument("--dev", action="store_true")
     parser.add_argument("--cgroup-root", type=Path)
     parser.add_argument("--image-dir", type=Path)
@@ -36,7 +55,14 @@ def options(extend=None):
     parser.add_argument("--rounds", type=int, default=20, help="only for soak.py")
     if extend:
         extend(parser)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.accel in ("apple", "hvf-guarded") and (
+        not args.dev or args.arch != "aarch64" or args.cgroup_root
+    ):
+        parser.error("Apple Silicon profiles require --dev on arm64 without a cgroup root")
+    if args.runtime_layer and args.accel not in ("apple", "hvf-guarded"):
+        parser.error("--runtime-layer requires an Apple Silicon profile")
+    return args
 
 
 class Host:
@@ -46,7 +72,11 @@ class Host:
         self.db = self.root / "s"
         self.socket = self.root / "api"
         self.daemon = args.daemon
-        self.image_dir = args.image_dir or ROOT / ".build" / args.arch
+        self.accel = args.accel
+        default_image = {"apple": "apple-guest", "hvf-guarded": "apple-diskless"}.get(
+            args.accel, args.arch
+        )
+        self.image_dir = args.image_dir or ROOT / ".build" / default_image
         self.digest = (self.image_dir / "digest").read_text().strip()
         self.proc = None
         self.args = [
@@ -76,6 +106,41 @@ class Host:
         self.snapshot = pool
         if pool:
             self.args += ["--allow-snapshot-reuse"]
+        if args.accel == "apple":
+            self.args += ["--apple-worker", args.worker.resolve()]
+            if pool:
+                self.args.append("--template-pool")
+        elif args.accel == "hvf-guarded":
+            executable = shutil.which("qemu-system-aarch64")
+            if not executable:
+                raise RuntimeError("missing qemu-system-aarch64")
+            # Test-only trust root. Operators must supply their own expected hash.
+            self.qemu = Path(executable).resolve()
+            self.qemu_hash = sha256(self.qemu.read_bytes()).hexdigest()
+            backend = os.environ.get("GUARDED_HVF") or shutil.which("guarded-hvf")
+            if not backend:
+                raise RuntimeError("set GUARDED_HVF to a trusted GuardedHVF v1 protocol binary")
+            self.backend = Path(backend).resolve(strict=True)
+            self.backend_hash = sha256(self.backend.read_bytes()).hexdigest()
+            self.backend_report = json.loads(
+                subprocess.check_output([self.backend, "check-v1", self.qemu], env={}, timeout=10)
+            )
+            self.args += [
+                "--qemu",
+                self.qemu,
+                "--hvf-qemu-sha256",
+                self.qemu_hash,
+                "--hvf-backend",
+                self.backend,
+                "--hvf-backend-sha256",
+                self.backend_hash,
+                "--hvf-runtime-sha256",
+                self.backend_report["runtime_sha256"],
+                "--hvf-policy-sha256",
+                self.backend_report["policy_sha256"],
+            ]
+        if args.accel in ("apple", "hvf-guarded") and args.runtime_layer:
+            self.args.append("--apple-runtime-layer")
         if target:
             self.args += ["--warm-target", str(target)]
         if max_resets:

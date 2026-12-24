@@ -94,7 +94,7 @@ class Archive:
                         stat.S_IFREG | (item.mode & 0o755),
                     )
 
-    def pack(self):
+    def pack(self, *, level=6):
         output = io.BytesIO()
         items = sorted(self.entries.items()) + [("TRAILER!!!", (0, b""))]
         for ino, (name, (mode, data)) in enumerate(items, 1):
@@ -105,7 +105,7 @@ class Archive:
                 output.write(part)
                 output.write(bytes(-output.tell() % 4))
         compressed = io.BytesIO()
-        with gzip.GzipFile(fileobj=compressed, mode="wb", mtime=0, compresslevel=6) as gz:
+        with gzip.GzipFile(fileobj=compressed, mode="wb", mtime=0, compresslevel=level) as gz:
             gz.write(output.getvalue())
         return compressed.getvalue()
 
@@ -125,13 +125,22 @@ def kernel_image(apk, arch):
     return image
 
 
-def base_guest(arch, cache, offline=False):
+def base_guest(arch, cache, offline=False, *, apple=False):
     lock = json.loads((GUEST / "packages.lock.json").read_text())
     fs = Archive()
     for pkg, checksum in lock[arch].items():
         data = fetch(cache, lock["release"], arch, pkg, checksum, offline)
         if pkg.startswith("linux-virt-"):
             kernel = kernel_image(data, arch)
+            if apple:
+                # Load the locked kernel's drivers before Python asks for randomness.
+                modules = Archive()
+                modules.add_apk(
+                    data, lambda name: name.endswith(("/rng-core.ko.gz", "/virtio-rng.ko.gz"))
+                )
+                for name, (_, module) in modules.entries.items():
+                    if name.endswith(".ko.gz"):
+                        fs.add("agentbox/" + Path(name).stem, gzip.decompress(module))
             continue
         fs.add_apk(
             data,
@@ -162,6 +171,39 @@ def base_guest(arch, cache, offline=False):
     )
     fs.add("etc/group", b"root:x:0:\nagent:x:65534:\n")
     return fs, kernel
+
+
+def cache_stdlib(fs, *, apple=False):
+    """Install checked-hash bytecode for common Python imports on diskless images."""
+    import importlib.util
+    import marshal
+    import sys
+
+    if sys.implementation.cache_tag != "cpython-312":
+        raise SystemExit("use CPython 3.12 to build the bytecode cache")
+    prefix = "usr/lib/python3.12/"
+    for name, (mode, src) in sorted(fs.entries.items()):
+        if not name.endswith(".py") or not stat.S_ISREG(mode):
+            continue
+        if name.startswith(prefix):
+            rel = name[len(prefix) :]
+            if "/" in rel and rel.split("/")[0] not in {
+                "collections",
+                "encodings",
+                "ctypes",
+                "json",
+                "re",
+            }:
+                continue
+        elif not (apple and name == "agentbox/guest.py"):
+            continue
+        code = compile(src, "/" + name, "exec", dont_inherit=True, optimize=0)
+        header = (
+            importlib.util.MAGIC_NUMBER + struct.pack("<I", 3) + importlib.util.source_hash(src)
+        )
+        fs.add(
+            importlib.util.cache_from_source(name, optimization=""), header + marshal.dumps(code)
+        )
 
 
 def install_runtime(fs, arch, cache, role, offline):
@@ -225,6 +267,13 @@ def install_profile(fs, arch, cache, role, offline):
     fs.add("agentbox/profile", (role + "\n").encode())
 
 
+def pinned_apple_kernel(path, expected):
+    image = path.read_bytes()
+    if digest(image) != expected or image[56:60] != b"ARM\x64":
+        raise ValueError("Apple kernel digest or arm64 header mismatch")
+    return image
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -233,6 +282,22 @@ def main():
         default={"arm64": "aarch64"}.get(platform.machine(), platform.machine()),
     )
     parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--cache-stdlib", action="store_true", help="precompile Python imports with CPython 3.12"
+    )
+    parser.add_argument("--apple", action="store_true", help="Apple Containerization guest")
+    parser.add_argument(
+        "--apple-native-init",
+        action="store_true",
+        help="build the optional Rust PID 1 for an offline Apple kernel",
+    )
+    parser.add_argument(
+        "--runtime-layer",
+        action="store_true",
+        help="place cold libraries on a pinned read-only disk for Apple Silicon",
+    )
+    parser.add_argument("--apple-kernel", type=Path, help="trusted Image with built-in virtio RNG")
+    parser.add_argument("--apple-kernel-sha256", help="expected SHA-256 of the arm64 Image")
     parser.add_argument("--cache", type=Path, default=ROOT / ".build/downloads")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument(
@@ -251,9 +316,26 @@ def main():
         parser.error("use a separate --output directory for an application image")
     if args.profile and (not args.output or args.oci_layout):
         parser.error("--profile requires a separate --output and no --oci-layout")
+    if args.cache_stdlib and (not args.output or args.profile or args.oci_layout):
+        parser.error("--cache-stdlib requires a separate --output and the stock Python profile")
+    if args.apple and (
+        args.arch != "aarch64" or not args.output or args.profile or args.oci_layout
+    ):
+        parser.error("--apple requires a separate --output and the stock aarch64 profile")
+    if args.apple_kernel or args.apple_kernel_sha256 is not None:
+        if not (args.apple and args.apple_kernel and args.apple_kernel_sha256):
+            parser.error("use --apple, --apple-kernel and --apple-kernel-sha256 together")
+    if args.runtime_layer and not (args.apple_kernel and args.cache_stdlib):
+        parser.error("--runtime-layer requires a layered Apple kernel and --cache-stdlib")
+    if args.apple_native_init and not args.apple_kernel:
+        parser.error("--apple-native-init needs the pinned kernel with built-in virtio drivers")
     out = args.output or ROOT / ".build" / args.arch
     out.mkdir(parents=True, exist_ok=True)
-    fs, kernel = base_guest(args.arch, args.cache / args.arch, args.offline)
+    fs, kernel = base_guest(
+        args.arch, args.cache / args.arch, args.offline, apple=args.apple and not args.apple_kernel
+    )
+    if args.apple_kernel:
+        kernel = pinned_apple_kernel(args.apple_kernel, args.apple_kernel_sha256)
     if args.profile in {"container", "gvisor"}:
         install_runtime(fs, args.arch, args.cache, args.profile, args.offline)
     elif args.profile:
@@ -275,9 +357,40 @@ def main():
         from oci_layout import install
 
         install(fs, args.oci_layout, args.oci_manifest, args.arch)
-    initrd = fs.pack()
+    if args.apple:
+        # VZ assigns the virtio console a dynamic controller number.
+        init = (GUEST / "init").read_bytes()
+        mount = b"mount -t sysfs -o nosuid,noexec,nodev,ro sysfs /sys"
+        assert init.count(mount) == 1
+        fs.add("agentbox/apple.py", (GUEST / "apple.py").read_bytes())
+        init = init.replace(b"/agentbox/guest.py", b"/agentbox/apple.py")
+        discover = (GUEST / "apple-port.sh").read_bytes()
+        if not args.apple_kernel:
+            discover = (
+                b"/bin/busybox insmod /agentbox/rng-core.ko\n"
+                b"/bin/busybox insmod /agentbox/virtio-rng.ko\n" + discover
+            )
+        fs.add("init", init.replace(mount, mount + b"\n" + discover), stat.S_IFREG | 0o755)
+    if args.cache_stdlib:
+        cache_stdlib(fs, apple=args.apple)
+    layer = None
+    if args.runtime_layer:
+        import apple_layer
+
+        layer = apple_layer.build(fs, args.cache, args.offline)
+    if args.apple_native_init:
+        import apple_init
+
+        fs.add("init", apple_init.build(args.offline), stat.S_IFREG | 0o755)
+    # Stored DEFLATE blocks trade local space for a faster VZ boot. Keep the
+    # existing gzip format and the non-Apple artifact identities unchanged.
+    initrd = fs.pack(level=0 if args.apple else 6)
     image_id = "sha256:" + digest((digest(kernel) + ":" + digest(initrd)).encode())
-    artifacts = {"kernel": kernel, "initrd.gz": initrd, "digest": (image_id + "\n").encode()}
+    artifacts = {"kernel": kernel, "initrd.gz": initrd}
+    if layer is not None:
+        artifacts["runtime.sqfs"] = layer
+        image_id = "sha256:" + digest(f"apple-squashfs-v1:{image_id}:{digest(layer)}".encode())
+    artifacts["digest"] = (image_id + "\n").encode()
     for name, data in artifacts.items():
         with tempfile.NamedTemporaryFile(dir=out, delete=False) as tmp:
             tmp.write(data)

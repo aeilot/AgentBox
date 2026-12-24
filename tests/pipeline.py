@@ -115,6 +115,13 @@ def exercise(args, strategy):
         if not args.dev:
             cpu = inventory["settled_cpu_us"]
             assert cpu["pool"] and cpu["groups"] and cpu["unknown_intervals"] == 0
+        host.verify_history(inventory)
+        host.proc.terminate()
+        assert host.proc.wait(30) == 0
+        final = host.inspect()
+        assert final["slots"] == final["reserved_mib"] == 0
+        host.verify_history(final, empty=True)
+        print(f"PASS  {strategy} ledger replay, 0 slots and 0 MiB reserved after shutdown")
 
 
 if __name__ == "__main__":

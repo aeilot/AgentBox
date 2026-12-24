@@ -170,12 +170,13 @@ impl Runtime {
                 let global = who.allows(self.cfg.pool)
                     && self.cfg.pool_admitting()
                     && !db.read(store::pool_gate)?.blocked;
+                let managed = self.cfg.catalog.primary.image.hvf_managed();
                 Response::Ok(json!({
                     "version": wire::VERSION,
-                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1, "profiles": 1, "retained_sessions": 1, "park_receipts":1, "jobs": 1, "network":1, "workspace_archive":1, "shared":1, "auto":1, "resource_policy":1, "reclaim_idle":1,"volumes":1},
+                    "capabilities": {"exec_context": 1, "file_tree": 1, "workspace": 1, "project_files": 1, "profiles": 1, "retained_sessions": 1, "park_receipts":1, "jobs": 1, "network":1, "workspace_archive":1, "shared":u8::from(!managed), "auto":1, "resource_policy":1, "reclaim_idle":1,"volumes":1},
                     "volume_limits": {"count":crate::volume::MAX_VOLUMES,"tree_bytes":agentbox::tree::MAX_TREE,"chunk_bytes":wire::MAX_ARTIFACT},
                     "resource_policy_allowed": who.allow_resource_policy && self.cfg.cgroup.is_some(),
-                    "shared_members":shim::LANES,
+                    "shared_members":if managed { 0 } else { shim::LANES },
                     "workspace_limits": {"tree_bytes":agentbox::tree::MAX_TREE, "chunk_bytes":wire::MAX_ARTIFACT},
                     "runtime_version": env!("CARGO_PKG_VERSION"),
                     "artifact_limits": {
@@ -186,7 +187,8 @@ impl Runtime {
                     "image": self.cfg.catalog.primary.image.digest,
                     "arch": self.cfg.catalog.primary.image.arch,
                     "accel": self.cfg.catalog.primary.image.accel,
-                    "dev": !self.cfg.catalog.primary.image.hardened,
+                    "dev": self.cfg.catalog.primary.image.development(),
+                    "hvf_managed": managed,
                     "enforced": self.cfg.cgroup.is_some(),
                     "profiles":self.cfg.catalog.describe(Some(&who)),
                     "slot_memory_mib": self.cfg.catalog.primary.slot_mib,

@@ -16,6 +16,7 @@ use tokio::{
 };
 
 const IO_LIMIT: Duration = Duration::from_secs(3);
+pub const PUBLISHED: u8 = b'\n';
 const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 mod bridge;
 mod journal;
@@ -28,7 +29,10 @@ pub use streams::{LANES, Member};
 #[derive(Serialize, Deserialize)]
 pub struct Boot {
     pub image: Image,
+    #[serde(default)]
+    pub trace_vm: bool,
     pub reusable: bool,
+    pub template_digest: Option<String>,
     pub pooled: bool,
     pub slot: String,
     pub idle_s: u32,
@@ -535,7 +539,7 @@ impl Worker {
                 Next::Request(mut socket) => {
                     let limit = Duration::from_secs(15)
                         .min(self.cutoff.saturating_duration_since(Instant::now()));
-                    let mut progress = Progress::default();
+                    let mut progress = Progress::new(self.boot.trace_vm);
                     match timeout(limit, self.handle(&mut socket, &mut progress))
                         .await
                         .context(Stage::Timeout)
@@ -715,10 +719,15 @@ pub async fn serve(boot: Boot) -> Result<()> {
     if boot.image.hardened {
         crate::linux::confine(&boot.image)?;
     }
-    let mut progress = Progress::default();
+    let mut progress = Progress::new(boot.trace_vm);
     let vm = timeout(
         Duration::from_secs(50),
-        Vm::boot(&boot.image, boot.reusable, &mut progress),
+        Vm::boot(
+            &boot.image,
+            boot.reusable,
+            boot.template_digest.as_deref(),
+            &mut progress,
+        ),
     )
     .await
     .with_context(|| format!("boot timeout at {:?}", progress.stalled()))??;
@@ -736,6 +745,10 @@ pub async fn serve(boot: Boot) -> Result<()> {
         vm,
     };
     let listener = publish(Path::new("."))?;
+    if worker.boot.image.uses_apple_guest() {
+        use std::io::Write;
+        std::io::stdout().lock().write_all(&[PUBLISHED])?;
+    }
     let result = worker.loop_until_exit(listener).await;
     if let Some(bridge) = worker.bridge.take() {
         let _ = bridge.close().await;

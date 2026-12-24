@@ -16,3 +16,4 @@ __pycache__/
 *.key
 .env
 *.pem
+/apple/.build/
