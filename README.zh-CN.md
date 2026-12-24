@@ -1,4 +1,7 @@
-# AgentBox
+<h1><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/agentbox-dark.svg">
+  <img src="docs/brand/agentbox.svg" alt="AgentBox" height="62">
+</picture></h1>
 
 [English](README.md) · [安装发布包](deploy/INSTALL.md) · [1.1 版本说明](CHANGELOG.md)
 

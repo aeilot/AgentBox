@@ -1,4 +1,7 @@
-# AgentBox
+<h1><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/agentbox-dark.svg">
+  <img src="docs/brand/agentbox.svg" alt="AgentBox" height="62">
+</picture></h1>
 
 [![Runtime checks](https://github.com/aeilot/AgentBox/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/aeilot/AgentBox/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
 [Releases](https://github.com/aeilot/AgentBox/releases) · [Install](deploy/INSTALL.md) · [Guide](docs/guide.md) · [Architecture](docs/architecture.md) · [Security](SECURITY.md) · [简体中文](README.zh-CN.md)

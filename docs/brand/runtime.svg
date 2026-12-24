@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 550">
+<title>AgentBox MicroVM and persistent Group</title>
+<defs>
+<linearGradient id="left" x2="0" y2="1"><stop stop-color="#458aff"/><stop offset=".6" stop-color="#1756fb"/><stop offset="1" stop-color="#093bdb"/></linearGradient>
+<linearGradient id="right" x2="1" y2=".4"><stop stop-color="#062eb6"/><stop offset=".75" stop-color="#1c5dff"/><stop offset="1" stop-color="#448bff"/></linearGradient>
+<linearGradient id="top" x2="1" y2=".7"><stop stop-color="#b2ebff"/><stop offset=".6" stop-color="#629fff"/><stop offset="1" stop-color="#316aff"/></linearGradient>
+<linearGradient id="metal"><stop stop-color="#bccce3"/><stop offset=".45" stop-color="#fff"/><stop offset=".95" stop-color="#dbe4f4"/><stop offset="1" stop-color="#a5b9d4"/></linearGradient>
+<filter id="blur" x="-60%" y="-80%" width="220%" height="260%"><feGaussianBlur stdDeviation="15"/></filter>
+<path id="tile" d="M0 -100 186 0 0 100 -186 0Z"/>
+<g id="bolt"><ellipse rx="6" ry="3.3" fill="#c5d2e2" stroke="#50617d"/><path d="M-3 1 3 -1" stroke="#425376"/></g>
+</defs>
+<g transform="translate(300 0)" stroke-linejoin="round">
+<g stroke="#94a9c8" stroke-dasharray="4 5" fill="none">
+<path d="M-285 320 53 502M285 320 -53 502M-285 420 53 238M285 420 -53 238"/>
+</g>
+<use href="#tile" y="403" filter="url(#blur)" fill="#24427b" opacity=".34"/>
+
+<g transform="translate(0 378)" stroke="#465d80" stroke-width="1.3"><path d="M-186 0v18L0 118v-18Z" fill="url(#metal)"/><path d="M186 0v18L0 118v-18Z" fill="#a8bbd8"/><use href="#tile" fill="#eff6ff"/></g>
+<g transform="translate(0 365)" stroke="#465d80" stroke-width="1.3"><path d="M-186 0v13L0 113v-13Z" fill="#394e72"/><path d="M186 0v13L0 113v-13Z" fill="#1d3052"/><use href="#tile" fill="#334972"/></g>
+<g transform="translate(0 334)" stroke="#465d80" stroke-width="1.3"><path d="M-186 0v31L0 131v-31Z" fill="url(#metal)"/><path d="M186 0v31L0 131v-31Z" fill="#c1cfea"/><use href="#tile" fill="#f7fbff"/></g>
+<g transform="scale(-1 1)">
+<use href="#bolt" y="419"/>
+<use href="#bolt" x="158" y="334"/>
+<use href="#bolt" x="-158" y="334"/>
+<g transform="matrix(1 -.538 0 1 0 434)">
+<rect x="22" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="29" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="36" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="43" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="50" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="57" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="64" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="71" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="78" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="85" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="92" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<path d="M12 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M23 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M34 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M45 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M56 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M67 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M78 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M89 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M100 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M111 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M122 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M133 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M144 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M155 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M166 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M177 34v7" stroke="#88beff" stroke-width="2"/>
+<rect x="115" y="9" width="53" height="12" rx="5" fill="#1b3156"/>
+<circle cx="124" cy="15" r="3" fill="#69ecff"/>
+<circle cx="135" cy="15" r="3" fill="#69ecff"/>
+<circle cx="146" cy="15" r="3" fill="#69ecff"/>
+<circle cx="157" cy="15" r="3" fill="#69ecff"/>
+</g></g>
+<g transform="scale(1 1)">
+<use href="#bolt" y="419"/>
+<use href="#bolt" x="158" y="334"/>
+<use href="#bolt" x="-158" y="334"/>
+<g transform="matrix(1 -.538 0 1 0 434)">
+<rect x="22" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="29" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="36" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="43" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="50" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="57" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="64" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="71" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="78" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="85" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="92" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="99" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="106" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="113" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="120" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="127" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="134" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="141" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="148" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<rect x="155" y="7" width="3.6" height="17" rx="1.8" fill="#314563"/>
+<path d="M12 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M23 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M34 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M45 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M56 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M67 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M78 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M89 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M100 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M111 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M122 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M133 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M144 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M155 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M166 34v7" stroke="#88beff" stroke-width="2"/>
+<path d="M177 34v7" stroke="#88beff" stroke-width="2"/>
+</g></g>
+<use href="#tile" transform="translate(0 334) scale(.76)" fill="#cbdcff" stroke="#4970ae"/>
+<use href="#tile" transform="translate(0 334) scale(.71)" fill="#88baff" stroke="#316aff"/>
+<use href="#tile" transform="translate(0 329) scale(.66)" filter="url(#blur)" fill="#1651ef"/>
+<path d="M-124 246v88M124 246v88M0 310v91" stroke="#1651ef" stroke-dasharray="4 5"/>
+<g stroke="#205ff4" stroke-width="1.5">
+<path d="M-124 119V249L0 316V186Z" fill="url(#left)"/>
+<path d="M124 119V249L0 316V186Z" fill="url(#right)"/>
+<path d="M-124 119 0 52 124 119 0 186Z" fill="url(#top)"/>
+</g>
+<path d="M-124 119 0 186 124 119M0 186V316" fill="none" stroke="#c3edff" stroke-width="3"/>
+<path d="M-116 119 0 57 116 119 0 181ZM-119 128V245L-5 307V190ZM119 128V245L5 307V190Z" fill="none" stroke="#b9eaff" opacity=".56"/>
+<path d="M-91 173 -61 220 -91 238M-54 249 -24 265" stroke="white" stroke-width="14" fill="none" stroke-linejoin="miter"/>
+
+<path d="M16 184.06v117" stroke="#c6efff" opacity=".17"/>
+<path d="M27 178.12v117" stroke="#c6efff" opacity=".17"/>
+<path d="M38 172.18v117" stroke="#c6efff" opacity=".17"/>
+<path d="M49 166.24v117" stroke="#c6efff" opacity=".17"/>
+<path d="M60 160.3v117" stroke="#c6efff" opacity=".17"/>
+<path d="M71 154.36v117" stroke="#c6efff" opacity=".17"/>
+<path d="M82 148.42v117" stroke="#c6efff" opacity=".17"/>
+<path d="M93 142.48v117" stroke="#c6efff" opacity=".17"/>
+<path d="M104 136.54v117" stroke="#c6efff" opacity=".17"/>
+<g fill="none" stroke="#43679c"><path d="M-57 110 -118 49H-242M110 366l68 -68h91"/></g>
+<g fill="white" stroke="#1651ef" stroke-width="2"><circle cx="-57" cy="110" r="4"/><circle cx="110" cy="366" r="4"/></g>
+<g font-family="monospace" font-size="14" letter-spacing="1" fill="#304568"><text x="-242" y="39">01 / MicroVM</text><text x="180" y="288">02 / Group</text></g>
+</g></svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 310 72">
+  <title>AgentBox</title>
+  <svg y="4" width="64" height="64" viewBox="0 0 64 64" fill="#1651ef">
+  <path d="M32 1 60 16 32 31 4 16Z M3 20 30 34.5V63L3 48.5Z M34 34.5 61 20V48.5L34 63Z"/>
+  <path d="m10 31 7 11-7 4m9 3 6 3" fill="none" stroke="#fff" stroke-width="4"/>
+  </svg>
+  <text x="77" y="54" font-family="Helvetica Neue,Arial,sans-serif" font-weight="bold" letter-spacing="-2.6" font-size="51" fill="#f5f8ff">AgentBox</text>
+</svg>
