@@ -37,7 +37,9 @@ extension Worker {
     static func runWithGroup(
         dir: URL, cpus: Int, mib: UInt64, group: MultiThreadedEventLoopGroup
     ) async throws {
-        let runtimeLayer = try admitImage()
+        let admission = try admitImage()
+        guard admission != .seeded else { throw WorkerError.invalidConfiguration }
+        let runtimeLayer = admission == .layered
         let configuration = StageTimer()
         let instance = try VZVirtualMachineInstance(group: group) { config in
             config.cpus = cpus
@@ -49,6 +51,7 @@ extension Worker {
             ]
         }
         configuration.finish("FrameworkConfigure")
-        try await runAdmitted(instance)
+        try await startAdmitted(instance)
+        try await supervise(instance)
     }
 }

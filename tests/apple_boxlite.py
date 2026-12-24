@@ -41,10 +41,21 @@ def ms(s):
     return round((time.perf_counter() - s) * 1000, 3)
 
 
+def worker_stages(host, slot):
+    trace = []
+    path = host.db / "slots" / slot / "worker.log"
+    for line in path.read_text().splitlines():
+        if line.startswith(("vz_us ", "vm_us ")):
+            _, stage, duration = line.split()
+            trace.append([stage, int(duration)])
+    return trace
+
+
 def metadata(host, args, initial):
     guarded = args.accel == "hvf-guarded"
     doctor = json.loads(subprocess.check_output([host.daemon, "doctor", *host.args[2:]]))
     assert doctor["accel"] == args.accel and doctor["image"] == host.digest
+    assert doctor.get("apple_boot_seed", False) is args.apple_boot_seed
     managed = guarded and args.mode in ("none", "fresh")
     assert doctor["hvf_managed"] is managed and doctor["dev"] is not managed
     assert not doctor["cgroups"]
@@ -82,6 +93,7 @@ def metadata(host, args, initial):
             ],
             "agentbox_accel": args.accel,
             "apple_worker": worker,
+            "apple_boot_seed": args.apple_boot_seed,
             "qemu_sha256": host.qemu_hash if guarded else None,
             "hvf_policy_sha256": doctor["hvf_policy_sha256"],
             "hvf_managed": managed,
@@ -89,7 +101,11 @@ def metadata(host, args, initial):
             "hvf_backend": doctor["hvf_backend"],
             "agentbox_policy": doctor["policy"],
             "kernel": sha256((host.image_dir / "kernel").read_bytes()).hexdigest(),
-            "initrd": sha256((host.image_dir / "initrd.gz").read_bytes()).hexdigest(),
+            "initrd": sha256(
+                (
+                    host.image_dir / ("initrd.lz4" if args.apple_boot_seed else "initrd.gz")
+                ).read_bytes()
+            ).hexdigest(),
             "runtime_layer": (
                 sha256((host.image_dir / "runtime.sqfs").read_bytes()).hexdigest()
                 if args.runtime_layer
@@ -123,6 +139,8 @@ async def main(host, args):
     boxlite_home = Path(tempfile.mkdtemp(prefix="bl-", dir=base))
     runtime = boxlite.Boxlite(boxlite.Options(home_dir=str(boxlite_home)))
     identities = {}
+    cold_trace = args.trace_vz and args.mode == "none"
+    diagnostics = [{} for _ in range(args.rounds + 1)] if cold_trace else []
 
     async def check_boxlite_inventory(phase):
         # The image cache survives removal. Count clone backing files separately.
@@ -145,6 +163,12 @@ async def main(host, args):
         command = await vm.run(["/usr/bin/python3", "-B", "-c", probe], timeout_s=20)
         elapsed = ms(start)
         executed = time.perf_counter()
+        if cold_trace:
+            # A fresh slot loses its log on removal. Inspect it outside
+            # the timed phases, after the command, just like BoxLite.
+            stages = worker_stages(host, rows(host, "bind")[-1]["slot"])
+            assert len(dict(stages)) == len(stages), "duplicate cold stage"
+            diagnostics[i]["AgentBox_us"] = dict(stages)
         start = time.perf_counter()
         await vm.stop()
         receipt = await group.wait_reclaimed(vm.batch_id)
@@ -233,6 +257,16 @@ async def main(host, args):
             info = await vm.info()
             assert info.cpus == 1 and info.memory_mib == 512 and info.state.running
             assert info.vmm == "libkrun"
+            if cold_trace:
+                metrics = await vm.metrics()
+                diagnostics[i]["BoxLite_ms"] = {
+                    key: getattr(metrics, key)
+                    for key in (
+                        "stage_box_spawn_ms",
+                        "guest_boot_duration_ms",
+                        "stage_container_init_ms",
+                    )
+                }
             identities["boxlite_vmm"] = info.vmm
             if i and args.contiguous:
                 identities.setdefault("boxlite_inspect_ms", []).append(ms(executed))
@@ -328,13 +362,10 @@ async def main(host, args):
         identities["verified_resets_including_warmup"] = final["reset_verified"]
         identities["final_reserved_mib"] = final["reserved_mib"]
         identities["cpu_unknown_intervals"] = final["settled_cpu_us"]["unknown_intervals"]
-        if args.trace_vz:
-            path = host.db / "slots" / binds[0]["slot"] / "worker.log"
-            trace = []
-            for line in path.read_text().splitlines():
-                if line.startswith(("vz_us ", "vm_us ")):
-                    _, stage, duration = line.split()
-                    trace.append([stage, int(duration)])
+        if cold_trace:
+            result["cold_stages_including_warmup"] = diagnostics
+        elif args.trace_vz:
+            trace = worker_stages(host, binds[0]["slot"])
             counts = Counter(stage for stage, _ in trace)
             for stage in ("FrameworkConfigure", "FrameworkStart", "FrameworkSave", "Seal"):
                 assert counts[stage] == 1, (stage, counts)
@@ -377,10 +408,12 @@ if __name__ == "__main__":
         choices=("create", "clone", "clone-restore", "snapshot"),
         default="create",
     )
-    parser.add_argument("--trace-vz", action="store_true", help="diagnostic global run only")
+    parser.add_argument("--trace-vz", action="store_true", help="diagnose cold or global VZ")
     args = parser.parse_args()
     if not __debug__ or not args.label.isidentifier() or args.rounds < 1:
         parser.error("use assertions, a new identifier and positive rounds")
+    if args.apple_boot_seed and (args.accel != "apple" or not args.runtime_layer):
+        parser.error("--apple-boot-seed requires layered native VZ")
     if args.mode == "cycle" and args.rounds < 2:
         parser.error("cycle requires at least two leases")
     if args.handoff and (args.rounds % 2 or args.mode == "fresh"):
@@ -390,8 +423,12 @@ if __name__ == "__main__":
     args.width = args.rounds if args.contiguous else (2 if args.handoff else 1)
     if args.boxlite_source != "create" and args.mode != "cycle":
         parser.error("use cycle for cloning or rollback so all setup and teardown is charged")
-    if args.trace_vz and (args.mode != "global" or args.accel != "apple"):
-        parser.error("trace a persistent global slot")
+    if args.trace_vz and (
+        args.accel != "apple"
+        or args.mode not in ("global", "none")
+        or (args.mode == "none" and (args.contiguous or args.handoff))
+    ):
+        parser.error("trace global VZ or individual cold pairs")
     os.environ["AGENTBOX_TRACE_VZ"] = "1" if args.trace_vz else "0"
     os.environ["AGENTBOX_TRACE_HVF"] = "0"
     if (base / f"{args.label}.json").exists():
@@ -402,6 +439,7 @@ if __name__ == "__main__":
         daemon=args.daemon.resolve(),
         worker=args.worker,
         runtime_layer=args.runtime_layer,
+        apple_boot_seed=args.apple_boot_seed,
         arch="aarch64",
         accel=args.accel,
         dev=not managed,

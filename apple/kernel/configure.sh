@@ -39,7 +39,21 @@ if [ "${runtime_layer:-0}" = 1 ]; then
         set -- "$@" -d "$option"
     done
 fi
+version=-agentbox
+if [ -f /vz-boot-seed.h ]; then
+    test "$runtime_layer" = 1
+    cp /vz-boot-seed.h init/agentbox_vz_boot_seed.h
+    cp /vz/init/main.c init/main.c
+    cp /vz/drivers/virtio/virtio_pci_modern.c drivers/virtio/virtio_pci_modern.c
+    # Refuse offsets or fuzz that modify a different call site.
+    sha256sum -c <<'EOF'
+103191eba821565c03f172b19c17d8994880207b3dddfb1103a54ce8322b194c  init/main.c
+6cb993f9f683f0458a8f32ee12a3c1527d094c22671b86a0eb1ddaa5f63fb350  drivers/virtio/virtio_pci_modern.c
+EOF
+    set -- "$@" -e RD_LZ4
+    version=-agentbox-vzseed1
+fi
 scripts/config "$@" --set-val NR_CPUS 4 --set-val ARCH_MMAP_RND_BITS 28 \
     --set-str SYSTEM_TRUSTED_KEYS "" --set-str SYSTEM_REVOCATION_KEYS "" \
-    --set-str LOCALVERSION "-agentbox" -d LOCALVERSION_AUTO
+    --set-str LOCALVERSION "$version" -d LOCALVERSION_AUTO
 make ARCH=arm64 olddefconfig

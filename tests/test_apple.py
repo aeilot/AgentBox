@@ -29,6 +29,7 @@ from report_apple_bench import (  # noqa: E402
     NAMES,
     PAYLOAD_HASH,
     archive_timings,
+    cold_timing,
     restore_timing,
     summarize,
     summarize_suite,
@@ -233,6 +234,42 @@ class DeviceReplacement(unittest.TestCase):
 
 
 class KernelPolicy(unittest.TestCase):
+    def test_lz4_requires_legacy_framing_and_a_verified_roundtrip(self):
+        fs = Archive()
+        fs.add("hello", b"world")
+        packed = b"\x02\x21\x4c\x18payload"
+        with (
+            patch("build_guest.shutil.which", return_value="/opt/lz4"),
+            patch("build_guest.subprocess.run") as run,
+        ):
+            run.side_effect = [Mock(stdout=packed), Mock(stdout=fs.newc())]
+            self.assertEqual(fs.pack_lz4(), packed)
+            run.side_effect = [Mock(stdout=b"unknown")]
+            with self.assertRaises(ValueError):
+                fs.pack_lz4()
+            run.side_effect = [Mock(stdout=packed), Mock(stdout=b"changed")]
+            with self.assertRaises(ValueError):
+                fs.pack_lz4()
+
+    def test_seed_profile_requires_the_dedicated_kernel_and_entropy_devices(self):
+        flags = (
+            *REQUIRED,
+            *LAYER_DRIVERS,
+            "HW_RANDOM",
+            "KFENCE",
+            "CRYPTO_JITTERENTROPY",
+            "HIGH_RES_TIMERS",
+            "RD_LZ4",
+        )
+        data = "".join(f"CONFIG_{name}=y\n" for name in flags).encode()
+        data += b'CONFIG_ARCH_MMAP_RND_BITS=28\nCONFIG_LOCALVERSION="-agentbox-vzseed1"\n'
+        verify_config(data, runtime_layer=True, vz_boot_seed=True)
+        for entry in (b"vzseed1", b"HW_RANDOM=", b"CRYPTO_JITTERENTROPY", b"KFENCE"):
+            with self.assertRaises(ValueError):
+                verify_config(
+                    data.replace(entry, b"missing"), runtime_layer=True, vz_boot_seed=True
+                )
+
     def test_config_requires_drivers_hardening_and_entropy(self):
         flags = ["CONFIG_" + name + "=y" for name in REQUIRED]
         flags.append("CONFIG_ARCH_MMAP_RND_BITS=28")
@@ -274,6 +311,19 @@ class KernelPolicy(unittest.TestCase):
 
 
 class RuntimeLayer(unittest.TestCase):
+    def test_compact_layer_keeps_boot_codecs_and_moves_optional_modules(self):
+        fs = Archive()
+        root = "usr/lib/python3.12/encodings/"
+        for name in ("utf_8.py", "__pycache__/utf_8.cpython-312.pyc", "gb18030.py"):
+            fs.add(root + name, b"original")
+        archive = io.BytesIO()
+        partition(fs, archive, compact=True)
+        self.assertEqual(fs.entries[root + "utf_8.py"][1], b"original")
+        self.assertEqual(fs.entries[root + "__pycache__/utf_8.cpython-312.pyc"][1], b"original")
+        with tarfile.open(fileobj=io.BytesIO(archive.getvalue())) as layer:
+            self.assertEqual(layer.getnames(), ["lib/python3.12/encodings/gb18030.py"])
+            self.assertEqual(layer.extractfile(layer.getnames()[0]).read(), b"original")
+
     def test_only_cold_regular_files_move_and_remain_byte_identical(self):
         fs = Archive()
         fs.add("usr/lib/python3.12/os.py", b"hot")
@@ -439,6 +489,45 @@ class BenchmarkAccounting(unittest.TestCase):
         del samples[2]["AgentBox"]["handoff_ms"]
         with self.assertRaisesRegex(ValueError, "incorrect handoff"):
             summarize(self.run_data)
+
+    def test_cold_trace_excludes_warmup_and_subtracts_nested_stages(self):
+        self.env.update(mode="none", agentbox_accel="apple", leases_per_turn=1)
+        self.run_data["samples"][1]["AgentBox"]["spawn_ms"] = 130
+        self.run_data["samples"][1]["BoxLite"]["spawn_ms"] = 140
+        trace = self.run_data["cold_stages_including_warmup"] = []
+        for start in (90_000, 70_000, 80_000):
+            trace.append(
+                dict(
+                    AgentBox_us=dict(
+                        Launch=1000,
+                        BootVerify=50,
+                        ImageVerify=5000,
+                        Ready=100_000,
+                        FrameworkConfigure=4000,
+                        FrameworkStart=start,
+                        PrepareWrite=1,
+                        Prepared=2,
+                        ProbeWrite=3,
+                        Probe=4,
+                        VerifyWrite=5,
+                        Verify=6,
+                        Pause=7,
+                    ),
+                    BoxLite_ms=dict(
+                        stage_box_spawn_ms=3, guest_boot_duration_ms=95, stage_container_init_ms=10
+                    ),
+                )
+            )
+        result = cold_timing(self.run_data)
+        self.assertEqual(result["AgentBox"]["remaining_ready"], 21)
+        self.assertAlmostEqual(sum(result["AgentBox"].values()), 125)
+        self.assertEqual(sum(result["BoxLite"].values()), 130)
+        trace[1]["AgentBox_us"]["FrameworkStart"] = 99_000
+        with self.assertRaisesRegex(ValueError, "nested"):
+            cold_timing(self.run_data)
+        trace.pop()
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            cold_timing(self.run_data)
 
     def test_trace_excludes_warmup_and_counts_native_load_only_once(self):
         self.env["mode"] = "global"

@@ -2,9 +2,12 @@
 """Build a VZ kernel in a disposable offline arm64 VM."""
 
 import argparse
+import io
 import json
 import os
 import stat
+import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -30,7 +33,7 @@ FORTIFY_SOURCE HARDENED_USERCOPY_DEFAULT_ON SLAB_FREELIST_RANDOM SLAB_FREELIST_H
 LAYER_DRIVERS = ("BLOCK", "VIRTIO_BLK", "SQUASHFS", "SQUASHFS_ZSTD")
 
 
-def verify_config(data, *, runtime_layer=False):
+def verify_config(data, *, runtime_layer=False, vz_boot_seed=False):
     active = dict(
         line.split("=", 1) for line in data.decode().splitlines() if line.startswith("CONFIG_")
     )
@@ -47,11 +50,46 @@ def verify_config(data, *, runtime_layer=False):
             raise ValueError(f"unexpected CONFIG_{name}")
     if int(active["CONFIG_ARCH_MMAP_RND_BITS"]) < 28:
         raise ValueError("unexpected mmap randomization")
+    if vz_boot_seed:
+        if not runtime_layer or active.get("CONFIG_LOCALVERSION") != '"-agentbox-vzseed1"':
+            raise ValueError("missing VZ boot seed ABI")
+        for name in ("HW_RANDOM", "KFENCE", "CRYPTO_JITTERENTROPY", "HIGH_RES_TIMERS", "RD_LZ4"):
+            if active.get("CONFIG_" + name) != "y":
+                raise ValueError(f"missing CONFIG_{name}")
 
 
-def build_environment(cache, lock, offline, source_size, *, runtime_layer=False):
+def patch_vz_sources(fs, source, archive):
+    """Stage only the two pinned files. The builder verifies both patched digests."""
+    names = ("init/main.c", "drivers/virtio/virtio_pci_modern.c")
+    prefix = archive.removesuffix(".tar.xz") + "/"
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        pending = {prefix + name: root / name for name in names}
+        with tarfile.open(fileobj=io.BytesIO(source), mode="r|xz") as bundle:
+            for item in bundle:
+                path = pending.pop(item.name, None)
+                if path is None:
+                    continue
+                if not item.isfile() or not 0 < item.size < 1 << 20:
+                    raise ValueError("invalid kernel patch input")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(bundle.extractfile(item).read())
+                if not pending:
+                    break
+        if pending:
+            raise ValueError("missing kernel patch inputs")
+        subprocess.run(
+            ["/usr/bin/patch", "-f", "-F0", "-p1", "-i", RECIPE / "vz-boot.patch"],
+            cwd=root,
+            check=True,
+        )
+        for name in names:
+            fs.add("vz/" + name, (root / name).read_bytes())
+
+
+def build_environment(cache, lock, offline, source, *, runtime_layer=False, vz_boot_seed=False):
     fs = tools_archive(cache, lock, offline)
-    for tool in "sh awk hostname which patch mktemp getopt ash hexdump modprobe".split():
+    for tool in "sh awk hostname which mktemp getopt ash hexdump modprobe".split():
         if not any(f"{base}/{tool}" in fs.entries for base in ("usr/bin", "bin")):
             fs.symlink("bin/" + tool, "busybox")
     for name in "tmp run root sys dev proc var src opt".split():
@@ -59,22 +97,27 @@ def build_environment(cache, lock, offline, source_size, *, runtime_layer=False)
     fs.add("etc/passwd", b"root:x:0:0:root:/root:/bin/sh\n")
     fs.add("etc/group", b"root:x:0:root\n")
     fs.add("init", (RECIPE / "init").read_bytes(), stat.S_IFREG | 0o755)
+    if vz_boot_seed:
+        fs.add("vz-boot-seed.h", (RECIPE / "vz-boot-seed.h").read_bytes())
+        patch_vz_sources(fs, source, lock["kernel"])
     prefix = b"runtime_layer=1\n" if runtime_layer else b""
     fs.add("configure.sh", prefix + (RECIPE / "configure.sh").read_bytes())
-    fs.add("source-size", str(source_size).encode())
+    fs.add("source-size", str(len(source)).encode())
 
     kernel = bootstrap(fs, cache, offline)
     return kernel, fs.pack(level=1)
 
 
-def compile_image(work, jobs, *, runtime_layer=False):
+def compile_image(work, jobs, *, runtime_layer=False, vz_boot_seed=False):
     run_builder(work, jobs, memory_mib=4096, timeout=1800)
     outputs = read_outputs(work, {".config": 1 << 20, "arch/arm64/boot/Image": 60 << 20})
     config = outputs[".config"]
-    verify_config(config, runtime_layer=runtime_layer)
+    verify_config(config, runtime_layer=runtime_layer, vz_boot_seed=vz_boot_seed)
     image = outputs["arch/arm64/boot/Image"]
     if image[56:60] != b"ARM\x64":
         raise ValueError("expected a raw arm64 Image")
+    if vz_boot_seed and b"AgentBox invalid VZ boot record" not in image:
+        raise ValueError("VZ kernel lacks boot record support")
     return config, image
 
 
@@ -84,8 +127,14 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / ".build/apple-kernel")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--runtime-layer", action="store_true", help="allow read-only SquashFS")
+    parser.add_argument(
+        "--vz-boot-seed", action="store_true", help="require fresh boot entropy from native VZ"
+    )
     parser.add_argument("--jobs", type=int, default=4, choices=range(1, 9))
     args = parser.parse_args()
+    if args.vz_boot_seed and not args.runtime_layer:
+        parser.error("--vz-boot-seed requires --runtime-layer")
+    profile = dict(runtime_layer=args.runtime_layer, vz_boot_seed=args.vz_boot_seed)
     lock = json.loads((RECIPE / "build.lock.json").read_text())
     source = download(
         args.cache / "apple-kernel",
@@ -100,12 +149,10 @@ def main():
         with (work / "source.raw").open("xb") as disk:
             disk.write(source)
             disk.write(bytes(-len(source) % 512))
-        kernel, ramdisk = build_environment(
-            args.cache, lock, args.offline, len(source), runtime_layer=args.runtime_layer
-        )
+        kernel, ramdisk = build_environment(args.cache, lock, args.offline, source, **profile)
         (work / "bootstrap").write_bytes(kernel)
         (work / "builder.gz").write_bytes(ramdisk)
-        config, image = compile_image(work, args.jobs, runtime_layer=args.runtime_layer)
+        config, image = compile_image(work, args.jobs, **profile)
         sha = digest(image)
         for name, data in (
             ("config", config),

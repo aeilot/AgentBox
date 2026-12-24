@@ -144,6 +144,9 @@ pub struct Options {
     /// Attach the pinned read-only runtime.sqfs from the Apple image directory.
     #[arg(long, requires = "image_digest")]
     apple_runtime_layer: bool,
+    /// Require the native VZ boot-seed worker, Linux image and PID 1 handshake.
+    #[arg(long, requires_all = ["apple_worker", "apple_runtime_layer"])]
+    apple_boot_seed: bool,
     #[arg(long)]
     qemu_img: Option<PathBuf>,
     #[arg(long, value_enum, default_value = "kvm")]
@@ -453,9 +456,13 @@ impl Options {
         } else {
             PathBuf::new()
         };
+        ensure!(
+            !self.apple_boot_seed || (accel == "apple" && self.apple_runtime_layer),
+            "boot seeding requires native VZ with a pinned runtime layer"
+        );
         let (digest, qemu_sha256, apple_files) = if matches!(accel, "apple" | "hvf-guarded") {
             let (digest, worker, files) =
-                vm::BootFiles::pin(&dir, &qemu, self.apple_runtime_layer)?;
+                vm::BootFiles::pin(&dir, &qemu, self.apple_runtime_layer, self.apple_boot_seed)?;
             (digest, worker, Some(files))
         } else {
             (vm::image_id(&dir)?, vm::checksum(&qemu)?, None)

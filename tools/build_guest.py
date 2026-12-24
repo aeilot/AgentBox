@@ -8,6 +8,7 @@ import io
 import json
 import os
 import platform
+import shutil
 import stat
 import struct
 import subprocess
@@ -94,7 +95,7 @@ class Archive:
                         stat.S_IFREG | (item.mode & 0o755),
                     )
 
-    def pack(self, *, level=6):
+    def newc(self):
         output = io.BytesIO()
         items = sorted(self.entries.items()) + [("TRAILER!!!", (0, b""))]
         for ino, (name, (mode, data)) in enumerate(items, 1):
@@ -104,10 +105,30 @@ class Archive:
             for part in (name, data):
                 output.write(part)
                 output.write(bytes(-output.tell() % 4))
+        return output.getvalue()
+
+    def pack(self, *, level=6):
         compressed = io.BytesIO()
         with gzip.GzipFile(fileobj=compressed, mode="wb", mtime=0, compresslevel=level) as gz:
-            gz.write(output.getvalue())
+            gz.write(self.newc())
         return compressed.getvalue()
+
+    def pack_lz4(self):
+        """Linux initramfs uses the legacy LZ4 framing, not the default frame."""
+        tool = shutil.which("lz4")
+        if not tool:
+            raise ValueError("install lz4 for the native VZ boot profile")
+
+        def run(data, *args):
+            return subprocess.run(
+                [tool, "-q", "-c", *args], input=data, stdout=subprocess.PIPE, check=True
+            ).stdout
+
+        raw = self.newc()
+        packed = run(raw, "-l", "-12")
+        if not packed.startswith(b"\x02\x21\x4c\x18") or run(packed, "-d") != raw:
+            raise ValueError("invalid legacy LZ4 initramfs")
+        return packed
 
 
 def kernel_image(apk, arch):
@@ -287,6 +308,11 @@ def main():
     )
     parser.add_argument("--apple", action="store_true", help="Apple Containerization guest")
     parser.add_argument(
+        "--vz-boot-seed",
+        action="store_true",
+        help="build the native VZ boot-seed profile with a compact LZ4 initrd",
+    )
+    parser.add_argument(
         "--apple-native-init",
         action="store_true",
         help="build the optional Rust PID 1 for an offline Apple kernel",
@@ -329,6 +355,8 @@ def main():
         parser.error("--runtime-layer requires a layered Apple kernel and --cache-stdlib")
     if args.apple_native_init and not args.apple_kernel:
         parser.error("--apple-native-init needs the pinned kernel with built-in virtio drivers")
+    if args.vz_boot_seed and not (args.runtime_layer and args.apple_native_init):
+        parser.error("--vz-boot-seed requires --runtime-layer and --apple-native-init")
     out = args.output or ROOT / ".build" / args.arch
     out.mkdir(parents=True, exist_ok=True)
     fs, kernel = base_guest(
@@ -336,6 +364,8 @@ def main():
     )
     if args.apple_kernel:
         kernel = pinned_apple_kernel(args.apple_kernel, args.apple_kernel_sha256)
+        if args.vz_boot_seed != (b"-agentbox-vzseed1" in kernel):
+            parser.error("kernel and --vz-boot-seed disagree")
     if args.profile in {"container", "gvisor"}:
         install_runtime(fs, args.arch, args.cache, args.profile, args.offline)
     elif args.profile:
@@ -377,16 +407,15 @@ def main():
     if args.runtime_layer:
         import apple_layer
 
-        layer = apple_layer.build(fs, args.cache, args.offline)
+        layer = apple_layer.build(fs, args.cache, args.offline, compact=args.vz_boot_seed)
     if args.apple_native_init:
         import apple_init
 
         fs.add("init", apple_init.build(args.offline), stat.S_IFREG | 0o755)
-    # Stored DEFLATE blocks trade local space for a faster VZ boot. Keep the
-    # existing gzip format and the non-Apple artifact identities unchanged.
-    initrd = fs.pack(level=0 if args.apple else 6)
+    # Keep existing gzip identities for every other profile.
+    initrd = fs.pack_lz4() if args.vz_boot_seed else fs.pack(level=0 if args.apple else 6)
     image_id = "sha256:" + digest((digest(kernel) + ":" + digest(initrd)).encode())
-    artifacts = {"kernel": kernel, "initrd.gz": initrd}
+    artifacts = {"kernel": kernel, ("initrd.lz4" if args.vz_boot_seed else "initrd.gz"): initrd}
     if layer is not None:
         artifacts["runtime.sqfs"] = layer
         image_id = "sha256:" + digest(f"apple-squashfs-v1:{image_id}:{digest(layer)}".encode())

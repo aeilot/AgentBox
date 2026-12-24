@@ -1,0 +1,34 @@
+--- a/init/main.c
++++ b/init/main.c
+@@ -91,2 +91,3 @@
+ #include <linux/random.h>
++#include "agentbox_vz_boot_seed.h"
+ #include <linux/moduleloader.h>
+@@ -933,2 +934,3 @@
+ 	/* Architectural and non-timekeeping rng init, before allocator init */
++	agentbox_vz_boot_seed();
+ 	random_init_early(command_line);
+--- a/drivers/virtio/virtio_pci_modern.c
++++ b/drivers/virtio/virtio_pci_modern.c
+@@ -552,3 +552,4 @@
+ static void vp_reset(struct virtio_device *vdev)
+ {
++	bool first_boot_wait = system_state == SYSTEM_SCHEDULING;
+ 	struct virtio_pci_device *vp_dev = to_vp_device(vdev);
+@@ -563,5 +564,14 @@
+ 	 */
+-	while (vp_modern_get_status(mdev))
+-		msleep(1);
++	while (vp_modern_get_status(mdev)) {
++		/* On VZ the first boot reset usually completes within a tick.
++		 * Keep polling until zero, with normal backoff after the first delay.
++		 */
++		if (first_boot_wait) {
++			first_boot_wait = false;
++			usleep_range(20, 60);
++		} else {
++			msleep(1);
++		}
++	}
+ 
+ 	/* Flush pending VQ/configuration callbacks. */

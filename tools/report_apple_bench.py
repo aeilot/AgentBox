@@ -35,6 +35,18 @@ def validate(run):
     require(accel in ("apple", "hvf-guarded"), "unknown AgentBox accelerator")
     current = env.get("schema") == 2
     require(current or "schema" not in env, "unknown evidence schema")
+    seeded = env.get("apple_boot_seed", False)
+    require(type(seeded) is bool, "invalid boot seed flag")
+    if seeded:
+        require(
+            current
+            and accel == "apple"
+            and all(
+                re.fullmatch(r"[0-9a-f]{64}", env.get(k) or "")
+                for k in ("apple_worker", "runtime_layer", "kernel", "initrd")
+            ),
+            "boot seed requires pinned native VZ artifacts",
+        )
     if current:
         require(
             env.get("hvf_managed") is (accel == "hvf-guarded" and mode in ("none", "fresh"))
@@ -258,6 +270,66 @@ def restore_timing(run):
     return {k: round(v, 4) for k, v in summary.items()}
 
 
+def cold_timing(run):
+    """Split wall time per sample. Report means so the components add up."""
+    env = run["environment"]
+    require(
+        env["mode"] == "none"
+        and env.get("agentbox_accel") == "apple"
+        and env["leases_per_turn"] == 1
+        and not env.get("contiguous"),
+        "trace requires individual cold VZ pairs",
+    )
+    trace = run["cold_stages_including_warmup"]
+    require(len(trace) == len(run["samples"]) + 1, "incomplete cold trace")
+    proof = ("PrepareWrite", "Prepared", "ProbeWrite", "Probe", "VerifyWrite", "Verify", "Pause")
+    agent = {
+        "BootVerify",
+        "Launch",
+        "ImageVerify",
+        "Ready",
+        "FrameworkConfigure",
+        "FrameworkStart",
+        *proof,
+    }
+    box = {"stage_box_spawn_ms", "guest_boot_duration_ms", "stage_container_init_ms"}
+    values = {name: [] for name in NAMES}
+    for i, (pair, stages) in enumerate(zip(run["warmups"] + run["samples"], trace, strict=True)):
+        a, b = stages["AgentBox_us"], stages["BoxLite_ms"]
+        require(set(a) == agent and set(b) == box, "unexpected cold stages")
+        require(
+            all(type(t) is int and t >= 0 for t in (*a.values(), *b.values())), "bad cold duration"
+        )
+        # Configure and Start are nested in Ready. The latter also includes
+        # guest initialization, queueing and delivery of the readiness frame.
+        extra = a["Ready"] - a["FrameworkConfigure"] - a["FrameworkStart"]
+        require(extra >= 0, "invalid nested startup")
+        parts = {
+            "AgentBox": {
+                "worker_and_launch": (a["BootVerify"] + a["Launch"]) / 1000,
+                "image_verify": a["ImageVerify"] / 1000,
+                "configure": a["FrameworkConfigure"] / 1000,
+                "start": a["FrameworkStart"] / 1000,
+                "remaining_ready": extra / 1000,
+                "proof_and_pause": sum(a[k] for k in proof) / 1000,
+            },
+            "BoxLite": {
+                "vmm_spawn": b["stage_box_spawn_ms"],
+                "guest_connect": b["guest_boot_duration_ms"],
+                "guest_init": b["stage_container_init_ms"],
+            },
+        }
+        for name, phases in parts.items():
+            phases["other"] = pair[name]["spawn_ms"] - sum(phases.values())
+            require(phases["other"] >= -0.001, "cold stages exceed spawn")
+            if i:
+                values[name].append(phases)
+    return {
+        name: {key: round(mean(row[key] for row in rows), 4) for key in rows[0]}
+        for name, rows in values.items()
+    }
+
+
 def summarize(run):
     validate(run)
     return _measurements(run)
@@ -268,6 +340,10 @@ def _measurements(run):
     report = dict(mode=env["mode"], boxlite_source=env["boxlite_source"], rounds=len(samples))
     report["agentbox_accel"] = env.get("agentbox_accel", "apple")
     report["runtime_layer"] = bool(env.get("runtime_layer"))
+    if "apple_boot_seed" in env:
+        report["apple_boot_seed"] = env["apple_boot_seed"]
+    if "cold_stages_including_warmup" in run:
+        report["mean_cold_stages_ms"] = cold_timing(run)
     if "apple_stages_us_including_warmup" in run:
         report["trace"] = restore_timing(run)
     totals = {}
@@ -371,6 +447,7 @@ def summarize_suite(runs):
                 for k in (
                     "hvf_backend",
                     "hvf_backend_sha256",
+                    "apple_boot_seed",
                     "schema",
                     "host_build",
                     "agentbox_base_commit",

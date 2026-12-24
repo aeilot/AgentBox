@@ -145,13 +145,25 @@ pub fn setup() -> Result<bool> {
     Ok(layer)
 }
 
-fn refresh(seed: &str) -> Result<(String, String)> {
+fn refresh(seed: &str, seeded_boot: bool) -> Result<(String, String)> {
     let mut seed = STANDARD.decode(seed)?;
     ensure!(seed.len() == 64, "wrong seed length");
     let mut rng = OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/urandom")?;
+    if seeded_boot {
+        // The earlier bootloader contribution must never mask a missing
+        // entropy device. Mix its output before the independent lease seed.
+        let mut hardware = [0; 64];
+        File::open("/dev/hwrng")?.read_exact(&mut hardware)?;
+        ensure!(
+            hardware.iter().any(|v| *v != hardware[0]),
+            "invalid hwrng output"
+        );
+        rng.write_all(&hardware)?;
+        hardware.fill(0);
+    }
     ensure!(rng.write(&seed)? == 64, "short seed write");
     seed.fill(0);
     // SAFETY: RNDRESEEDCRNG is Linux _IO('R', 7), with no pointer argument.
@@ -191,8 +203,21 @@ fn refresh(seed: &str) -> Result<(String, String)> {
 }
 
 pub fn authorize(channel: &mut Channel, layer: bool) -> Result<String> {
-    channel
-        .send(json!({"event":"ready","version":PROTOCOL,"runtime_layer":layer,"reconnect":true}))?;
+    let seeded_boot = fs::read_to_string("/proc/sys/kernel/osrelease")?
+        .trim_end()
+        .ends_with("-agentbox-vzseed1");
+    let mut ready =
+        json!({"event":"ready","version":PROTOCOL,"runtime_layer":layer,"reconnect":true});
+    if seeded_boot {
+        ensure!(
+            layer
+                && fs::read_to_string("/sys/class/misc/hw_random/rng_current")?.trim_end()
+                    == "virtio_rng.0",
+            "missing VZ entropy device"
+        );
+        ready["vz_boot_seed"] = 1.into();
+    }
+    channel.send(ready)?;
     let mut prepared = false;
     let mut restored = false;
     let mut probe = None;
@@ -222,7 +247,7 @@ pub fn authorize(channel: &mut Channel, layer: bool) -> Result<String> {
                 challenge,
                 seed,
             } if probe.as_ref() == Some(&nonce) && id(&challenge) => {
-                let (identity, sample) = refresh(&seed)?;
+                let (identity, sample) = refresh(&seed, seeded_boot)?;
                 ensure!(
                     fs::read_dir("/workspace")?.next().is_none()
                         && fs::read_dir("/tmp")?.next().is_none(),

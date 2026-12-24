@@ -38,6 +38,16 @@ assert sqlite3.connect(":memory:").execute("select 42").fetchone() == (42,)
 """
 
 
+SEEDED_CHECKS = """
+assert Path("/proc/sys/kernel/osrelease").read_text().strip().endswith("-agentbox-vzseed1")
+assert Path("/proc/cmdline").read_text().split().count("agentbox.vz_seed=1") == 1
+assert Path("/sys/class/misc/hw_random/rng_current").read_text().strip() == "virtio_rng.0"
+assert not any(os.access("/dev/hwrng", flag) for flag in (os.R_OK, os.W_OK))
+assert not Path("/sys/firmware/initrd").exists()
+assert "中文".encode("gb18030").decode("gb18030") == "中文"
+"""
+
+
 def change_one_byte(path):
     with path.open("r+b") as image:
         image.seek(-1, 2)
@@ -57,6 +67,10 @@ async def run(host, mode, runtime_layer):
         agent = await group.spawn("agent", warm="required", **profile)
         claim = time.monotonic()
         extra = LAYER_CHECKS if runtime_layer else 'assert not Path("/runtime").exists()\n'
+        if "--apple-boot-seed" in host.args:
+            extra += SEEDED_CHECKS
+            sid = rows(host, "bind")[-1]["slot"]
+            assert not (host.db / "slots" / sid / "vmm/boot.initrd").exists()
         result = await agent.run(["python3", "-c", CHECKS + extra + PROBE])
         end = time.monotonic()
         assert result.code == 0 and result.stdout not in seen, result
@@ -117,10 +131,11 @@ async def run(host, mode, runtime_layer):
     host.verify_history(final, empty=True)
 
 
-async def reject_changed_boot(host, image):
+async def reject_changed_boot(host, image=None):
     group = await project(host, "tamper")
     # Change one byte after daemon admission without altering the file length.
-    change_one_byte(image)
+    if image is not None:
+        change_one_byte(image)
     await group.prewarm(count=1, **host.profile)
     await eventually(lambda: bool(rows(host, "quarantine")), limit=15)
     assert rows(host, "quarantine")[0]["reason"] == "boot_failed"
@@ -157,30 +172,38 @@ def main():
         daemon=args.daemon.resolve(),
         worker=args.worker,
         runtime_layer=args.runtime_layer,
+        apple_boot_seed=args.apple_boot_seed,
         arch=arch,
         accel=args.accel,
         dev=args.accel != "kvm",
         cgroup_root=args.cgroup_root,
         image_dir=(args.image_dir or default_image).resolve(),
     )
-    with tempfile.TemporaryDirectory(prefix="abx-image-") as tmp:
-        if args.mode == "tamper":
-            artifacts = ["digest", "kernel", "initrd.gz"]
-            if args.runtime_layer:
-                artifacts.append("runtime.sqfs")
-            for artifact in artifacts:
-                shutil.copyfile(config.image_dir / artifact, Path(tmp) / artifact)
-            config.image_dir = Path(tmp)
-        snapshot = args.mode != "fresh"
-        host = Host(config, slots=1, pool=snapshot, target=int(not snapshot), max_resets=1)
-        if snapshot and config.accel != "apple":
-            host.args += ["--template-pool"]
-        with host:
-            if args.mode == "tamper":
-                artifact = "runtime.sqfs" if args.runtime_layer else "initrd.gz"
-                asyncio.run(reject_changed_boot(host, Path(tmp) / artifact))
-            else:
-                asyncio.run(run(host, args.mode, args.runtime_layer))
+    if args.apple_boot_seed and (args.accel != "apple" or not args.runtime_layer):
+        parser.error("--apple-boot-seed requires layered native VZ")
+    if args.mode == "tamper":
+        source = config.image_dir
+        artifacts = ["kernel", "initrd.lz4" if args.apple_boot_seed else "initrd.gz"]
+        if args.runtime_layer:
+            artifacts.append("runtime.sqfs")
+        # Change each input separately, after the test daemon pins its bytes.
+        for target in artifacts if args.apple_boot_seed else artifacts[-1:]:
+            with tempfile.TemporaryDirectory(prefix="abx-image-") as tmp:
+                config.image_dir = Path(tmp)
+                for name in ["digest", *artifacts]:
+                    shutil.copyfile(source / name, config.image_dir / name)
+                host = Host(config, slots=1, pool=True, max_resets=1)
+                if config.accel != "apple":
+                    host.args += ["--template-pool"]
+                with host:
+                    asyncio.run(reject_changed_boot(host, config.image_dir / target))
+        return
+    snapshot = args.mode == "global"
+    host = Host(config, slots=1, pool=snapshot, target=int(not snapshot), max_resets=1)
+    if snapshot and config.accel != "apple":
+        host.args += ["--template-pool"]
+    with host:
+        asyncio.run(run(host, args.mode, args.runtime_layer))
 
 
 if __name__ == "__main__":

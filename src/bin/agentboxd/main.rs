@@ -96,6 +96,7 @@ async fn main() -> anyhow::Result<()> {
                 "hvf_backend_sha256":cfg.catalog.primary.image.guarded.as_ref().map(|b|&b.sha256),
                 "hvf_backend":cfg.catalog.primary.image.guarded.as_ref().map(|b|&b.report),
                 "hvf_managed":cfg.catalog.primary.image.hvf_managed(),
+                "apple_boot_seed":cfg.catalog.primary.image.apple_boot_seed(),
                 "dev":cfg.catalog.primary.image.development(),"cgroups":cfg.cgroup.is_some(),
                 "global":cfg.pool_admitting() && !inspect::reset_blocked(&cfg.state)?,
                 "pool_strategy":cfg.pool.strategy(),"warm_target":cfg.pool.target,

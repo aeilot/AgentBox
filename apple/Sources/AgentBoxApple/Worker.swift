@@ -134,21 +134,25 @@ struct Worker {
         try await runMachine(dir: dir, cpus: cpus, mib: mib)
     }
 
-    static func admitImage() throws -> Bool {
-        // No guest file or storage attachment may be opened until the
-        // shim has authenticated the worker, kernel, ramdisk and layer.
+    enum Admission {
+        case diskless, layered, seeded
+    }
+
+    static func admitImage() throws -> Admission {
+        // Do not use even inherited guest data until the shim has
+        // authenticated the worker, kernel, ramdisk and optional layer.
         switch try readControl() {
-        case 0: return false
-        case 6: return true
+        case 0: return .diskless
+        case 6: return .layered
+        case 7: return .seeded
         default: throw WorkerError.invalidRequest
         }
     }
 
-    static func runAdmitted(_ instance: WorkerMachine) async throws {
+    static func startAdmitted(_ instance: WorkerMachine) async throws {
         let start = StageTimer()
         try await boot(instance)
         start.finish("FrameworkStart")
-        try await supervise(instance)
     }
 
     static func readControl() throws -> UInt8? {

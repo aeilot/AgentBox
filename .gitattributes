@@ -1,2 +1,4 @@
 # Blank context lines in a unified diff carry one significant space.
 docs/ai-pipeline.patch whitespace=-blank-at-eol
+# Kernel diff context also places one space before a source tab.
+apple/kernel/vz-boot.patch whitespace=-blank-at-eol,-space-before-tab

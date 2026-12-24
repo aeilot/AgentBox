@@ -22,11 +22,28 @@ CORE = frozenset(
 )
 
 
-def hot_file(path):
+def hot_file(path, *, compact=False):
     if path.startswith("usr/bin/"):
         return True
     if path.startswith("usr/lib/python3.12/"):
         relative = path.removeprefix("usr/lib/python3.12/").removeprefix("__pycache__/")
+        # Native PID 1 doesn't import Python packages during boot. Keep
+        # startup codecs and common entry points hot. The rest still ship
+        # byte-for-byte on the authenticated read-only device.
+        if compact and relative.startswith(("encodings/", "urllib/", "ctypes/", "importlib/")):
+            module = relative.replace("/__pycache__/", "/").split(".", 1)[0]
+            return module in {
+                "encodings/__init__",
+                "encodings/aliases",
+                "encodings/ascii",
+                "encodings/utf_8",
+                "encodings/latin_1",
+                "urllib/__init__",
+                "urllib/parse",
+                "ctypes/__init__",
+                "ctypes/_endian",
+                "importlib/__init__",
+            }
         if relative.startswith("lib-dynload/"):
             return relative.split("/")[1].split(".")[0] in {
                 "_blake2",
@@ -48,11 +65,15 @@ def hot_file(path):
     )
 
 
-def partition(fs, output):
+def partition(fs, output, *, compact=False):
     """Move only regular /usr files. Preserve all upstream links and directory modes."""
     with tarfile.open(fileobj=output, mode="w", format=tarfile.GNU_FORMAT) as tar:
         for path, (mode, data) in sorted(fs.entries.items()):
-            if not path.startswith("usr/") or not stat.S_ISREG(mode) or hot_file(path):
+            if (
+                not path.startswith("usr/")
+                or not stat.S_ISREG(mode)
+                or hot_file(path, compact=compact)
+            ):
                 continue
             relative = path.removeprefix("usr/")
             item = tarfile.TarInfo(relative)
@@ -62,12 +83,14 @@ def partition(fs, output):
             fs.symlink(path, "/runtime/" + relative)
 
 
-def build(fs, cache, offline):
+def build(fs, cache, offline, *, compact=False):
     lock = json.loads((RECIPE / "layer.lock.json").read_text())
     builder = tools_archive(cache, lock, offline)
     builder.symlink("bin/sh", "busybox")
     for name in ("tmp", "dev", "proc", "sys"):
         builder.add(name, mode=stat.S_IFDIR | 0o755)
+    if compact:
+        builder.add("compact-layer")
     builder.add("init", (RECIPE / "layer-init").read_bytes(), stat.S_IFREG | 0o755)
     kernel = bootstrap(builder, cache, offline)
     with tempfile.TemporaryDirectory() as folder:
@@ -75,7 +98,7 @@ def build(fs, cache, offline):
         (work / "bootstrap").write_bytes(kernel)
         (work / "builder.gz").write_bytes(builder.pack(level=1))
         with (work / "source.raw").open("xb") as source:
-            partition(fs, source)
+            partition(fs, source, compact=compact)
         run_builder(work, jobs=2, memory_mib=768, timeout=90)
         image = read_outputs(work, {"runtime.sqfs": 64 << 20})["runtime.sqfs"]
     if image[:4] != b"hsqs" or len(image) % 4096:

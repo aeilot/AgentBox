@@ -57,6 +57,7 @@ def main():
         args.image_dir.resolve(),
         *(["--worker", args.worker.resolve()] if args.accel == "apple" else []),
         *(["--runtime-layer"] if args.runtime_layer else []),
+        *(["--apple-boot-seed"] if args.apple_boot_seed else []),
     ]
     runs = []
     for name, options in trials():

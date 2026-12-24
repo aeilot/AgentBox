@@ -34,6 +34,7 @@ __all__ = [
 def apple_options(parser):
     parser.add_argument("--worker", type=Path, default=ROOT / ".build/boxlite-bench/test-apple")
     parser.add_argument("--runtime-layer", action="store_true", help="pinned read-only SquashFS")
+    parser.add_argument("--apple-boot-seed", action="store_true", help="native VZ boot seed v1")
 
 
 def options(extend=None):
@@ -62,6 +63,8 @@ def options(extend=None):
         parser.error("Apple Silicon profiles require --dev on arm64 without a cgroup root")
     if args.runtime_layer and args.accel not in ("apple", "hvf-guarded"):
         parser.error("--runtime-layer requires an Apple Silicon profile")
+    if args.apple_boot_seed and (args.accel != "apple" or not args.runtime_layer):
+        parser.error("--apple-boot-seed requires layered native VZ")
     return args
 
 
@@ -141,6 +144,8 @@ class Host:
             ]
         if args.accel in ("apple", "hvf-guarded") and args.runtime_layer:
             self.args.append("--apple-runtime-layer")
+        if getattr(args, "apple_boot_seed", False):
+            self.args.append("--apple-boot-seed")
         if target:
             self.args += ["--warm-target", str(target)]
         if max_resets:

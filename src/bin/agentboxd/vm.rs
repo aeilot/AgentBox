@@ -1,6 +1,7 @@
 //! Host-selected VMM adapters. No caller-controlled VMM arguments or host mounts.
 mod guarded;
 mod seal;
+mod vz;
 use agentbox::protocol::{Decoder, id, send};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -133,6 +134,7 @@ fn stage_copy(from: &Path, to: &Path) -> Result<()> {
     if from == Path::new(APPLE_STATE)
         || to == Path::new(APPLE_STATE)
         || to == Path::new(APPLE_LAYER)
+        || to == Path::new(vz::BOOT_COPY)
         || from == Path::new(WORKING)
         || to == Path::new(WORKING)
     {
@@ -141,8 +143,8 @@ fn stage_copy(from: &Path, to: &Path) -> Result<()> {
         // SAFETY: input and the NUL-terminated destination live through the
         // call. APFS creates a new inode; it never overwrites a prior file.
         if unsafe { libc::fclonefileat(input.as_raw_fd(), libc::AT_FDCWD, path.as_ptr(), 0) } == 0 {
-            if to == Path::new(WORKING) {
-                // The source is read-only. QMP may update disposable metadata.
+            if to == Path::new(WORKING) || to == Path::new(vz::BOOT_COPY) {
+                // The source may be read-only. Only the disposable copy is writable.
                 fs::set_permissions(to, fs::Permissions::from_mode(0o600))?;
             }
             return Ok(());
@@ -240,10 +242,21 @@ pub struct BootFiles {
     worker: Seal,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     layer: Option<Seal>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    boot_seed: bool,
 }
 
 impl BootFiles {
-    pub fn pin(dir: &Path, worker: &Path, runtime_layer: bool) -> Result<(String, String, Self)> {
+    pub fn pin(
+        dir: &Path,
+        worker: &Path,
+        runtime_layer: bool,
+        boot_seed: bool,
+    ) -> Result<(String, String, Self)> {
+        ensure!(
+            !boot_seed || runtime_layer,
+            "VZ boot seed requires a runtime layer"
+        );
         let layer = if runtime_layer {
             let path = dir.join(APPLE_LAYER);
             let metadata = path.symlink_metadata()?;
@@ -257,11 +270,13 @@ impl BootFiles {
         } else {
             None
         };
+        let ramdisk = dir.join(if boot_seed { vz::RAMDISK } else { "initrd.gz" });
         let files = Self {
             kernel: Seal::pin(&dir.join("kernel"))?,
-            ramdisk: Seal::pin(&dir.join("initrd.gz"))?,
+            ramdisk: Seal::pin_checked(&ramdisk, |prefix| vz::check_format(prefix, boot_seed))?,
             worker: Seal::pin(worker)?,
             layer,
+            boot_seed,
         };
         let (image, worker) = files.identities();
         Ok((image, worker, files))
@@ -278,6 +293,10 @@ impl BootFiles {
 }
 
 impl Image {
+    pub fn apple_boot_seed(&self) -> bool {
+        self.apple_files.as_ref().is_some_and(|f| f.boot_seed)
+    }
+
     pub fn hvf_managed(&self) -> bool {
         self.accel == "hvf-guarded" && self.guarded.as_ref().is_some_and(|b| b.managed)
     }
@@ -347,32 +366,53 @@ impl Image {
         Ok(Some(runtime))
     }
 
-    fn verify_guest(&self, files: &BootFiles) -> Result<Option<RuntimeLayer>> {
+    fn verify_guest(
+        &self,
+        files: &BootFiles,
+        private: Option<&File>,
+    ) -> Result<Option<RuntimeLayer>> {
+        ensure!(
+            private.is_some() == files.boot_seed,
+            "incorrect VZ boot mode"
+        );
         let kernel = self.dir.join("kernel");
         let ramdisk = self.dir.join("initrd.gz");
-        let mut checks = vec![
-            (kernel.as_path(), &files.kernel),
-            (ramdisk.as_path(), &files.ramdisk),
-        ];
+        let mut checks = vec![(kernel.as_path(), &files.kernel)];
+        if private.is_none() {
+            checks.push((ramdisk.as_path(), &files.ramdisk));
+        }
         let runtime = self.stage_layer(files)?;
+        if files.boot_seed
+            && let Some(layer) = &runtime
+        {
+            vz::advise_read(&layer.backing)?;
+        }
         if let Some(seal) = &files.layer {
             checks.push((Path::new(APPLE_LAYER), seal));
         }
-        seal::verify(&checks)?;
+        seal::verify_with_ramdisk(&checks, private.map(|file| (file, &files.ramdisk)))?;
         if let Some(layer) = &runtime {
             layer.check_binding(Path::new(APPLE_LAYER))?;
         }
         Ok(runtime)
     }
 
-    async fn admit_apple_guest(&self, control: &mut UnixStream) -> Result<Option<RuntimeLayer>> {
+    async fn admit_apple_guest(
+        &self,
+        control: &mut UnixStream,
+        private: Option<&File>,
+    ) -> Result<Option<RuntimeLayer>> {
         use tokio::io::AsyncWriteExt;
         let files = self.apple_files.as_ref().context("missing boot seals")?;
-        let runtime = self.verify_guest(files)?;
+        let runtime = self.verify_guest(files, private)?;
         // Only now may the verified worker configure or start the VM.
-        control
-            .write_all(&[if files.layer.is_some() { 6 } else { 0 }])
-            .await?;
+        let opcode = match (files.layer.is_some(), files.boot_seed) {
+            (false, false) => 0,
+            (true, false) => 6,
+            (true, true) => 7,
+            (false, true) => bail!("VZ boot seed requires a runtime layer"),
+        };
+        control.write_all(&[opcode]).await?;
         Ok(runtime)
     }
 }
@@ -458,7 +498,10 @@ async fn connect(sock: &str, child: &mut Child) -> Result<UnixStream> {
     }
 }
 
-fn launch_apple(image: &Image, trace: bool) -> Result<(Child, UnixStream, UnixStream)> {
+fn launch_apple(
+    image: &Image,
+    trace: bool,
+) -> Result<(Child, UnixStream, UnixStream, Option<File>)> {
     use std::os::fd::OwnedFd;
     fn channel() -> Result<(UnixStream, Stdio)> {
         let (local, peer) = std::os::unix::net::UnixStream::pair()?;
@@ -472,6 +515,13 @@ fn launch_apple(image: &Image, trace: bool) -> Result<(Child, UnixStream, UnixSt
     let (monitor, control) = channel()?;
     let mut worker = Command::new(&image.qemu);
     worker.env_clear();
+    let private = if image.apple_boot_seed() {
+        let ramdisk = vz::private_ramdisk(&image.dir.join(vz::RAMDISK))?;
+        vz::inherit_ramdisk(&mut worker, &ramdisk)?;
+        Some(ramdisk)
+    } else {
+        None
+    };
     if trace {
         worker.env("AGENTBOX_TRACE_VZ", "1");
     }
@@ -489,7 +539,7 @@ fn launch_apple(image: &Image, trace: bool) -> Result<(Child, UnixStream, UnixSt
         "vmm/vmm.pid",
         child.id().context("missing Apple worker pid")?.to_string(),
     )?;
-    Ok((child, guest, monitor))
+    Ok((child, guest, monitor, private))
 }
 
 fn launch(image: &Image, reusable: bool, restore: bool) -> Result<Child> {
@@ -708,11 +758,14 @@ impl Vm {
                 "unsupported Apple VM"
             );
             let trace = progress.trace_vm;
-            let (mut child, guest, mut control) = progress
+            let (mut child, guest, mut control, private) = progress
                 .during(Stage::Launch, async { launch_apple(image, trace) })
                 .await?;
             let layer = match progress
-                .during(Stage::ImageVerify, image.admit_apple_guest(&mut control))
+                .during(
+                    Stage::ImageVerify,
+                    image.admit_apple_guest(&mut control, private.as_ref()),
+                )
                 .await
             {
                 Ok(layer) => layer,
@@ -843,6 +896,9 @@ impl Vm {
         if image.uses_apple_guest() {
             expected["reconnect"] = true.into();
             expected["runtime_layer"] = self.apple_layer.is_some().into();
+            if image.apple_boot_seed() {
+                expected["vz_boot_seed"] = 1.into();
+            }
         }
         ensure!(ready == expected, "invalid guest handshake");
         progress
@@ -1318,14 +1374,14 @@ mod tests {
         fs::write(dir.path().join("kernel"), b"kernel")?;
         fs::write(dir.path().join("initrd.gz"), b"ramdisk")?;
         let base = image_id(dir.path())?;
-        assert!(BootFiles::pin(dir.path(), &worker, true).is_err());
+        assert!(BootFiles::pin(dir.path(), &worker, true, false).is_err());
         let mut data = [0; 4096];
         data[..4].copy_from_slice(b"hsqs");
         fs::write(&device, data)?;
-        let (plain, _, files) = BootFiles::pin(dir.path(), &worker, false)?;
+        let (plain, _, files) = BootFiles::pin(dir.path(), &worker, false, false)?;
         assert_eq!(plain, base);
         assert!(files.layer.is_none());
-        let (layered, _, files) = BootFiles::pin(dir.path(), &worker, true)?;
+        let (layered, _, files) = BootFiles::pin(dir.path(), &worker, true, false)?;
         assert_ne!(layered, plain);
         let layer = RuntimeLayer::open(&device, files.layer.unwrap())?;
         fs::set_permissions(&device, fs::Permissions::from_mode(0o400))?;
