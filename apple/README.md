@@ -1,6 +1,6 @@
 # Apple Silicon workers and verified pools
 
-AgentBox can use three paths on Apple Silicon. [The same-host comparison](../docs/evidence/apple-guarded/README.md) measures the first two with one pinned guest.
+AgentBox can use three paths on Apple Silicon. The [shared guest comparison](../docs/evidence/apple-guarded/README.md) measures the first two with one pinned guest. The [direct VZ cold-start study](../docs/evidence/apple-vz-startup/README.md) measures a dedicated Linux guest with fresh boot entropy.
 
 | Backend | Selected by the operator | Scope |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ Use `--apple-runtime-layer` on the daemon with the layered image directory and i
 
 ### Native guest supervisor
 
-The comparison uses the optional Rust [PID 1](../guest/apple-init/src/boot.rs) and the pinned kernel with built-in drivers. The same image works with both Swift workers and GuardedHVF. This removes the Python interpreter and its imports from the ready handshake. Workloads can still run the same Python interpreter. The supervisor mounts the private filesystems, prepares job cgroups, checks the data port and configures unprivileged child execution before accepting work.
+The shared guest comparison uses the optional Rust [PID 1](../guest/apple-init/src/boot.rs) and the pinned kernel with built-in drivers. The same image works with both Swift workers and GuardedHVF. This removes the Python interpreter and its imports from the ready handshake. Workloads can still run the same Python interpreter. The supervisor mounts the private filesystems, prepares job cgroups, checks the data port and configures unprivileged child execution before accepting work.
 
 Install LLVM lld and make `ld.lld` available on PATH. Run the following after building `.build/apple-layer-kernel/Image` as above. The native supervisor uses a separate locked Cargo build, the musl static PIE startup objects and a [build-time ELF check](../tools/apple_init.py) for arm64 PIE, stack permissions, RELRO and external dependencies.
 
@@ -97,6 +97,38 @@ python3.12 tools/build_guest.py --apple --apple-native-init --cache-stdlib --run
 ```
 
 For a diskless native build, omit `--runtime-layer`, use the diskless kernel and its digest, and choose a different output directory. Use `--offline` only after the package and Cargo caches have been populated.
+
+### Faster cold boot on direct VZ
+
+The [paired cold-start study](../docs/evidence/apple-vz-startup/README.md) uses this opt-in profile. Build the direct worker and release daemon above. Install the HVF build tools, `aarch64-unknown-linux-musl` target and LLVM linker described above, plus the `lz4` command. The builder uses macOS `/usr/bin/patch`. Use a separate output directory for each profile. Add `--offline` to each build when all inputs are cached.
+
+```sh
+kernel=.build/apple-vz-kernel
+guest=.build/apple-vz-seeded
+worker=.build/boxlite-bench/native-vz
+python3.12 -B tools/build_apple_kernel.py --runtime-layer --vz-boot-seed \
+  --jobs 6 --output "$kernel"
+python3.12 -B tools/build_guest.py --apple --apple-native-init --cache-stdlib \
+  --runtime-layer --vz-boot-seed --apple-kernel "$kernel/Image" \
+  --apple-kernel-sha256 "$(cat "$kernel/Image.sha256")" --output "$guest"
+for mode in fresh global tamper; do
+  python3.12 -B tests/template_pool.py apple "$mode" --worker "$worker" \
+    --image-dir "$guest" --runtime-layer --apple-boot-seed || exit 1
+done
+python3.12 -B tests/vz_boot_seed.py --image-dir "$guest"
+```
+
+The last test locally compiles and signs disposable workers that omit activation, send an invalid boot record or omit the entropy device. It requests prewarming without any tenant commands and requires quarantine and full reclamation. Optionally add `--incompatible-worker .build/boxlite-bench/test-apple` to test the Containerization adapter after building it.
+
+Use the native worker with `--accel apple --dev --apple-worker "$PWD/$worker" --apple-runtime-layer --apple-boot-seed --image-dir "$PWD/$guest" --image-digest "$(cat "$guest/digest")"` on the daemon. Check `apple_boot_seed` in `doctor`. Pass `--runtime-layer --apple-boot-seed` and the matching `--image-dir` and `--worker` to the test scripts. The build flag is `--vz-boot-seed`. Use the previous section's unseeded image for Containerization or GuardedHVF. A mismatched image or worker fails admission. The SDK cannot opt into a weaker policy.
+
+The host pins the [Linux 6.18.70 sources](kernel/build.lock.json), applies a [two-file patch](kernel/vz-boot.patch) and checks both patched digests inside the offline builder. The build changes the guest kernel only. The original Linux files retain their upstream notices in [init/main.c](https://github.com/gregkh/linux/blob/v6.18.70/init/main.c) and [virtio_pci_modern.c](https://github.com/gregkh/linux/blob/v6.18.70/drivers/virtio/virtio_pci_modern.c). No guest binaries are distributed here.
+
+- **Authenticated input.** The shim rechecks the worker, kernel, private LZ4 ramdisk and read-only runtime layer. An APFS clone or a new file supplies the ramdisk. The shim unlinks the single-link copy, verifies the exact descriptor inherited by the worker and admits boot only after all checks pass. Allow additional temporary file space for one full ramdisk per boot. The worker verifies ownership, permissions and link count.
+- **Fresh boot entropy.** The trusted [worker](Native/Native.swift) appends a version tag and 64 new random bytes from [SecRandomCopyBytes](https://developer.apple.com/documentation/security/secrandomcopybytes%28_%3A_%3A_%3A%29) to that private descriptor. Only a public mode flag appears on the kernel command line. The [guest hook](kernel/vz-boot-seed.h) checks the record, feeds the existing bootloader randomness API, clears the record before unpacking, and requires a ready RNG. The worker truncates and closes its copy after VZ starts. This is an unlinked file, with no promise of forensic erasure on the host filesystem.
+- **Independent lease checks.** [PID 1](../guest/apple-init/src/boot.rs) requires the virtio entropy source, consumes fresh device output and still mixes an independent host seed for every lease, including restores. The original challenge, verification, pause and generation checks remain in force. The mode tag is framing. Trust comes from the locally approved artifacts, host and loader. This profile does not protect against a hostile host.
+
+The compact profile moves additional cold Python files to the same read-only SquashFS device. The worker still attaches no guest network or directory share. For another deployment, qualify and pin the new guest digest independently. Switching back requires the previous image and removing `--apple-boot-seed`.
 
 ### Service policy
 
@@ -166,6 +198,31 @@ python3.12 tests/apple_oci.py
 
 For a diagnostic run use `--mode global --trace-vz` with its own label. It enables `AGENTBOX_TRACE_VZ=1` for the test host, recording stage names and microseconds in the slot's private log. The JSON trace includes first preparation and the excluded warmup. `StopAck` measures the remaining wait after the overlapped copy and digest. `Load` includes `FrameworkRestore` and `PortAttach`. The worker timings are nested. Adding them to the outer times would double count. Keep tracing disabled for the paired performance comparison.
 
+### Reproduce the direct VZ cold comparison
+
+Use the virtual environment and OCI layout above. Set `image` and `worker` to the artifacts from [Faster cold boot on direct VZ](#faster-cold-boot-on-direct-vz). Change the labels for subsequent trials. Each process creates one excluded warmup pair, then starts each measured VM from scratch. Run one command at a time.
+
+```sh
+py=.build/apple-bench-env/bin/python
+image=.build/apple-vz-seeded
+worker=.build/boxlite-bench/native-vz
+run_vz_cold() {
+  "$py" -B tests/apple_boxlite.py --accel apple --worker "$worker" \
+    --mode none --runtime-layer --image-dir "$image" --apple-boot-seed "$@"
+}
+run_vz_cold --label local_cold_ab --rounds 12
+run_vz_cold --label local_cold_ba --rounds 12 --boxlite-first
+run_vz_cold --label local_trace --rounds 6 --trace-vz
+run_vz_cold --label local_four_ab --rounds 4 --contiguous
+run_vz_cold --label local_four_ba --rounds 4 --contiguous --boxlite-first
+python3.12 -B tools/report_apple_bench.py .build/boxlite-bench/local_cold_*.json \
+  .build/boxlite-bench/local_trace.json .build/boxlite-bench/local_four_*.json
+```
+
+For unseeded controls use `--image-dir .build/apple-native` and omit `--apple-boot-seed`. Use six pairs per order without tracing, then a separate six-pair run with `--trace-vz`. The archived controls use the exact previous guest digest. A local rebuild may differ. The [evidence directory](../docs/evidence/apple-vz-startup/README.md) includes the pooling rule and a standalone offline audit.
+
+In individual cold trials `--trace-vz` captures VZ stage durations and the paired BoxLite metrics after execution and before reclamation. The reporter removes nested configuration and start durations from the readiness interval. Treat traced runs as diagnostics and keep them separate from the headline comparison.
+
 ### Cold starts and contiguous short batches
 
 Run the two suites separately on the same idle Mac with the same `.build/apple-native` image. Use the [GuardedHVF checkout](../docs/apple-hvf.md#build-and-qualify-locally) for the first suite. Each suite alternates twelve cold pairs, then tests two, four and eight leases in both orders, with and without rollback. Each batch pays for its own first boot and last destruction. Change the prefix before repeating a suite.
@@ -185,4 +242,4 @@ The GuardedHVF harness selects managed mode for one-shot and replacement compari
 
 For a single four-lease cycle, use `tests/apple_boxlite.py --contiguous --rounds 4 --mode cycle` with the image, accelerator and a new `--label`. Repeat with `--boxlite-first` and a different label. Use `--mode none` to require a new VM for every lease. The harness removes its private BoxLite cache after checking inventory and closing the SDK.
 
-See the [current paired evidence](../docs/evidence/apple-guarded/README.md), [pre-extraction comparisons](../docs/evidence/apple-cold/README.md), [VZ measurements](../docs/evidence/apple-vz/README.md), [early Containerization results](../docs/evidence/apple-containerization/README.md) and [research and design decisions](../docs/apple-vz-research.md).
+See the [direct VZ cold results](../docs/evidence/apple-vz-startup/README.md), [shared guest results](../docs/evidence/apple-guarded/README.md), [pre-extraction comparisons](../docs/evidence/apple-cold/README.md), [VZ measurements](../docs/evidence/apple-vz/README.md), [early Containerization results](../docs/evidence/apple-containerization/README.md) and [research and design decisions](../docs/apple-vz-research.md).

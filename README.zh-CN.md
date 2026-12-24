@@ -117,20 +117,20 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
 
 ## Apple Silicon 同机短测
 
-在一台 Apple M4 上，**AgentBox 搭配 [GuardedHVF](https://github.com/aeilot/GuardedHVF) 的完整冷启动生命周期中位数比 BoxLite 0.17.4 低 42.8%**。原生 Virtualization.framework（VZ）启动更慢，算上执行与销毁后总耗时低 7.6%。两条路径均由源码构建，v1.1 发布包仍面向 Linux。
+在一台 Apple M4 上，[原生 Virtualization.framework（VZ）](apple/README.md#faster-cold-boot-on-direct-vz) 启用可选的 Linux Guest 启动优化后，**24 对冷启动全部快于 BoxLite 0.17.4**。与同组基线相比，启动中位数降低 **6.0%**，从启动到销毁的总耗时中位数降低 **30.2%**。另一次 12 对短测中，[GuardedHVF](https://github.com/aeilot/GuardedHVF) 的完整生命周期中位数降低 **42.8%**。两个 Mac 后端均从源码构建，v1.1 发布包仍面向 Linux。
 
 | 运行时 | 冷启动 | 执行 | 回收 | 完整生命周期 |
 | --- | ---: | ---: | ---: | ---: |
 | AgentBox + GuardedHVF | **106.5 ms** | 21.1 ms | 5.7 ms | **133.9 ms** |
 | BoxLite 与 GuardedHVF 同组 | 150.3 ms | 25.1 ms | 62.9 ms | 234.0 ms |
-| AgentBox + 原生 VZ | 187.5 ms | 22.0 ms | 5.4 ms | **214.7 ms** |
-| BoxLite 与 VZ 同组 | **143.8 ms** | 25.8 ms | 62.3 ms | 232.4 ms |
+| AgentBox + 原生 VZ，启用启动熵注入 | **134.1 ms** | 20.9 ms | 5.4 ms | **160.4 ms** |
+| BoxLite 与 VZ 同组 | 142.7 ms | 24.8 ms | 62.8 ms | 229.7 ms |
 
-每组先预跑一对，再交替顺序测 12 对。服务已启动，镜像在本地缓存。每条命令都新建独占、断网的 1 vCPU、512 MiB 虚机，用相同的 CPython 3.12.16 写入并校验 128 KiB 文件。总耗时计到销毁完成，各列分别取中位数。
+服务已启动，镜像在本地缓存。每轮排除一对预跑，再交替测试顺序。每条命令都新建独占、断网的 1 vCPU、512 MiB 虚机，用相同的 CPython 3.12.16 写入并校验 128 KiB 文件，不使用预热池或快照。各列分别取中位数。[VZ 启动分析](docs/evidence/apple-vz-startup/README.md) 记录了原先落后 43.7 ms 的原因和保留的隔离检查。
 
 连续租用 8 次，每次新建虚机时 GuardedHVF 平均耗时 **1,055 ms**，同组 BoxLite 为 **1,889 ms**。另一次对照中，实验性快照回收耗时 **936 ms**，同组 BoxLite 为 **1,908 ms**。每批都交换先后顺序各跑一次，从零库存开始，最后回到零库存。快照回收仅限同一信任域，以上结果仅代表这台机器上的短测。
 
-[原始数据与计时口径](docs/evidence/apple-guarded/README.md) · [复测步骤](apple/README.md#cold-starts-and-contiguous-short-batches) · [在受控 Mac 上接入 GuardedHVF](docs/apple-hvf.md)
+[VZ 数据与复测](docs/evidence/apple-vz-startup/README.md) · [GuardedHVF 数据](docs/evidence/apple-guarded/README.md) · [复测步骤](apple/README.md#cold-starts-and-contiguous-short-batches) · [在受控 Mac 上接入 GuardedHVF](docs/apple-hvf.md)
 
 ## 从 BoxLite 迁移
 

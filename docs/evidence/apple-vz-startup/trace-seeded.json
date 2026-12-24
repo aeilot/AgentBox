@@ -1,0 +1,339 @@
+{
+  "environment": {
+    "schema": 2,
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "host_build": "26B131",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "harness": "a1e299ec9e1744de39ca04b9837f28bd50d7c3a7b478374db8cdcd8ede8115ae",
+    "agentbox_base_commit": "d89d031ee7cf2685aae606692130a8274ce3ab4e",
+    "agentbox_binary": "b25ac7aec9eaf1814df047d32f30aa7a1f79c54212765fc75681b60123a06a53",
+    "guest": "sha256:ec7a54f4382e4cc5805f9fa4a6381a47d50e17caf2231bef57bc416486a884af",
+    "boxlite": "0.17.4",
+    "boxlite_source": "create",
+    "boxlite_oci": "sha256:f6f9a7f3f80f01e10c4a21a5f9932d7758aa54cbaf1903cde6d2702f17343893",
+    "agentbox_accel": "apple",
+    "apple_worker": "1ac371d3362008ae4190dc0a1b6144f9e903f07a924454113461f96d068e54b8",
+    "apple_boot_seed": true,
+    "qemu_sha256": null,
+    "hvf_policy_sha256": null,
+    "hvf_managed": false,
+    "hvf_backend_sha256": null,
+    "hvf_backend": null,
+    "agentbox_policy": "806faa20fd683be6eb8edd9c0dccde5e53972f42ebab3054004e29b28bdc81ce",
+    "kernel": "17b162ee35213f8c523a1fb7b6cd5b3160bbd70762c765d4b1c59d1f6c34a982",
+    "initrd": "be39de3f6fa9cb5ad184fb7562829e652f93383e079caecad14930d184d70fc0",
+    "runtime_layer": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07",
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "mode": "none",
+    "vcpus": 1,
+    "guest_memory": "512MiB",
+    "network": "none",
+    "sharing": "exclusive",
+    "leases_per_turn": 1,
+    "contiguous": false,
+    "boxlite_first": false,
+    "initial_prepare_ms": 0,
+    "load_before": [
+      3.8779296875,
+      4.81494140625,
+      5.76220703125
+    ],
+    "load_after": [
+      3.8779296875,
+      4.81494140625,
+      5.76220703125
+    ],
+    "boxlite_vmm": "libkrun",
+    "boxlite_starting_boxes": 0,
+    "boxlite_starting_base_qcow2_count": 0,
+    "boxlite_starting_base_qcow2_bytes": 0,
+    "starting_slots": 0,
+    "starting_reserved_mib": 0,
+    "first_per_turn": [
+      "AgentBox",
+      "BoxLite",
+      "AgentBox",
+      "BoxLite",
+      "AgentBox",
+      "BoxLite"
+    ],
+    "boxlite_final_boxes": 0,
+    "boxlite_final_base_qcow2_count": 0,
+    "boxlite_final_base_qcow2_bytes": 0,
+    "group_changes": 5,
+    "measured_slot_count": 6,
+    "measured_generations": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "final_slots": 0,
+    "verified_resets_including_warmup": 0,
+    "final_reserved_mib": 0,
+    "cpu_unknown_intervals": 21
+  },
+  "warmups": [
+    {
+      "BoxLite": {
+        "spawn_ms": 1448.667,
+        "execute_ms": 24.397,
+        "reclaim_ms": 54.222,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 141.45,
+        "execute_ms": 21.108,
+        "reclaim_ms": 5.368,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "AgentBox": {
+        "spawn_ms": 135.13,
+        "execute_ms": 20.498,
+        "reclaim_ms": 5.454,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 140.818,
+        "execute_ms": 24.811,
+        "reclaim_ms": 64.042,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 145.571,
+        "execute_ms": 24.804,
+        "reclaim_ms": 57.556,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 137.003,
+        "execute_ms": 20.511,
+        "reclaim_ms": 5.378,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 130.905,
+        "execute_ms": 20.435,
+        "reclaim_ms": 5.184,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 139.123,
+        "execute_ms": 24.6,
+        "reclaim_ms": 64.251,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 158.858,
+        "execute_ms": 25.393,
+        "reclaim_ms": 63.82,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 134.66,
+        "execute_ms": 21.427,
+        "reclaim_ms": 5.31,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 132.372,
+        "execute_ms": 21.053,
+        "reclaim_ms": 5.421,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 155.422,
+        "execute_ms": 29.075,
+        "reclaim_ms": 64.162,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 144.794,
+        "execute_ms": 28.91,
+        "reclaim_ms": 61.961,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 142.819,
+        "execute_ms": 22.106,
+        "reclaim_ms": 5.344,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "cold_stages_including_warmup": [
+    {
+      "BoxLite_ms": {
+        "stage_box_spawn_ms": 24,
+        "guest_boot_duration_ms": 757,
+        "stage_container_init_ms": 6
+      },
+      "AgentBox_us": {
+        "BootVerify": 94,
+        "Launch": 1276,
+        "ImageVerify": 6080,
+        "FrameworkConfigure": 6247,
+        "FrameworkStart": 91057,
+        "Ready": 128112,
+        "PrepareWrite": 7,
+        "Prepared": 32,
+        "ProbeWrite": 2,
+        "Probe": 21,
+        "VerifyWrite": 5,
+        "Verify": 90,
+        "Pause": 187
+      }
+    },
+    {
+      "AgentBox_us": {
+        "BootVerify": 85,
+        "Launch": 1175,
+        "ImageVerify": 5722,
+        "FrameworkConfigure": 5336,
+        "FrameworkStart": 86649,
+        "Ready": 123019,
+        "PrepareWrite": 7,
+        "Prepared": 35,
+        "ProbeWrite": 2,
+        "Probe": 28,
+        "VerifyWrite": 6,
+        "Verify": 114,
+        "Pause": 201
+      },
+      "BoxLite_ms": {
+        "stage_box_spawn_ms": 2,
+        "guest_boot_duration_ms": 129,
+        "stage_container_init_ms": 6
+      }
+    },
+    {
+      "BoxLite_ms": {
+        "stage_box_spawn_ms": 3,
+        "guest_boot_duration_ms": 127,
+        "stage_container_init_ms": 11
+      },
+      "AgentBox_us": {
+        "BootVerify": 100,
+        "Launch": 1373,
+        "ImageVerify": 5865,
+        "FrameworkConfigure": 5859,
+        "FrameworkStart": 87921,
+        "Ready": 123647,
+        "PrepareWrite": 7,
+        "Prepared": 88,
+        "ProbeWrite": 2,
+        "Probe": 30,
+        "VerifyWrite": 6,
+        "Verify": 74,
+        "Pause": 196
+      }
+    },
+    {
+      "AgentBox_us": {
+        "BootVerify": 86,
+        "Launch": 1393,
+        "ImageVerify": 5726,
+        "FrameworkConfigure": 5543,
+        "FrameworkStart": 84985,
+        "Ready": 118939,
+        "PrepareWrite": 6,
+        "Prepared": 30,
+        "ProbeWrite": 2,
+        "Probe": 26,
+        "VerifyWrite": 5,
+        "Verify": 77,
+        "Pause": 184
+      },
+      "BoxLite_ms": {
+        "stage_box_spawn_ms": 2,
+        "guest_boot_duration_ms": 107,
+        "stage_container_init_ms": 26
+      }
+    },
+    {
+      "BoxLite_ms": {
+        "stage_box_spawn_ms": 3,
+        "guest_boot_duration_ms": 134,
+        "stage_container_init_ms": 19
+      },
+      "AgentBox_us": {
+        "BootVerify": 101,
+        "Launch": 1425,
+        "ImageVerify": 6656,
+        "FrameworkConfigure": 5840,
+        "FrameworkStart": 84384,
+        "Ready": 120527,
+        "PrepareWrite": 10,
+        "Prepared": 57,
+        "ProbeWrite": 3,
+        "Probe": 97,
+        "VerifyWrite": 13,
+        "Verify": 123,
+        "Pause": 226
+      }
+    },
+    {
+      "AgentBox_us": {
+        "BootVerify": 91,
+        "Launch": 1446,
+        "ImageVerify": 6219,
+        "FrameworkConfigure": 5384,
+        "FrameworkStart": 83506,
+        "Ready": 119751,
+        "PrepareWrite": 9,
+        "Prepared": 31,
+        "ProbeWrite": 2,
+        "Probe": 24,
+        "VerifyWrite": 5,
+        "Verify": 81,
+        "Pause": 200
+      },
+      "BoxLite_ms": {
+        "stage_box_spawn_ms": 2,
+        "guest_boot_duration_ms": 132,
+        "stage_container_init_ms": 17
+      }
+    },
+    {
+      "BoxLite_ms": {
+        "stage_box_spawn_ms": 3,
+        "guest_boot_duration_ms": 127,
+        "stage_container_init_ms": 12
+      },
+      "AgentBox_us": {
+        "BootVerify": 88,
+        "Launch": 1201,
+        "ImageVerify": 6193,
+        "FrameworkConfigure": 5752,
+        "FrameworkStart": 91524,
+        "Ready": 129571,
+        "PrepareWrite": 8,
+        "Prepared": 31,
+        "ProbeWrite": 2,
+        "Probe": 28,
+        "VerifyWrite": 8,
+        "Verify": 82,
+        "Pause": 196
+      }
+    }
+  ]
+}

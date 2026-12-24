@@ -1,0 +1,186 @@
+{
+  "linux": "6.18.70",
+  "arch": "arm64",
+  "units": "ms",
+  "counter_hz": 24000000,
+  "early_rng": {
+    "kernel_sha256": "36b837389a2a857f3dba52dc7cdd5a6db6f068003abf97bfc15caed69798b6fd",
+    "initrd_sha256": "94556734d55211adad4f742adcd958859f79f694548a13eddeeb0fd56f20c2ce",
+    "layer_sha256": "0d8febd03253b4b17fb992c0b949497563b300ae019c430ce55862104d268577",
+    "warmup": {
+      "first": "control",
+      "control": {
+        "pre_freelist": 3.462,
+        "freelist": 31.558,
+        "to_time": 2.345,
+        "rest_early": 12.62,
+        "setup_to_init": 27.659,
+        "linux": 77.644
+      },
+      "seeded": {
+        "pre_freelist": 3.058,
+        "freelist": 0.067,
+        "to_time": 1.501,
+        "rest_early": 0.998,
+        "setup_to_init": 25.893,
+        "linux": 31.517
+      }
+    },
+    "pairs": [
+      {
+        "first": "seeded",
+        "seeded": {
+          "pre_freelist": 2.749,
+          "freelist": 0.053,
+          "to_time": 1.365,
+          "rest_early": 0.947,
+          "setup_to_init": 26.108,
+          "linux": 31.221
+        },
+        "control": {
+          "pre_freelist": 3.839,
+          "freelist": 32.638,
+          "to_time": 2.486,
+          "rest_early": 13.46,
+          "setup_to_init": 29.598,
+          "linux": 82.02
+        }
+      },
+      {
+        "first": "control",
+        "control": {
+          "pre_freelist": 3.275,
+          "freelist": 30.814,
+          "to_time": 2.367,
+          "rest_early": 12.681,
+          "setup_to_init": 27.387,
+          "linux": 76.524
+        },
+        "seeded": {
+          "pre_freelist": 2.916,
+          "freelist": 0.059,
+          "to_time": 1.471,
+          "rest_early": 1.011,
+          "setup_to_init": 25.698,
+          "linux": 31.156
+        }
+      },
+      {
+        "first": "seeded",
+        "seeded": {
+          "pre_freelist": 2.727,
+          "freelist": 0.051,
+          "to_time": 1.401,
+          "rest_early": 1.154,
+          "setup_to_init": 25.841,
+          "linux": 31.174
+        },
+        "control": {
+          "pre_freelist": 3.197,
+          "freelist": 30.445,
+          "to_time": 2.341,
+          "rest_early": 12.558,
+          "setup_to_init": 27.454,
+          "linux": 75.996
+        }
+      },
+      {
+        "first": "control",
+        "control": {
+          "pre_freelist": 3.4,
+          "freelist": 30.792,
+          "to_time": 2.49,
+          "rest_early": 12.463,
+          "setup_to_init": 27.52,
+          "linux": 76.664
+        },
+        "seeded": {
+          "pre_freelist": 3.033,
+          "freelist": 0.052,
+          "to_time": 1.379,
+          "rest_early": 0.987,
+          "setup_to_init": 26.794,
+          "linux": 32.245
+        }
+      },
+      {
+        "first": "seeded",
+        "seeded": {
+          "pre_freelist": 3.367,
+          "freelist": 0.054,
+          "to_time": 1.434,
+          "rest_early": 1.22,
+          "setup_to_init": 26.704,
+          "linux": 32.778
+        },
+        "control": {
+          "pre_freelist": 3.424,
+          "freelist": 30.853,
+          "to_time": 2.429,
+          "rest_early": 12.861,
+          "setup_to_init": 28.271,
+          "linux": 77.838
+        }
+      }
+    ]
+  },
+  "virtio_reset": {
+    "kernel_sha256": "2c63c9e1fd6542fceedf0fbb02c53a3802d64de603e651f18a00c5ed620ca8a4",
+    "initrd_sha256": "94556734d55211adad4f742adcd958859f79f694548a13eddeeb0fd56f20c2ce",
+    "layer_sha256": "0d8febd03253b4b17fb992c0b949497563b300ae019c430ce55862104d268577",
+    "warmup": {
+      "first": "control",
+      "control": {
+        "reset1": 2.271,
+        "reset2": 1.87,
+        "reset3": 1.857
+      },
+      "short_wait": {
+        "reset1": 0.129,
+        "reset2": 0.1,
+        "reset3": 0.096
+      }
+    },
+    "pairs": [
+      {
+        "first": "short_wait",
+        "short_wait": {
+          "reset1": 0.127,
+          "reset2": 0.106,
+          "reset3": 0.108
+        },
+        "control": {
+          "reset1": 2.189,
+          "reset2": 1.871,
+          "reset3": 1.871
+        }
+      },
+      {
+        "first": "control",
+        "control": {
+          "reset1": 1.659,
+          "reset2": 1.883,
+          "reset3": 1.869
+        },
+        "short_wait": {
+          "reset1": 0.112,
+          "reset2": 0.105,
+          "reset3": 0.106
+        }
+      },
+      {
+        "first": "short_wait",
+        "short_wait": {
+          "reset1": 0.12,
+          "reset2": 0.105,
+          "reset3": 0.111
+        },
+        "control": {
+          "reset1": 1.697,
+          "reset2": 1.814,
+          "reset3": 1.859
+        }
+      }
+    ]
+  }
+}

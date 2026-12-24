@@ -105,20 +105,20 @@ In one [AArch64 KVM trial](docs/latency.md), the median private spawn took 945 m
 
 ## Apple Silicon benchmarks
 
-On one Apple M4, **AgentBox with [GuardedHVF](https://github.com/aeilot/GuardedHVF) reduced median cold lifecycle time by 42.8%** against BoxLite 0.17.4. The direct Virtualization.framework (VZ) worker started more slowly but finished the full lifecycle 7.6% sooner. Both comparisons use source builds on macOS. The v1.1 release packages target Linux.
+On one Apple M4, the [direct Virtualization.framework (VZ) worker](apple/README.md#faster-cold-boot-on-direct-vz) with the opt-in Linux guest started faster than BoxLite 0.17.4 in **24 of 24 cold pairs**. Median startup fell by **6.0%** and median time through destruction by **30.2%** against its paired baseline. [GuardedHVF](https://github.com/aeilot/GuardedHVF) reduced median lifecycle time by **42.8%** in a separate 12-pair run. Both Mac paths build from source. The v1.1 packages target Linux.
 
 | Runtime | Cold spawn | Execute | Reclaim | Total |
 | --- | ---: | ---: | ---: | ---: |
 | AgentBox + GuardedHVF | **106.5 ms** | 21.1 ms | 5.7 ms | **133.9 ms** |
 | BoxLite paired with GuardedHVF | 150.3 ms | 25.1 ms | 62.9 ms | 234.0 ms |
-| AgentBox + direct VZ | 187.5 ms | 22.0 ms | 5.4 ms | **214.7 ms** |
-| BoxLite paired with VZ | **143.8 ms** | 25.8 ms | 62.3 ms | 232.4 ms |
+| AgentBox + direct VZ with boot seed | **134.1 ms** | 20.9 ms | 5.4 ms | **160.4 ms** |
+| BoxLite paired with VZ | 142.7 ms | 24.8 ms | 62.8 ms | 229.7 ms |
 
-Each comparison used 12 alternating pairs after one excluded warmup. Each command received a new exclusive offline VM with 1 vCPU and 512 MiB. The same CPython 3.12.16 probe wrote and verified 128 KiB. The clock includes destruction. Artifacts were cached and services were running. Each column reports its own median.
+Each command used a new, exclusive, offline VM with 1 vCPU and 512 MiB. The same CPython 3.12.16 probe wrote and verified 128 KiB. Services and image caches were ready. Each run excluded one warmup pair, alternated order and used no standby VM or snapshot. Each column reports its own median. The [VZ analysis](docs/evidence/apple-vz-startup/README.md) traces the earlier 43.7 ms deficit to guest boot and documents the security checks.
 
 For eight sequential leases, GuardedHVF averaged **1,055 ms** with a new VM each time versus **1,889 ms** for BoxLite. Its experimental snapshot cycle took **936 ms** versus **1,908 ms** in a separate comparison. Each batch ran in both orders from empty inventory back to empty. Snapshot reuse is restricted to one trust domain. These short runs measure one host.
 
-[Raw results and timing boundaries](docs/evidence/apple-guarded/README.md) · [Run the comparison](apple/README.md#cold-starts-and-contiguous-short-batches) · [Deploy GuardedHVF on a controlled Mac](docs/apple-hvf.md)
+[VZ results and reproduction](docs/evidence/apple-vz-startup/README.md) · [GuardedHVF results](docs/evidence/apple-guarded/README.md) · [Run the comparison](apple/README.md#cold-starts-and-contiguous-short-batches) · [Deploy GuardedHVF on a controlled Mac](docs/apple-hvf.md)
 
 ## BoxLite migration
 
