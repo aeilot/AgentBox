@@ -53,7 +53,14 @@ def verify_config(data, *, runtime_layer=False, vz_boot_seed=False):
     if vz_boot_seed:
         if not runtime_layer or active.get("CONFIG_LOCALVERSION") != '"-agentbox-vzseed1"':
             raise ValueError("missing VZ boot seed ABI")
-        for name in ("HW_RANDOM", "KFENCE", "CRYPTO_JITTERENTROPY", "HIGH_RES_TIMERS", "RD_LZ4"):
+        for name in (
+            "HW_RANDOM",
+            "KFENCE",
+            "CRYPTO_JITTERENTROPY",
+            "HIGH_RES_TIMERS",
+            "RD_LZ4",
+            "VMGENID",
+        ):
             if active.get("CONFIG_" + name) != "y":
                 raise ValueError(f"missing CONFIG_{name}")
 

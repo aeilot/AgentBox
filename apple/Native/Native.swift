@@ -8,18 +8,29 @@ private struct BootRamdisk {
     static let fd: Int32 = 3
     static let recordSize = 80
     let offset: off_t
+    private let device: dev_t
+    private let inode: ino_t
     let url = URL(fileURLWithPath: "/dev/fd/3")
 
-    init() throws {
+    private static func privateFile() throws -> stat {
         var info = stat()
-        let fd = Self.fd
         guard fstat(fd, &info) == 0, info.st_mode == S_IFREG | 0o600,
-              info.st_nlink == 0, info.st_uid == geteuid(),
-              info.st_size > 0, info.st_size <= 1 << 30,
+              info.st_nlink == 0, info.st_uid == geteuid() else {
+            throw WorkerError.invalidConfiguration
+        }
+        return info
+    }
+
+    init() throws {
+        let info = try Self.privateFile()
+        let fd = Self.fd
+        guard info.st_size > 0, info.st_size <= 1 << 30,
               fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else {
             throw WorkerError.invalidConfiguration
         }
         offset = info.st_size
+        device = info.st_dev
+        inode = info.st_ino
         try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: Self.recordSize) { bytes in
             guard let base = bytes.baseAddress else { throw WorkerError.invalidConfiguration }
             defer { memset_s(base, bytes.count, 0, bytes.count) }
@@ -33,9 +44,20 @@ private struct BootRamdisk {
         }
     }
 
+    // A successful VZ start can precede a fatal early boot. Reject a lost or
+    // truncated record before handing control to VZ. Linux checks its contents.
+    func checkExtent() throws {
+        let info = try Self.privateFile()
+        guard info.st_dev == device, info.st_ino == inode,
+              info.st_size == offset + off_t(Self.recordSize) else {
+            throw WorkerError.invalidConfiguration
+        }
+    }
+
     func retire() throws {
         // VZ has copied the initrd into guest memory. Drop the extra bytes
         // before accepting control requests, including a checkpoint.
+        try checkExtent()
         guard ftruncate(Self.fd, offset) == 0, Darwin.close(Self.fd) == 0 else {
             throw WorkerError.unexpectedState
         }
@@ -105,6 +127,7 @@ extension Worker {
             loader.commandLine += " agentbox.vz_seed=1"
         }
         try config.validate()
+        try ramdisk?.checkExtent()
         let instance = WorkerMachine(config)
         configuration.finish("FrameworkConfigure")
         try await startAdmitted(instance)

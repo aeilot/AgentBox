@@ -31,9 +31,11 @@ struct AgentBoxGuest: Sendable {
         config.directorySharingDevices = []
         if runtimeLayer {
             // Only the shim can select this fixed, slot-private artifact.
+            let attach = StageTimer()
             let layer = try VZDiskImageStorageDeviceAttachment(
                 url: URL(fileURLWithPath: "../runtime.sqfs"),
                 readOnly: true, cachingMode: .cached, synchronizationMode: .none)
+            attach.finish("FrameworkDisk")
             config.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: layer)]
         }
         let console = VZVirtioConsoleDeviceConfiguration()
@@ -57,13 +59,13 @@ enum WorkerError: Error {
 
 // Durations inside a shim operation overlap that operation. Never add them
 // to the shim's wall clock or include input, paths or VM identifiers.
-struct StageTimer {
+struct StageTimer: Sendable {
     static let enabled = getenv("AGENTBOX_TRACE_VZ") != nil
     private let start = enabled ? DispatchTime.now().uptimeNanoseconds : nil
 
-    func finish(_ stage: StaticString) {
-        guard let start else { return }
-        let us = (DispatchTime.now().uptimeNanoseconds - start) / 1000
+    func finish(_ stage: StaticString, at end: StageTimer = StageTimer()) {
+        guard let start, let stop = end.start else { return }
+        let us = (stop - start) / 1000
         FileHandle.standardError.write(Data("vz_us \(stage) \(us)\n".utf8))
     }
 }
@@ -72,12 +74,25 @@ struct StageTimer {
 struct Worker {
     // Boot through VZ itself. Our guest speaks the AgentBox challenge on
     // the inherited data port and does not wait for a vminitd service.
-    static func boot(_ instance: WorkerMachine) async throws {
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+    static func startAdmitted(_ instance: WorkerMachine) async throws {
+        let start = StageTimer()
+        typealias Boundaries = (entered: StageTimer, callback: StageTimer)
+        let bounds: Boundaries = try await withCheckedThrowingContinuation { done in
             instance.vmQueue.async {
-                instance.vzVirtualMachine.start { done.resume(with: $0) }
+                let entered = StageTimer()
+                instance.vzVirtualMachine.start { result in
+                    let callback = StageTimer()
+                    done.resume(with: result.map { (entered, callback) })
+                }
+                entered.finish("FrameworkSubmit")
             }
         }
+        // Record only intervals. The remaining time inside FrameworkStart
+        // is the wait from the synchronous return to the VZ callback.
+        let resumed = StageTimer()
+        start.finish("FrameworkStart", at: resumed)
+        start.finish("FrameworkDispatch", at: bounds.entered)
+        bounds.callback.finish("FrameworkContinuation", at: resumed)
     }
 
     static func stop(_ instance: WorkerMachine) async throws {
@@ -147,12 +162,6 @@ struct Worker {
         case 7: return .seeded
         default: throw WorkerError.invalidRequest
         }
-    }
-
-    static func startAdmitted(_ instance: WorkerMachine) async throws {
-        let start = StageTimer()
-        try await boot(instance)
-        start.finish("FrameworkStart")
     }
 
     static func readControl() throws -> UInt8? {

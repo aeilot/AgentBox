@@ -19,18 +19,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def validate(run):
-    env, samples = run["environment"], run["samples"]
-    mode, n = env["mode"], len(samples)
-    require(mode in ("cycle", "none", "fresh", "global"), "unknown mode")
-    require(n > 0 and len(run["warmups"]) == 1, "unexpected sample count")
-    require(
-        "sharing" in env and "network" in env,
-        "missing isolation evidence. For original Containerization files use --archive-timings",
-    )
-    require(env["sharing"] == "exclusive" and env["network"] == "none", "isolation mismatch")
-    require((env["vcpus"], env["guest_memory"]) == (1, "512MiB"), "resource mismatch")
-    require(env["boxlite_vmm"] == "libkrun", "unexpected baseline VMM")
+def validate_apple(env, mode):
     accel = env.get("agentbox_accel", "apple")
     require(accel in ("apple", "hvf-guarded"), "unknown AgentBox accelerator")
     current = env.get("schema") == 2
@@ -84,6 +73,21 @@ def validate(run):
     if layer := env.get("runtime_layer"):
         image = "sha256:" + sha256(f"apple-squashfs-v1:{image}:{layer}".encode()).hexdigest()
     require(image == env["guest"], "guest identity mismatch")
+
+
+def validate(run):
+    env, samples = run["environment"], run["samples"]
+    mode, n = env["mode"], len(samples)
+    require(mode in ("cycle", "none", "fresh", "global"), "unknown mode")
+    require(n > 0 and len(run["warmups"]) == 1, "unexpected sample count")
+    require(
+        "sharing" in env and "network" in env,
+        "missing isolation evidence. For original Containerization files use --archive-timings",
+    )
+    require(env["sharing"] == "exclusive" and env["network"] == "none", "isolation mismatch")
+    require((env["vcpus"], env["guest_memory"]) == (1, "512MiB"), "resource mismatch")
+    require(env["boxlite_vmm"] == "libkrun", "unexpected baseline VMM")
+    validate_apple(env, mode)
     width = env["leases_per_turn"]
     require(type(width) is int and width > 0, "invalid turn length")
     contiguous = env.get("contiguous", False)
@@ -270,6 +274,55 @@ def restore_timing(run):
     return {k: round(v, 4) for k, v in summary.items()}
 
 
+VZ_START_DETAIL = {"FrameworkDispatch", "FrameworkSubmit", "FrameworkContinuation"}
+COLD_PROOF = {"PrepareWrite", "Prepared", "ProbeWrite", "Probe", "VerifyWrite", "Verify", "Pause"}
+
+
+def vz_cold_parts(a, *, detailed, layered):
+    """Disjoint intervals in ms. A start callback does not attest guest readiness."""
+    expected = {
+        "BootVerify",
+        "Launch",
+        "ImageVerify",
+        "Ready",
+        "FrameworkConfigure",
+        "FrameworkStart",
+        *COLD_PROOF,
+    }
+    if detailed:
+        expected.update(VZ_START_DETAIL)
+        if layered:
+            expected.add("FrameworkDisk")
+    require(set(a) == expected, "unexpected cold stages")
+    require(all(type(t) is int and t >= 0 for t in a.values()), "bad cold duration")
+    extra = a["Ready"] - a["FrameworkConfigure"] - a["FrameworkStart"]
+    require(extra >= 0, "invalid nested startup")
+    parts = {
+        "worker_and_launch": a["BootVerify"] + a["Launch"],
+        "image_verify": a["ImageVerify"],
+        "configure": a["FrameworkConfigure"],
+        "start": a["FrameworkStart"],
+        "remaining_ready": extra,
+        "proof_and_pause": sum(a[k] for k in COLD_PROOF),
+    }
+    if detailed:
+        # Compute residuals per VM before any aggregation. In particular, disk
+        # setup belongs to configure and must not inflate the start interval.
+        wait = parts.pop("start") - sum(a[k] for k in VZ_START_DETAIL)
+        require(wait >= 0, "invalid nested VZ start")
+        parts.update(
+            dispatch=a["FrameworkDispatch"],
+            submit=a["FrameworkSubmit"],
+            callback_wait=wait,
+            continuation=a["FrameworkContinuation"],
+        )
+        if layered:
+            parts["disk"] = a["FrameworkDisk"]
+            parts["configure_other"] = parts.pop("configure") - parts["disk"]
+            require(parts["configure_other"] >= 0, "invalid nested disk setup")
+    return {k: v / 1000 for k, v in parts.items()}
+
+
 def cold_timing(run):
     """Split wall time per sample. Report means so the components add up."""
     env = run["environment"]
@@ -282,37 +335,15 @@ def cold_timing(run):
     )
     trace = run["cold_stages_including_warmup"]
     require(len(trace) == len(run["samples"]) + 1, "incomplete cold trace")
-    proof = ("PrepareWrite", "Prepared", "ProbeWrite", "Probe", "VerifyWrite", "Verify", "Pause")
-    agent = {
-        "BootVerify",
-        "Launch",
-        "ImageVerify",
-        "Ready",
-        "FrameworkConfigure",
-        "FrameworkStart",
-        *proof,
-    }
+    detailed = bool(VZ_START_DETAIL.intersection(trace[0]["AgentBox_us"]))
     box = {"stage_box_spawn_ms", "guest_boot_duration_ms", "stage_container_init_ms"}
     values = {name: [] for name in NAMES}
     for i, (pair, stages) in enumerate(zip(run["warmups"] + run["samples"], trace, strict=True)):
         a, b = stages["AgentBox_us"], stages["BoxLite_ms"]
-        require(set(a) == agent and set(b) == box, "unexpected cold stages")
-        require(
-            all(type(t) is int and t >= 0 for t in (*a.values(), *b.values())), "bad cold duration"
-        )
-        # Configure and Start are nested in Ready. The latter also includes
-        # guest initialization, queueing and delivery of the readiness frame.
-        extra = a["Ready"] - a["FrameworkConfigure"] - a["FrameworkStart"]
-        require(extra >= 0, "invalid nested startup")
+        require(set(b) == box, "unexpected cold stages")
+        require(all(type(t) is int and t >= 0 for t in b.values()), "bad cold duration")
         parts = {
-            "AgentBox": {
-                "worker_and_launch": (a["BootVerify"] + a["Launch"]) / 1000,
-                "image_verify": a["ImageVerify"] / 1000,
-                "configure": a["FrameworkConfigure"] / 1000,
-                "start": a["FrameworkStart"] / 1000,
-                "remaining_ready": extra / 1000,
-                "proof_and_pause": sum(a[k] for k in proof) / 1000,
-            },
+            "AgentBox": vz_cold_parts(a, detailed=detailed, layered=bool(env.get("runtime_layer"))),
             "BoxLite": {
                 "vmm_spawn": b["stage_box_spawn_ms"],
                 "guest_connect": b["guest_boot_duration_ms"],
@@ -451,6 +482,7 @@ def summarize_suite(runs):
                     "schema",
                     "host_build",
                     "agentbox_base_commit",
+                    "measurement_helper",
                 )
             )
             and all(env[k] == reference[k] for k in fixed),

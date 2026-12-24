@@ -260,11 +260,12 @@ class KernelPolicy(unittest.TestCase):
             "CRYPTO_JITTERENTROPY",
             "HIGH_RES_TIMERS",
             "RD_LZ4",
+            "VMGENID",
         )
         data = "".join(f"CONFIG_{name}=y\n" for name in flags).encode()
         data += b'CONFIG_ARCH_MMAP_RND_BITS=28\nCONFIG_LOCALVERSION="-agentbox-vzseed1"\n'
         verify_config(data, runtime_layer=True, vz_boot_seed=True)
-        for entry in (b"vzseed1", b"HW_RANDOM=", b"CRYPTO_JITTERENTROPY", b"KFENCE"):
+        for entry in (b"vzseed1", b"HW_RANDOM=", b"CRYPTO_JITTERENTROPY", b"KFENCE", b"VMGENID"):
             with self.assertRaises(ValueError):
                 verify_config(
                     data.replace(entry, b"missing"), runtime_layer=True, vz_boot_seed=True
@@ -522,6 +523,37 @@ class BenchmarkAccounting(unittest.TestCase):
         self.assertEqual(result["AgentBox"]["remaining_ready"], 21)
         self.assertAlmostEqual(sum(result["AgentBox"].values()), 125)
         self.assertEqual(sum(result["BoxLite"].values()), 130)
+        for row in trace:
+            row["AgentBox_us"].update(
+                FrameworkDispatch=120, FrameworkSubmit=350, FrameworkContinuation=30
+            )
+        self.env["runtime_layer"] = None
+        split = cold_timing(self.run_data)["AgentBox"]
+        self.assertEqual(split["callback_wait"], 74.5)
+        self.assertAlmostEqual(sum(split.values()), 125)
+        self.env["runtime_layer"] = "a" * 64
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            cold_timing(self.run_data)
+        for row in trace:
+            row["AgentBox_us"]["FrameworkDisk"] = 3000
+        split = cold_timing(self.run_data)["AgentBox"]
+        self.assertEqual(split["configure_other"], 1)
+        self.assertAlmostEqual(sum(split.values()), 125)
+        for key, bad in (
+            ("FrameworkSubmit", 90_000),
+            ("FrameworkDisk", 4100),
+            ("FrameworkDispatch", True),
+        ):
+            with (
+                self.subTest(key=key),
+                patch.dict(trace[1]["AgentBox_us"], {key: bad}),
+                self.assertRaises(ValueError),
+            ):
+                cold_timing(self.run_data)
+        with patch.dict(trace[1]["AgentBox_us"]):
+            del trace[1]["AgentBox_us"]["FrameworkSubmit"]
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                cold_timing(self.run_data)
         trace[1]["AgentBox_us"]["FrameworkStart"] = 99_000
         with self.assertRaisesRegex(ValueError, "nested"):
             cold_timing(self.run_data)

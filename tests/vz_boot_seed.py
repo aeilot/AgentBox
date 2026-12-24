@@ -18,6 +18,13 @@ from template_pool import reject_changed_boot
 APPLE = ROOT / "apple"
 FAULTS = {
     "missing-activation": ('loader.commandLine += " agentbox.vz_seed=1"', "_ = loader"),
+    "missing-record": (
+        'loader.commandLine += " agentbox.vz_seed=1"',
+        'loader.commandLine += " agentbox.vz_seed=1"\n'
+        "            guard let ramdisk, ftruncate(BootRamdisk.fd, ramdisk.offset) == 0 else {\n"
+        "                throw WorkerError.invalidConfiguration\n"
+        "            }",
+    ),
     "bad-record": ("ABX-BOOT-SEED-v1", "ABX-BOOT-SEED-v0"),
     "missing-rng": ("[VZVirtioEntropyDeviceConfiguration()]", "[]"),
 }

@@ -50,7 +50,17 @@ if [ -f /vz-boot-seed.h ]; then
 103191eba821565c03f172b19c17d8994880207b3dddfb1103a54ce8322b194c  init/main.c
 6cb993f9f683f0458a8f32ee12a3c1527d094c22671b86a0eb1ddaa5f63fb350  drivers/virtio/virtio_pci_modern.c
 EOF
-    set -- "$@" -e RD_LZ4
+    # Direct VZ exposes modern virtio over the generic PCI host. Keep the
+    # VM generation driver and all entropy sources when dropping Hyper-V.
+    set -- "$@" -e RD_LZ4 -e VIRT_DRIVERS -e VMGENID
+    for option in \
+        PCI_HOST_THUNDER_PEM PCI_HOST_THUNDER_ECAM PCI_XGENE PCI_XGENE_MSI \
+        PCI_HISI PCIEPORTBUS VIRTIO_PCI_LEGACY SOCIONEXT_SYNQUACER_PREITS \
+        ARM_TIMER_SP804 POWER_RESET_VEXPRESS HYPERV HYPERV_VMBUS EEPROM_93CX6 \
+        NETWORK_PHY_TIMESTAMPING DYNAMIC_DEBUG DYNAMIC_DEBUG_CORE
+    do
+        set -- "$@" -d "$option"
+    done
     version=-agentbox-vzseed1
 fi
 scripts/config "$@" --set-val NR_CPUS 4 --set-val ARCH_MMAP_RND_BITS 28 \

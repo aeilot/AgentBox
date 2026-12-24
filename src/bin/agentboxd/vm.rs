@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read},
+    io::{self, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Stdio,
@@ -104,7 +104,10 @@ impl Progress {
         let result = operation.await.context(stage);
         if self.trace_vm && result.is_ok() {
             // A fixed vocabulary and elapsed time only. Never log guest frames.
-            eprintln!("vm_us {stage} {}", start.elapsed().as_micros());
+            // The worker shares this descriptor. Format before writing so
+            // another process can't insert a record between format arguments.
+            let record = format!("vm_us {stage} {}\n", start.elapsed().as_micros());
+            let _ = io::stderr().write_all(record.as_bytes());
         }
         self.current = None;
         result
