@@ -1,0 +1,363 @@
+{
+  "schema": 1,
+  "os_build": "26B131",
+  "clock_hz": 24000000,
+  "sampling_request_us": 650,
+  "zero": "VZ start call",
+  "worker_sha256": "1e4ab924a5ad4a9e21ef4d682b51f638219c1b9e7a8c34185bae54ef7edfea44",
+  "warmups": [
+    {
+      "dispatch_ms": 0.052,
+      "submit_ms": 0.455,
+      "resume_ms": 0.077,
+      "events_ms": {
+        "process_start": 0.4625,
+        "first_event": 6.7744,
+        "check_in": 9.3301,
+        "checked_in": 13.1419,
+        "tcc_send": 14.7248,
+        "tcc_reply": 23.99,
+        "sky_server": 24.6785,
+        "sky_connection": 45.9035,
+        "sandbox_compile": 49.0364,
+        "service_xpc": 85.2103,
+        "callback": 96.457
+      },
+      "service_counters": {
+        "first_event": {
+          "at_ms": 6.6525,
+          "cpu_ms": 3.6809,
+          "instructions_m": 31.3
+        },
+        "check_in": {
+          "at_ms": 9.1327,
+          "cpu_ms": 5.2162,
+          "instructions_m": 41.8
+        },
+        "checked_in": {
+          "at_ms": 13.2643,
+          "cpu_ms": 5.6328,
+          "instructions_m": 43.8
+        },
+        "tcc_send": {
+          "at_ms": 14.9375,
+          "cpu_ms": 6.7005,
+          "instructions_m": 49.5
+        },
+        "tcc_reply": {
+          "at_ms": 23.9501,
+          "cpu_ms": 6.7005,
+          "instructions_m": 49.5
+        },
+        "sky_server": {
+          "at_ms": 24.7683,
+          "cpu_ms": 6.8045,
+          "instructions_m": 49.9
+        },
+        "sky_connection": {
+          "at_ms": 46.0662,
+          "cpu_ms": 7.9654,
+          "instructions_m": 56.3
+        },
+        "sandbox_compile": {
+          "at_ms": 49.3488,
+          "cpu_ms": 11.0165,
+          "instructions_m": 90.9
+        },
+        "service_xpc": {
+          "at_ms": 85.5322,
+          "cpu_ms": 46.9718,
+          "instructions_m": 686.8
+        },
+        "callback": {
+          "at_ms": 96.3185,
+          "cpu_ms": 54.7762,
+          "instructions_m": 727.2
+        }
+      }
+    }
+  ],
+  "samples": [
+    {
+      "dispatch_ms": 0.026,
+      "submit_ms": 0.278,
+      "resume_ms": 0.053,
+      "events_ms": {
+        "process_start": 0.3114,
+        "first_event": 6.4397,
+        "check_in": 8.9617,
+        "checked_in": 11.5477,
+        "tcc_send": 12.591,
+        "tcc_reply": 20.3693,
+        "sky_server": 20.6692,
+        "sky_connection": 37.1093,
+        "sandbox_compile": 39.9732,
+        "service_xpc": 75.7834,
+        "callback": 84.563
+      },
+      "service_counters": {
+        "first_event": {
+          "at_ms": 6.3939,
+          "cpu_ms": 3.5306,
+          "instructions_m": 31.9
+        },
+        "check_in": {
+          "at_ms": 8.9899,
+          "cpu_ms": 5.195,
+          "instructions_m": 43.5
+        },
+        "checked_in": {
+          "at_ms": 11.4618,
+          "cpu_ms": 5.195,
+          "instructions_m": 43.5
+        },
+        "tcc_send": {
+          "at_ms": 12.2909,
+          "cpu_ms": 5.7541,
+          "instructions_m": 47.6
+        },
+        "tcc_reply": {
+          "at_ms": 20.4863,
+          "cpu_ms": 6.0668,
+          "instructions_m": 50.1
+        },
+        "sky_server": {
+          "at_ms": 20.4863,
+          "cpu_ms": 6.0668,
+          "instructions_m": 50.1
+        },
+        "sky_connection": {
+          "at_ms": 36.9062,
+          "cpu_ms": 6.8283,
+          "instructions_m": 55.8
+        },
+        "sandbox_compile": {
+          "at_ms": 40.1871,
+          "cpu_ms": 9.7159,
+          "instructions_m": 89.5
+        },
+        "service_xpc": {
+          "at_ms": 76.1809,
+          "cpu_ms": 45.4351,
+          "instructions_m": 687.1
+        },
+        "callback": {
+          "at_ms": 84.4069,
+          "cpu_ms": 51.1199,
+          "instructions_m": 727.0
+        }
+      }
+    },
+    {
+      "dispatch_ms": 0.028,
+      "submit_ms": 0.324,
+      "resume_ms": 0.05,
+      "events_ms": {
+        "process_start": 0.3556,
+        "first_event": 5.5945,
+        "check_in": 7.9,
+        "checked_in": 10.7521,
+        "tcc_send": 11.9028,
+        "tcc_reply": 19.8378,
+        "sky_server": 20.1631,
+        "sky_connection": 37.7973,
+        "sandbox_compile": 40.6439,
+        "service_xpc": 75.7103,
+        "callback": 84.057
+      },
+      "service_counters": {
+        "first_event": {
+          "at_ms": 5.434,
+          "cpu_ms": 3.0287,
+          "instructions_m": 31.6
+        },
+        "check_in": {
+          "at_ms": 7.9305,
+          "cpu_ms": 4.5864,
+          "instructions_m": 43.5
+        },
+        "checked_in": {
+          "at_ms": 10.4038,
+          "cpu_ms": 4.5864,
+          "instructions_m": 43.5
+        },
+        "tcc_send": {
+          "at_ms": 12.118,
+          "cpu_ms": 5.5403,
+          "instructions_m": 49.8
+        },
+        "tcc_reply": {
+          "at_ms": 19.51,
+          "cpu_ms": 5.5403,
+          "instructions_m": 49.8
+        },
+        "sky_server": {
+          "at_ms": 20.3332,
+          "cpu_ms": 5.6466,
+          "instructions_m": 50.2
+        },
+        "sky_connection": {
+          "at_ms": 37.5718,
+          "cpu_ms": 6.383,
+          "instructions_m": 55.7
+        },
+        "sandbox_compile": {
+          "at_ms": 40.8647,
+          "cpu_ms": 9.2913,
+          "instructions_m": 89.7
+        },
+        "service_xpc": {
+          "at_ms": 75.3417,
+          "cpu_ms": 43.7685,
+          "instructions_m": 681.7
+        },
+        "callback": {
+          "at_ms": 84.3754,
+          "cpu_ms": 50.2751,
+          "instructions_m": 732.0
+        }
+      }
+    },
+    {
+      "dispatch_ms": 0.027,
+      "submit_ms": 0.289,
+      "resume_ms": 0.047,
+      "events_ms": {
+        "process_start": 0.3228,
+        "first_event": 5.8239,
+        "check_in": 8.0575,
+        "checked_in": 10.7719,
+        "tcc_send": 11.7874,
+        "tcc_reply": 19.6405,
+        "sky_server": 20.6461,
+        "sky_connection": 38.1506,
+        "sandbox_compile": 41.0555,
+        "service_xpc": 76.6431,
+        "callback": 85.349
+      },
+      "service_counters": {
+        "first_event": {
+          "at_ms": 6.116,
+          "cpu_ms": 3.2395,
+          "instructions_m": 32.5
+        },
+        "check_in": {
+          "at_ms": 7.7535,
+          "cpu_ms": 4.203,
+          "instructions_m": 40.9
+        },
+        "checked_in": {
+          "at_ms": 11.0463,
+          "cpu_ms": 4.8279,
+          "instructions_m": 46.1
+        },
+        "tcc_send": {
+          "at_ms": 11.8704,
+          "cpu_ms": 5.3877,
+          "instructions_m": 49.8
+        },
+        "tcc_reply": {
+          "at_ms": 19.2475,
+          "cpu_ms": 5.3877,
+          "instructions_m": 49.8
+        },
+        "sky_server": {
+          "at_ms": 20.8975,
+          "cpu_ms": 5.5053,
+          "instructions_m": 50.2
+        },
+        "sky_connection": {
+          "at_ms": 38.159,
+          "cpu_ms": 6.3535,
+          "instructions_m": 56.0
+        },
+        "sandbox_compile": {
+          "at_ms": 41.445,
+          "cpu_ms": 9.4545,
+          "instructions_m": 91.7
+        },
+        "service_xpc": {
+          "at_ms": 76.7643,
+          "cpu_ms": 44.7521,
+          "instructions_m": 687.1
+        },
+        "callback": {
+          "at_ms": 85.1362,
+          "cpu_ms": 50.5141,
+          "instructions_m": 727.6
+        }
+      }
+    },
+    {
+      "dispatch_ms": 0.026,
+      "submit_ms": 0.248,
+      "resume_ms": 0.054,
+      "events_ms": {
+        "process_start": 0.2817,
+        "first_event": 5.251,
+        "check_in": 7.161,
+        "checked_in": 9.6559,
+        "tcc_send": 10.6386,
+        "tcc_reply": 18.4021,
+        "sky_server": 21.9702,
+        "sky_connection": 39.2152,
+        "sandbox_compile": 42.3342,
+        "service_xpc": 78.0626,
+        "callback": 86.73
+      },
+      "service_counters": {
+        "first_event": {
+          "at_ms": 5.57,
+          "cpu_ms": 2.9946,
+          "instructions_m": 32.5
+        },
+        "check_in": {
+          "at_ms": 7.2075,
+          "cpu_ms": 4.2179,
+          "instructions_m": 43.5
+        },
+        "checked_in": {
+          "at_ms": 9.6703,
+          "cpu_ms": 4.2698,
+          "instructions_m": 43.9
+        },
+        "tcc_send": {
+          "at_ms": 10.5025,
+          "cpu_ms": 4.9431,
+          "instructions_m": 48.6
+        },
+        "tcc_reply": {
+          "at_ms": 18.7237,
+          "cpu_ms": 5.1234,
+          "instructions_m": 50.0
+        },
+        "sky_server": {
+          "at_ms": 22.0548,
+          "cpu_ms": 5.1597,
+          "instructions_m": 50.2
+        },
+        "sky_connection": {
+          "at_ms": 39.3263,
+          "cpu_ms": 6.074,
+          "instructions_m": 56.3
+        },
+        "sandbox_compile": {
+          "at_ms": 42.6031,
+          "cpu_ms": 9.0164,
+          "instructions_m": 90.1
+        },
+        "service_xpc": {
+          "at_ms": 77.9864,
+          "cpu_ms": 44.3981,
+          "instructions_m": 685.9
+        },
+        "callback": {
+          "at_ms": 87.0365,
+          "cpu_ms": 50.6636,
+          "instructions_m": 732.6
+        }
+      }
+    }
+  ],
+  "guest": "sha256:ec7a54f4382e4cc5805f9fa4a6381a47d50e17caf2231bef57bc416486a884af"
+}

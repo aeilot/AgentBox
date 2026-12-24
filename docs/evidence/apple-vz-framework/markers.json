@@ -1,0 +1,105 @@
+{
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "host_build": "26B131",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "measurement_helper": "49f2d1a2a5244931536de9883d39db51fd6e32ad2feda4514937a1166873b361",
+    "harness": "4ab97f15a4e8e6af6dcb4c92ac97d59e7dd5e26239a20f95e6352c603175b573",
+    "agentbox_base_commit": "101b8e480a6ab35109dcbc11b391c84b4d50831d",
+    "agentbox_binary": "dce3c1aca05c712ae3ace38cdc533a5e1e31fdb88cc9e6e6a8e3f57ab97c047e",
+    "guest": "sha256:5957b24db332500477ccf491e4665f6e109fd5a432db74baee8a740aa7687e25",
+    "agentbox_accel": "apple",
+    "apple_worker": "b8426941275ed34b1cfb30d35e54cde92a33e453fd8a662f6d8ef54cceed5be9",
+    "apple_boot_seed": true,
+    "qemu_sha256": null,
+    "hvf_policy_sha256": null,
+    "hvf_managed": false,
+    "dev": true,
+    "cgroups": false,
+    "hvf_backend_sha256": null,
+    "hvf_backend": null,
+    "agentbox_policy": "acf2160a53b1dfea7fd8c1899b1e18223bce92315ae547a8f3baa49ff0698837",
+    "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+    "initrd": "be39de3f6fa9cb5ad184fb7562829e652f93383e079caecad14930d184d70fc0",
+    "runtime_layer": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07"
+  },
+  "warmups": [
+    {
+      "check_in": 8.93275,
+      "checked_in": 11.65963,
+      "tcc_send": 12.66683,
+      "tcc_reply": 21.13246,
+      "sky_server": 21.44925,
+      "sky_connection": 39.7725,
+      "sandbox_compile": 42.78617,
+      "first_xpc": 77.68583,
+      "second_xpc": 79.97713,
+      "callback": 85.89375
+    }
+  ],
+  "samples": [
+    {
+      "check_in": 7.75467,
+      "checked_in": 10.15771,
+      "tcc_send": 11.18046,
+      "tcc_reply": 18.91779,
+      "sky_server": 19.21192,
+      "sky_connection": 35.77146,
+      "sandbox_compile": 38.84358,
+      "first_xpc": 73.35233,
+      "second_xpc": 75.63729,
+      "callback": 82.03396
+    },
+    {
+      "check_in": 7.8495,
+      "checked_in": 10.21279,
+      "tcc_send": 11.17446,
+      "tcc_reply": 18.91787,
+      "sky_server": 19.25075,
+      "sky_connection": 38.56879,
+      "sandbox_compile": 41.43992,
+      "first_xpc": 76.55429,
+      "second_xpc": 78.796,
+      "callback": 85.27975
+    },
+    {
+      "check_in": 8.21483,
+      "checked_in": 10.54721,
+      "tcc_send": 11.46075,
+      "tcc_reply": 19.03971,
+      "sky_server": 19.33904,
+      "sky_connection": 36.31208,
+      "sandbox_compile": 39.06842,
+      "first_xpc": 73.84329,
+      "second_xpc": 76.04617,
+      "callback": 81.90162
+    },
+    {
+      "check_in": 7.95617,
+      "checked_in": 10.39121,
+      "tcc_send": 11.34729,
+      "tcc_reply": 19.18613,
+      "sky_server": 19.47204,
+      "sky_connection": 36.44921,
+      "sandbox_compile": 39.62479,
+      "first_xpc": 75.09904,
+      "second_xpc": 77.39425,
+      "callback": 83.14771
+    },
+    {
+      "check_in": 7.03325,
+      "checked_in": 9.40492,
+      "tcc_send": 10.32125,
+      "tcc_reply": 18.17204,
+      "sky_server": 18.49879,
+      "sky_connection": 38.2865,
+      "sandbox_compile": 41.13679,
+      "first_xpc": 76.31137,
+      "second_xpc": 78.54337,
+      "callback": 84.57004
+    }
+  ]
+}

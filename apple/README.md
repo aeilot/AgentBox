@@ -118,17 +118,17 @@ done
 python3.12 -B tests/vz_boot_seed.py --image-dir "$guest"
 ```
 
-The last test locally compiles and signs disposable workers that omit activation, send an invalid boot record or omit the entropy device. It requests prewarming without any tenant commands and requires quarantine and full reclamation. Optionally add `--incompatible-worker .build/boxlite-bench/test-apple` to test the Containerization adapter after building it.
+The last test locally compiles and signs disposable workers that omit activation, remove the entire boot record, corrupt its tag or omit the entropy device. It requests prewarming without any tenant commands and requires quarantine and full reclamation. Optionally add `--incompatible-worker .build/boxlite-bench/test-apple` to test the Containerization adapter after building it.
 
 Use the native worker with `--accel apple --dev --apple-worker "$PWD/$worker" --apple-runtime-layer --apple-boot-seed --image-dir "$PWD/$guest" --image-digest "$(cat "$guest/digest")"` on the daemon. Check `apple_boot_seed` in `doctor`. Pass `--runtime-layer --apple-boot-seed` and the matching `--image-dir` and `--worker` to the test scripts. The build flag is `--vz-boot-seed`. Use the previous section's unseeded image for Containerization or GuardedHVF. A mismatched image or worker fails admission. The SDK cannot opt into a weaker policy.
 
 The host pins the [Linux 6.18.70 sources](kernel/build.lock.json), applies a [two-file patch](kernel/vz-boot.patch) and checks both patched digests inside the offline builder. The build changes the guest kernel only. The original Linux files retain their upstream notices in [init/main.c](https://github.com/gregkh/linux/blob/v6.18.70/init/main.c) and [virtio_pci_modern.c](https://github.com/gregkh/linux/blob/v6.18.70/drivers/virtio/virtio_pci_modern.c). No guest binaries are distributed here.
 
-- **Authenticated input.** The shim rechecks the worker, kernel, private LZ4 ramdisk and read-only runtime layer. An APFS clone or a new file supplies the ramdisk. The shim unlinks the single-link copy, verifies the exact descriptor inherited by the worker and admits boot only after all checks pass. Allow additional temporary file space for one full ramdisk per boot. The worker verifies ownership, permissions and link count.
+- **Authenticated input.** The shim rechecks the worker, kernel, private LZ4 ramdisk and read-only runtime layer. An APFS clone or a new file supplies the ramdisk. The shim unlinks the single-link copy, verifies the exact descriptor inherited by the worker and admits boot only after all checks pass. Allow additional temporary file space for one full ramdisk per boot. The worker verifies ownership, permissions and link count. Before VM creation and again before retirement it checks the descriptor’s device, inode and exact size including the 80-byte record.
 - **Fresh boot entropy.** The trusted [worker](Native/Native.swift) appends a version tag and 64 new random bytes from [SecRandomCopyBytes](https://developer.apple.com/documentation/security/secrandomcopybytes%28_%3A_%3A_%3A%29) to that private descriptor. Only a public mode flag appears on the kernel command line. The [guest hook](kernel/vz-boot-seed.h) checks the record, feeds the existing bootloader randomness API, clears the record before unpacking, and requires a ready RNG. The worker truncates and closes its copy after VZ starts. This is an unlinked file, with no promise of forensic erasure on the host filesystem.
 - **Independent lease checks.** [PID 1](../guest/apple-init/src/boot.rs) requires the virtio entropy source, consumes fresh device output and still mixes an independent host seed for every lease, including restores. The original challenge, verification, pause and generation checks remain in force. The mode tag is framing. Trust comes from the locally approved artifacts, host and loader. This profile does not protect against a hostile host.
 
-The compact profile moves additional cold Python files to the same read-only SquashFS device. The worker still attaches no guest network or directory share. For another deployment, qualify and pin the new guest digest independently. Switching back requires the previous image and removing `--apple-boot-seed`.
+The seeded profile targets modern virtio PCI and removes unused platform drivers and dynamic debug. The build checks VM generation support and existing hardening options. The [configuration delta](../docs/evidence/apple-vz-framework/builds.json) applies only to this kernel. The compact profile moves additional cold Python files to the same read-only SquashFS device. The worker still attaches no guest network or directory share. For another deployment, qualify and pin the new guest digest independently. Switching back requires the previous image and removing `--apple-boot-seed`.
 
 ### Service policy
 
@@ -175,6 +175,49 @@ done
 For GuardedHVF, follow [the installation and preflight](../docs/apple-hvf.md#build-and-qualify-locally). Export `GUARDED_HVF`, replace `apple` with `hvf-guarded` in the accelerator argument only, and remove `--worker` and its value from these tests. They exercise development features, including snapshot rollback. Run `tests/apple_managed.py` separately for the exclusive single-use deployment policy.
 
 The lifecycle test streams binary data through a daemon outage. The single-slot tests echo 128 KiB plus a lease-specific byte before and after reset. The fault suite covers a damaged baseline, an interrupted three-VM bind and VMM loss. Linux-only watchdog and cgroup checks are outside this Mac run.
+
+## Compare direct VZ with GuardedHVF
+
+The [framework study](../docs/evidence/apple-vz-framework/README.md) compares cold VMs with one SDK command and separate temporary daemons. Build the [native supervisor](#native-guest-supervisor), [seeded VZ guest](#faster-cold-boot-on-direct-vz), release daemon and Swift worker above. Follow the [GuardedHVF preflight](../docs/apple-hvf.md#build-and-qualify-locally) on the same Mac. Keep the reviewed QEMU on `PATH`. The tests use Python 3.12 with assertions, with no BoxLite wheel or OCI layout required.
+
+Run the commands sequentially. Use a fresh output directory each time. The harness requires an even 2–12 measured pairs and keeps the excluded warmup. Each VM starts after the SDK request, without a pool or snapshot. The two profiles use different guest artifacts with identical work. The optional common-guest command uses the unseeded layered image on both sides.
+
+```sh
+base=.build/boxlite-bench
+daemon="$PWD/$base/target/release/agentboxd"
+worker="$PWD/$base/native-vz"
+export GUARDED_HVF="$(realpath ../GuardedHVF/target/release/guarded-hvf)"
+out="$(mktemp -d "$base/vz-start.XXXXXXXX")"
+agentbox_compare_cold() {
+  python3.12 -B tests/apple_cold.py --daemon "$daemon" --worker "$worker" \
+    --vz-image .build/apple-vz-seeded --apple-boot-seed \
+    --hvf-image .build/apple-native "$@"
+}
+agentbox_compare_cold --rounds 12 --output "$out/cold-ab.json"
+agentbox_compare_cold --rounds 12 --baseline-first --output "$out/cold-ba.json"
+python3.12 -B tools/report_apple_cold.py "$out/cold-ab.json" "$out/cold-ba.json"
+
+agentbox_compare_cold --rounds 6 --trace --output "$out/trace.json"
+python3.12 -B tests/apple_cold.py --daemon "$daemon" --worker "$worker" \
+  --vz-image .build/apple-native --hvf-image .build/apple-native \
+  --rounds 4 --trace --output "$out/common-guest.json"
+```
+
+For a kernel-only comparison, use `--control-image` in place of `--hvf-image`. The control needs the same worker, seed policy, ramdisk and layer with a different kernel. To recreate the study's control, build the seeded kernel from [the preceding recipe](https://github.com/aeilot/AgentBox/tree/2039b082c479cc0cf992a0b8280df351d1962b6a/apple/kernel) in a separate checkout. Build a second guest with that kernel and its own verified digest using the same guest builder. Point `--control-image` at the resulting guest directory. Use six pairs each way and report a separate trace.
+
+`--trace` enables nested worker timers. The report counts `FrameworkDisk` inside configuration, and queue dispatch, synchronous submission and Swift continuation inside `FrameworkStart`. The remainder of start measures the wait for the VZ callback. The outer ready interval still includes the guest handshake. The report rejects mixed profiles, duplicate runs and incompatible traces.
+
+### Inspect VZ service startup
+
+Run this optional probe on an idle Mac with the seeded image, the daemon and a fresh output path. It needs no GuardedHVF installation. Close other VM launchers for the duration of the short test.
+
+```sh
+python3.12 -B tests/vz_service.py --rounds 5 \
+  --daemon .build/boxlite-bench/target/release/agentboxd \
+  --image-dir .build/apple-vz-seeded --output .build/vz-service-01.json
+```
+
+The probe signs a disposable worker and boots and destroys one isolated VM per observation. It sends no tenant command. It identifies new services for this user with `ps` and queries `log show` only for the matching service and process IDs after teardown. Only the relative event timeline and build metadata go to the JSON report. Missing log access, different macOS event formats, ambiguous processes or incomplete event sequences can prevent a result. Keep system privacy settings intact. Marker intervals may cover multiple operations. Use untraced runs for the latency comparison.
 
 ## Same-host short benchmark
 

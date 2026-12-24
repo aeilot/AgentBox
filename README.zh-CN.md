@@ -128,6 +128,8 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
 
 服务已启动，镜像在本地缓存。每轮排除一对预跑，再交替测试顺序。每条命令都新建独占、断网的 1 vCPU、512 MiB 虚机，用相同的 CPython 3.12.16 写入并校验 128 KiB 文件，不使用预热池或快照。各列分别取中位数。[VZ 启动分析](docs/evidence/apple-vz-startup/README.md) 记录了原先落后 43.7 ms 的原因和保留的隔离检查。
 
+另一次[原生 VZ 与 GuardedHVF 直接对照](docs/evidence/apple-vz-framework/README.md)中，两者冷启动中位数分别为 **130.77 ms** 和 **101.79 ms**。24 对测试中，托管模式的 GuardedHVF 每次都先就绪。VZ 开发模式使用了更小的专用内核。独立的 6 对追踪显示，VZ 框架启动的 86.87 ms 里，86.28 ms 用于等待回调。
+
 连续租用 8 次，每次新建虚机时 GuardedHVF 平均耗时 **1,055 ms**，同组 BoxLite 为 **1,889 ms**。另一次对照中，实验性快照回收耗时 **936 ms**，同组 BoxLite 为 **1,908 ms**。每批都交换先后顺序各跑一次，从零库存开始，最后回到零库存。快照回收仅限同一信任域，以上结果仅代表这台机器上的短测。
 
 [VZ 数据与复测](docs/evidence/apple-vz-startup/README.md) · [GuardedHVF 数据](docs/evidence/apple-guarded/README.md) · [复测步骤](apple/README.md#cold-starts-and-contiguous-short-batches) · [在受控 Mac 上接入 GuardedHVF](docs/apple-hvf.md)

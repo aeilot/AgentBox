@@ -1,0 +1,482 @@
+{
+  "schema": 1,
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "host_build": "26B131",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "measurement_helper": "49f2d1a2a5244931536de9883d39db51fd6e32ad2feda4514937a1166873b361",
+    "harness": "379b24f3b04f719fb642d75de6dcdc58588b570d7e592e13c9d746f652fab113",
+    "agentbox_base_commit": "15107cfcb410799cf7047be4b33725f5b2859687",
+    "agentbox_binary": "dce3c1aca05c712ae3ace38cdc533a5e1e31fdb88cc9e6e6a8e3f57ab97c047e",
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "profiles": {
+      "VZ": {
+        "guest": "sha256:5957b24db332500477ccf491e4665f6e109fd5a432db74baee8a740aa7687e25",
+        "agentbox_accel": "apple",
+        "apple_worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+        "apple_boot_seed": true,
+        "qemu_sha256": null,
+        "hvf_policy_sha256": null,
+        "hvf_managed": false,
+        "dev": true,
+        "cgroups": false,
+        "hvf_backend_sha256": null,
+        "hvf_backend": null,
+        "agentbox_policy": "b5965e27f9c73955b863e87b01c4e9cda5e2a3816cf261fae87e681e225c0b76",
+        "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+        "initrd": "be39de3f6fa9cb5ad184fb7562829e652f93383e079caecad14930d184d70fc0",
+        "runtime_layer": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07"
+      },
+      "GuardedHVF": {
+        "guest": "sha256:fd758162c15a898d15472f07b1f03706f8dc149a049fe61892b6f2116af2c7b7",
+        "agentbox_accel": "hvf-guarded",
+        "apple_worker": null,
+        "apple_boot_seed": false,
+        "qemu_sha256": "a7ace1986bb2af7e706402c3bd36b8450a463409e17a707a4c5a078cc521aba1",
+        "hvf_policy_sha256": "a242775f27a9552e8489c01061385152039d021a51284d09028dcb623ef8c743",
+        "hvf_managed": true,
+        "dev": false,
+        "cgroups": false,
+        "hvf_backend_sha256": "ed65e458a740fd2df84c0d35adcf86e32a70ed613e3563a482dfe894fb4b0d23",
+        "hvf_backend": {
+          "confinement": "seatbelt-v1",
+          "libraries": 28,
+          "policy_sha256": "a242775f27a9552e8489c01061385152039d021a51284d09028dcb623ef8c743",
+          "probes_passed": true,
+          "protocol": 1,
+          "qemu_sha256": "a7ace1986bb2af7e706402c3bd36b8450a463409e17a707a4c5a078cc521aba1",
+          "runtime_sha256": "d6368ef2b940e2f94ba5b6cbc96c9f2b2a0a788bcb4029d37804a958eb91dc7b",
+          "version": "0.1.0"
+        },
+        "agentbox_policy": "6016406bcdd93af77c1f7e0c2a37f83b9965b0a4ccdc96ea876e4943e03b2b6e",
+        "kernel": "cb8a2e6485cc5df375186c7ce8ff9bf4a851c37da66a79264d38d3a6683f1376",
+        "initrd": "a80edc67a2150b96c5d7ab510fcc6d970d16eac18d902a5f1c3fbf62f1bbb1f9",
+        "runtime_layer": "0d8febd03253b4b17fb992c0b949497563b300ae019c430ce55862104d268577"
+      }
+    },
+    "baseline_first": false,
+    "trace": true,
+    "mode": "none",
+    "reservation_mib": 768,
+    "resources": {
+      "reuse": "none",
+      "isolation": "microvm",
+      "sharing": "exclusive",
+      "guest_memory": "512MiB",
+      "network": "none",
+      "vcpus": 1
+    },
+    "load_before": [
+      4.80908203125,
+      4.9912109375,
+      5.5537109375
+    ],
+    "load_after": [
+      5.625,
+      5.1572265625,
+      5.60888671875
+    ]
+  },
+  "warmups": [
+    {
+      "first": "GuardedHVF",
+      "GuardedHVF": {
+        "stages_us": {
+          "BootVerify": 246,
+          "Launch": 28242,
+          "ConnectGuest": 24727,
+          "ConnectQmp": 6,
+          "Greeting": 36,
+          "Capabilities": 13478,
+          "Resume": 460,
+          "Ready": 37955,
+          "PrepareWrite": 4,
+          "Prepared": 52,
+          "ProbeWrite": 2,
+          "Probe": 43,
+          "VerifyWrite": 4,
+          "Verify": 90,
+          "Pause": 589
+        },
+        "spawn_ms": 111.48725,
+        "execute_ms": 22.335708,
+        "reclaim_ms": 6.17325,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "stages_us": {
+          "BootVerify": 94,
+          "Launch": 2684,
+          "ImageVerify": 4676,
+          "FrameworkDisk": 4658,
+          "FrameworkConfigure": 5376,
+          "FrameworkSubmit": 745,
+          "FrameworkStart": 88416,
+          "FrameworkDispatch": 20,
+          "FrameworkContinuation": 13,
+          "Ready": 126882,
+          "PrepareWrite": 6,
+          "Prepared": 45,
+          "ProbeWrite": 2,
+          "Probe": 37,
+          "VerifyWrite": 5,
+          "Verify": 85,
+          "Pause": 206
+        },
+        "spawn_ms": 139.75225,
+        "execute_ms": 21.654333,
+        "reclaim_ms": 6.01875,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "first": "VZ",
+      "VZ": {
+        "stages_us": {
+          "BootVerify": 99,
+          "Launch": 1298,
+          "ImageVerify": 5369,
+          "FrameworkDisk": 4758,
+          "FrameworkConfigure": 5392,
+          "FrameworkSubmit": 583,
+          "FrameworkStart": 88286,
+          "FrameworkDispatch": 19,
+          "FrameworkContinuation": 39,
+          "Ready": 126772,
+          "PrepareWrite": 7,
+          "Prepared": 49,
+          "ProbeWrite": 3,
+          "Probe": 50,
+          "VerifyWrite": 6,
+          "Verify": 105,
+          "Pause": 295
+        },
+        "spawn_ms": 138.622625,
+        "execute_ms": 27.299458,
+        "reclaim_ms": 4.847584,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "GuardedHVF": {
+        "stages_us": {
+          "BootVerify": 271,
+          "Launch": 30442,
+          "ConnectGuest": 20214,
+          "ConnectQmp": 7,
+          "Greeting": 51,
+          "Capabilities": 15638,
+          "Resume": 423,
+          "Ready": 39106,
+          "PrepareWrite": 4,
+          "Prepared": 62,
+          "ProbeWrite": 2,
+          "Probe": 38,
+          "VerifyWrite": 4,
+          "Verify": 128,
+          "Pause": 599
+        },
+        "spawn_ms": 113.28625,
+        "execute_ms": 23.815667,
+        "reclaim_ms": 5.942084,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "GuardedHVF",
+      "GuardedHVF": {
+        "stages_us": {
+          "BootVerify": 387,
+          "Launch": 112988,
+          "ConnectGuest": 20413,
+          "ConnectQmp": 7,
+          "Greeting": 24,
+          "Capabilities": 14664,
+          "Resume": 461,
+          "Ready": 38667,
+          "PrepareWrite": 5,
+          "Prepared": 60,
+          "ProbeWrite": 2,
+          "Probe": 46,
+          "VerifyWrite": 5,
+          "Verify": 103,
+          "Pause": 600
+        },
+        "spawn_ms": 206.292208,
+        "execute_ms": 24.59575,
+        "reclaim_ms": 6.512125,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "stages_us": {
+          "BootVerify": 98,
+          "Launch": 1362,
+          "ImageVerify": 5989,
+          "FrameworkDisk": 5147,
+          "FrameworkConfigure": 5824,
+          "FrameworkSubmit": 524,
+          "FrameworkStart": 85608,
+          "FrameworkDispatch": 19,
+          "FrameworkContinuation": 18,
+          "Ready": 123507,
+          "PrepareWrite": 5,
+          "Prepared": 46,
+          "ProbeWrite": 2,
+          "Probe": 43,
+          "VerifyWrite": 5,
+          "Verify": 92,
+          "Pause": 198
+        },
+        "spawn_ms": 136.219167,
+        "execute_ms": 21.58975,
+        "reclaim_ms": 5.577833,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "stages_us": {
+          "BootVerify": 100,
+          "Launch": 1601,
+          "ImageVerify": 5189,
+          "FrameworkDisk": 4938,
+          "FrameworkConfigure": 5586,
+          "FrameworkSubmit": 489,
+          "FrameworkStart": 87128,
+          "FrameworkDispatch": 20,
+          "FrameworkContinuation": 9,
+          "Ready": 125089,
+          "PrepareWrite": 7,
+          "Prepared": 58,
+          "ProbeWrite": 3,
+          "Probe": 40,
+          "VerifyWrite": 5,
+          "Verify": 111,
+          "Pause": 242
+        },
+        "spawn_ms": 137.368166,
+        "execute_ms": 23.030125,
+        "reclaim_ms": 6.229125,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "GuardedHVF": {
+        "stages_us": {
+          "BootVerify": 251,
+          "Launch": 28286,
+          "ConnectGuest": 20449,
+          "ConnectQmp": 7,
+          "Greeting": 31,
+          "Capabilities": 13397,
+          "Resume": 448,
+          "Ready": 39989,
+          "PrepareWrite": 3,
+          "Prepared": 59,
+          "ProbeWrite": 2,
+          "Probe": 41,
+          "VerifyWrite": 8,
+          "Verify": 158,
+          "Pause": 637
+        },
+        "spawn_ms": 109.274667,
+        "execute_ms": 23.811791,
+        "reclaim_ms": 4.761167,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "GuardedHVF",
+      "GuardedHVF": {
+        "stages_us": {
+          "BootVerify": 447,
+          "Launch": 28188,
+          "ConnectGuest": 20390,
+          "ConnectQmp": 7,
+          "Greeting": 31,
+          "Capabilities": 14341,
+          "Resume": 458,
+          "Ready": 37012,
+          "PrepareWrite": 5,
+          "Prepared": 49,
+          "ProbeWrite": 2,
+          "Probe": 42,
+          "VerifyWrite": 5,
+          "Verify": 107,
+          "Pause": 619
+        },
+        "spawn_ms": 107.015083,
+        "execute_ms": 23.522708,
+        "reclaim_ms": 5.600792,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "stages_us": {
+          "BootVerify": 96,
+          "Launch": 1245,
+          "ImageVerify": 5711,
+          "FrameworkDisk": 4789,
+          "FrameworkConfigure": 5444,
+          "FrameworkSubmit": 559,
+          "FrameworkStart": 85627,
+          "FrameworkDispatch": 18,
+          "FrameworkContinuation": 16,
+          "Ready": 123136,
+          "PrepareWrite": 6,
+          "Prepared": 49,
+          "ProbeWrite": 2,
+          "Probe": 30,
+          "VerifyWrite": 5,
+          "Verify": 88,
+          "Pause": 203
+        },
+        "spawn_ms": 135.273625,
+        "execute_ms": 22.82725,
+        "reclaim_ms": 5.314917,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "stages_us": {
+          "BootVerify": 93,
+          "Launch": 1196,
+          "ImageVerify": 5792,
+          "FrameworkDisk": 5098,
+          "FrameworkConfigure": 5844,
+          "FrameworkSubmit": 524,
+          "FrameworkStart": 87535,
+          "FrameworkDispatch": 18,
+          "FrameworkContinuation": 13,
+          "Ready": 124900,
+          "PrepareWrite": 6,
+          "Prepared": 43,
+          "ProbeWrite": 2,
+          "Probe": 31,
+          "VerifyWrite": 5,
+          "Verify": 86,
+          "Pause": 193
+        },
+        "spawn_ms": 136.74375,
+        "execute_ms": 21.764917,
+        "reclaim_ms": 5.555084,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "GuardedHVF": {
+        "stages_us": {
+          "BootVerify": 316,
+          "Launch": 28306,
+          "ConnectGuest": 20385,
+          "ConnectQmp": 9,
+          "Greeting": 23,
+          "Capabilities": 12837,
+          "Resume": 420,
+          "Ready": 37656,
+          "PrepareWrite": 4,
+          "Prepared": 73,
+          "ProbeWrite": 2,
+          "Probe": 41,
+          "VerifyWrite": 5,
+          "Verify": 155,
+          "Pause": 625
+        },
+        "spawn_ms": 106.347416,
+        "execute_ms": 21.636917,
+        "reclaim_ms": 4.981,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "GuardedHVF",
+      "GuardedHVF": {
+        "stages_us": {
+          "BootVerify": 264,
+          "Launch": 27927,
+          "ConnectGuest": 20365,
+          "ConnectQmp": 7,
+          "Greeting": 31,
+          "Capabilities": 12460,
+          "Resume": 427,
+          "Ready": 38491,
+          "PrepareWrite": 6,
+          "Prepared": 61,
+          "ProbeWrite": 2,
+          "Probe": 42,
+          "VerifyWrite": 5,
+          "Verify": 99,
+          "Pause": 600
+        },
+        "spawn_ms": 106.422834,
+        "execute_ms": 22.282916,
+        "reclaim_ms": 5.5645,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "stages_us": {
+          "BootVerify": 94,
+          "Launch": 1276,
+          "ImageVerify": 5721,
+          "FrameworkDisk": 5098,
+          "FrameworkConfigure": 5897,
+          "FrameworkSubmit": 606,
+          "FrameworkStart": 87030,
+          "FrameworkDispatch": 19,
+          "FrameworkContinuation": 16,
+          "Ready": 124458,
+          "PrepareWrite": 7,
+          "Prepared": 45,
+          "ProbeWrite": 2,
+          "Probe": 47,
+          "VerifyWrite": 6,
+          "Verify": 87,
+          "Pause": 212
+        },
+        "spawn_ms": 136.374291,
+        "execute_ms": 22.940042,
+        "reclaim_ms": 5.166667,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "audit": {
+    "VZ": {
+      "distinct_slots": 7,
+      "generations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group_changes": 6,
+      "reservations": 7,
+      "resets": 0,
+      "final_slots": 0,
+      "final_reserved_mib": 0,
+      "cpu_unknown_intervals": 21
+    },
+    "GuardedHVF": {
+      "distinct_slots": 7,
+      "generations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group_changes": 6,
+      "reservations": 7,
+      "resets": 0,
+      "final_slots": 0,
+      "final_reserved_mib": 0,
+      "cpu_unknown_intervals": 21
+    }
+  }
+}

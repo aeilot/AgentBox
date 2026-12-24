@@ -1,0 +1,382 @@
+{
+  "schema": 1,
+  "os_build": "26B131",
+  "clock_hz": 24000000,
+  "pings": 12,
+  "zero": "VZ start call",
+  "artifacts": {
+    "entry_marker": {
+      "kernel": "36b837389a2a857f3dba52dc7cdd5a6db6f068003abf97bfc15caed69798b6fd",
+      "initrd": "c0ed9e49b2a628200dc901a154f2b68a88af7d6152ed1ff6e8722b6e6d6d7d71",
+      "runtime.sqfs": "0d8febd03253b4b17fb992c0b949497563b300ae019c430ce55862104d268577",
+      "initrd_bytes": 19435104,
+      "worker": "1e4ab924a5ad4a9e21ef4d682b51f638219c1b9e7a8c34185bae54ef7edfea44"
+    },
+    "packed": {
+      "kernel": "17b162ee35213f8c523a1fb7b6cd5b3160bbd70762c765d4b1c59d1f6c34a982",
+      "initrd": "8450f4182efa2b90ae33b3389987ebbc5a52b04b38e7a8e6d4f1e439193b3d48",
+      "runtime.sqfs": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07",
+      "initrd_bytes": 7377216,
+      "worker": "1e4ab924a5ad4a9e21ef4d682b51f638219c1b9e7a8c34185bae54ef7edfea44"
+    },
+    "small": {
+      "kernel": "17b162ee35213f8c523a1fb7b6cd5b3160bbd70762c765d4b1c59d1f6c34a982",
+      "initrd": "e63d60e4425ed84244590fe5024fb361cdba455fabebcc8aeb95fbf1ab3e45f4",
+      "runtime.sqfs": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07",
+      "initrd_bytes": 351098,
+      "worker": "1e4ab924a5ad4a9e21ef4d682b51f638219c1b9e7a8c34185bae54ef7edfea44"
+    },
+    "small_no_disk": {
+      "kernel": "17b162ee35213f8c523a1fb7b6cd5b3160bbd70762c765d4b1c59d1f6c34a982",
+      "initrd": "d7d4a3a1b67ed7073ddfe2d78ba36eda994d7baad2b5c4ceea9c7e3bf1d27ef7",
+      "initrd_bytes": 351082,
+      "worker": "b9a2997f207bc34264885d91a2009aff6cef1311b115d298e0f2c7fbb66ba3b3"
+    },
+    "small_no_disk_or_console": {
+      "kernel": "17b162ee35213f8c523a1fb7b6cd5b3160bbd70762c765d4b1c59d1f6c34a982",
+      "initrd": "d7d4a3a1b67ed7073ddfe2d78ba36eda994d7baad2b5c4ceea9c7e3bf1d27ef7",
+      "initrd_bytes": 351082,
+      "worker": "54fc1a6bc499e19589680e2fe446134a9ca50593d781b8be0689cf7c75aa74a6"
+    }
+  },
+  "warmups": [
+    {
+      "small_no_disk_or_console": {
+        "start": 97.205,
+        "returned": 2.673,
+        "queue": 0.027,
+        "resume": 0.037,
+        "configure": 0.739
+      },
+      "small_no_disk": {
+        "start": 87.078,
+        "returned": 2.323,
+        "queue": 0.021,
+        "resume": 0.024,
+        "configure": 0.553,
+        "uncertainty": 0.02308,
+        "counter0": 86.74917,
+        "pid1": 107.30137,
+        "first": 109.53208
+      },
+      "small": {
+        "start": 84.865,
+        "returned": 0.348,
+        "queue": 0.019,
+        "resume": 0.025,
+        "configure": 5.239,
+        "uncertainty": 0.02298,
+        "counter0": 84.46585,
+        "pid1": 104.53627,
+        "first": 107.26892
+      },
+      "packed": {
+        "start": 88.086,
+        "returned": 0.346,
+        "queue": 0.021,
+        "resume": 0.027,
+        "configure": 5.407,
+        "uncertainty": 0.02281,
+        "counter0": 87.7239,
+        "pid1": 119.17673,
+        "first": 120.46329
+      },
+      "entry_marker": {
+        "start": 86.718,
+        "returned": 0.379,
+        "queue": 0.023,
+        "resume": 0.025,
+        "configure": 5.273,
+        "uncertainty": 0.02452,
+        "counter0": 86.3341,
+        "pid1": 119.41902,
+        "first": 122.14408,
+        "entry": 86.42356,
+        "entry_vs_callback": -0.29444,
+        "linux": 32.99546
+      }
+    }
+  ],
+  "samples": [
+    {
+      "entry_marker": {
+        "start": 85.183,
+        "returned": 0.378,
+        "queue": 0.024,
+        "resume": 0.063,
+        "configure": 5.261,
+        "uncertainty": 0.02698,
+        "counter0": 84.79935,
+        "pid1": 117.96723,
+        "first": 120.77875,
+        "entry": 84.89056,
+        "entry_vs_callback": -0.29244,
+        "linux": 33.07667
+      },
+      "packed": {
+        "start": 89.229,
+        "returned": 0.35,
+        "queue": 0.023,
+        "resume": 0.023,
+        "configure": 5.559,
+        "uncertainty": 0.02537,
+        "counter0": 88.8895,
+        "pid1": 118.349,
+        "first": 120.71967
+      },
+      "small": {
+        "start": 87.498,
+        "returned": 0.396,
+        "queue": 0.023,
+        "resume": 0.038,
+        "configure": 5.423,
+        "uncertainty": 0.023,
+        "counter0": 86.88488,
+        "pid1": 107.10558,
+        "first": 109.60333
+      },
+      "small_no_disk": {
+        "start": 90.112,
+        "returned": 3.03,
+        "queue": 0.018,
+        "resume": 0.019,
+        "configure": 0.588,
+        "uncertainty": 0.02421,
+        "counter0": 89.76908,
+        "pid1": 109.56754,
+        "first": 111.60183
+      },
+      "small_no_disk_or_console": {
+        "start": 85.923,
+        "returned": 3.021,
+        "queue": 0.019,
+        "resume": 0.035,
+        "configure": 0.541
+      }
+    },
+    {
+      "small_no_disk_or_console": {
+        "start": 91.366,
+        "returned": 2.404,
+        "queue": 0.025,
+        "resume": 0.031,
+        "configure": 0.699
+      },
+      "small_no_disk": {
+        "start": 87.744,
+        "returned": 2.454,
+        "queue": 0.023,
+        "resume": 0.026,
+        "configure": 0.583,
+        "uncertainty": 0.02233,
+        "counter0": 87.39154,
+        "pid1": 106.85342,
+        "first": 108.956
+      },
+      "small": {
+        "start": 86.934,
+        "returned": 0.399,
+        "queue": 0.02,
+        "resume": 0.023,
+        "configure": 5.162,
+        "uncertainty": 0.02327,
+        "counter0": 86.57727,
+        "pid1": 106.42952,
+        "first": 109.14863
+      },
+      "packed": {
+        "start": 88.29,
+        "returned": 0.349,
+        "queue": 0.022,
+        "resume": 0.026,
+        "configure": 5.11,
+        "uncertainty": 0.02246,
+        "counter0": 87.91829,
+        "pid1": 117.47717,
+        "first": 119.91408
+      },
+      "entry_marker": {
+        "start": 87.534,
+        "returned": 0.457,
+        "queue": 0.024,
+        "resume": 0.026,
+        "configure": 5.425,
+        "uncertainty": 0.02425,
+        "counter0": 87.13871,
+        "pid1": 120.43046,
+        "first": 123.36925,
+        "entry": 87.22071,
+        "entry_vs_callback": -0.31329,
+        "linux": 33.20975
+      }
+    },
+    {
+      "entry_marker": {
+        "start": 90.208,
+        "returned": 0.364,
+        "queue": 0.024,
+        "resume": 0.019,
+        "configure": 5.362,
+        "uncertainty": 0.0244,
+        "counter0": 89.86031,
+        "pid1": 123.63673,
+        "first": 124.65708,
+        "entry": 89.93727,
+        "entry_vs_callback": -0.27073,
+        "linux": 33.69946
+      },
+      "packed": {
+        "start": 87.505,
+        "returned": 0.347,
+        "queue": 0.022,
+        "resume": 0.025,
+        "configure": 5.326,
+        "uncertainty": 0.02396,
+        "counter0": 87.12679,
+        "pid1": 117.84483,
+        "first": 119.23808
+      },
+      "small": {
+        "start": 86.891,
+        "returned": 0.525,
+        "queue": 0.03,
+        "resume": 0.027,
+        "configure": 5.51,
+        "uncertainty": 0.02556,
+        "counter0": 86.51519,
+        "pid1": 107.90994,
+        "first": 109.75392
+      },
+      "small_no_disk": {
+        "start": 85.253,
+        "returned": 2.408,
+        "queue": 0.02,
+        "resume": 0.022,
+        "configure": 0.565,
+        "uncertainty": 0.024,
+        "counter0": 84.87267,
+        "pid1": 105.53783,
+        "first": 108.42258
+      },
+      "small_no_disk_or_console": {
+        "start": 85.748,
+        "returned": 2.53,
+        "queue": 0.031,
+        "resume": 0.026,
+        "configure": 0.594
+      }
+    },
+    {
+      "small_no_disk_or_console": {
+        "start": 92.264,
+        "returned": 2.433,
+        "queue": 0.02,
+        "resume": 0.029,
+        "configure": 0.597
+      },
+      "small_no_disk": {
+        "start": 87.305,
+        "returned": 2.49,
+        "queue": 0.023,
+        "resume": 0.022,
+        "configure": 0.623,
+        "uncertainty": 0.02425,
+        "counter0": 86.94088,
+        "pid1": 106.96092,
+        "first": 109.63404
+      },
+      "small": {
+        "start": 95.101,
+        "returned": 0.37,
+        "queue": 0.022,
+        "resume": 0.023,
+        "configure": 5.426,
+        "uncertainty": 0.02494,
+        "counter0": 94.73202,
+        "pid1": 115.31819,
+        "first": 118.06296
+      },
+      "packed": {
+        "start": 86.099,
+        "returned": 0.397,
+        "queue": 0.025,
+        "resume": 0.023,
+        "configure": 5.503,
+        "uncertainty": 0.0246,
+        "counter0": 85.73298,
+        "pid1": 117.63981,
+        "first": 119.87958
+      },
+      "entry_marker": {
+        "start": 91.211,
+        "returned": 0.36,
+        "queue": 0.022,
+        "resume": 0.034,
+        "configure": 5.533,
+        "uncertainty": 0.0235,
+        "counter0": 90.73229,
+        "pid1": 124.09667,
+        "first": 126.81954,
+        "entry": 90.83375,
+        "entry_vs_callback": -0.37725,
+        "linux": 33.26292
+      }
+    },
+    {
+      "entry_marker": {
+        "start": 89.27,
+        "returned": 0.37,
+        "queue": 0.021,
+        "resume": 0.027,
+        "configure": 5.444,
+        "uncertainty": 0.02433,
+        "counter0": 88.90008,
+        "pid1": 122.15142,
+        "first": 124.82533,
+        "entry": 88.97912,
+        "entry_vs_callback": -0.29088,
+        "linux": 33.17229
+      },
+      "packed": {
+        "start": 85.895,
+        "returned": 0.347,
+        "queue": 0.023,
+        "resume": 0.022,
+        "configure": 5.303,
+        "uncertainty": 0.02419,
+        "counter0": 85.53431,
+        "pid1": 116.94215,
+        "first": 119.54117
+      },
+      "small": {
+        "start": 87.93,
+        "returned": 0.36,
+        "queue": 0.023,
+        "resume": 0.049,
+        "configure": 5.395,
+        "uncertainty": 0.02331,
+        "counter0": 87.59427,
+        "pid1": 109.34552,
+        "first": 111.77108
+      },
+      "small_no_disk": {
+        "start": 87.123,
+        "returned": 2.423,
+        "queue": 0.018,
+        "resume": 0.029,
+        "configure": 0.548,
+        "uncertainty": 0.02442,
+        "counter0": 86.76396,
+        "pid1": 107.03725,
+        "first": 109.79742
+      },
+      "small_no_disk_or_console": {
+        "start": 85.979,
+        "returned": 2.465,
+        "queue": 0.02,
+        "resume": 0.033,
+        "configure": 0.571
+      }
+    }
+  ]
+}

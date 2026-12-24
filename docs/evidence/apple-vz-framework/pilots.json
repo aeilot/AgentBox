@@ -1,0 +1,1166 @@
+{
+  "units": "ms",
+  "worker_variants": {
+    "warmups": [
+      {
+        "sync_dispatch": {
+          "spawn": 140.355,
+          "cmd": 24.443,
+          "reclaim": 5.73,
+          "total": 170.528
+        },
+        "default_platform": {
+          "spawn": 134.608,
+          "cmd": 23.554,
+          "reclaim": 5.197,
+          "total": 163.359
+        },
+        "control": {
+          "spawn": 132.216,
+          "cmd": 22.181,
+          "reclaim": 5.347,
+          "total": 159.744
+        },
+        "activity": {
+          "spawn": 136.125,
+          "cmd": 22.437,
+          "reclaim": 4.859,
+          "total": 163.421
+        }
+      }
+    ],
+    "samples": [
+      {
+        "activity": {
+          "spawn": 135.959,
+          "cmd": 22.259,
+          "reclaim": 6.362,
+          "total": 164.58
+        },
+        "control": {
+          "spawn": 133.384,
+          "cmd": 21.976,
+          "reclaim": 4.83,
+          "total": 160.19
+        },
+        "default_platform": {
+          "spawn": 138.332,
+          "cmd": 21.099,
+          "reclaim": 4.165,
+          "total": 163.596
+        },
+        "sync_dispatch": {
+          "spawn": 139.593,
+          "cmd": 21.576,
+          "reclaim": 5.207,
+          "total": 166.376
+        }
+      },
+      {
+        "sync_dispatch": {
+          "spawn": 132.358,
+          "cmd": 22.16,
+          "reclaim": 5.186,
+          "total": 159.705
+        },
+        "default_platform": {
+          "spawn": 133.179,
+          "cmd": 23.047,
+          "reclaim": 5.294,
+          "total": 161.519
+        },
+        "control": {
+          "spawn": 135.753,
+          "cmd": 22.519,
+          "reclaim": 5.409,
+          "total": 163.68
+        },
+        "activity": {
+          "spawn": 136.452,
+          "cmd": 22.354,
+          "reclaim": 5.326,
+          "total": 164.132
+        }
+      },
+      {
+        "activity": {
+          "spawn": 138.063,
+          "cmd": 21.603,
+          "reclaim": 5.227,
+          "total": 164.892
+        },
+        "control": {
+          "spawn": 137.577,
+          "cmd": 21.374,
+          "reclaim": 5.354,
+          "total": 164.305
+        },
+        "default_platform": {
+          "spawn": 137.862,
+          "cmd": 21.67,
+          "reclaim": 5.435,
+          "total": 164.967
+        },
+        "sync_dispatch": {
+          "spawn": 136.578,
+          "cmd": 23.135,
+          "reclaim": 5.579,
+          "total": 165.292
+        }
+      },
+      {
+        "sync_dispatch": {
+          "spawn": 137.545,
+          "cmd": 22.436,
+          "reclaim": 5.063,
+          "total": 165.043
+        },
+        "default_platform": {
+          "spawn": 137.053,
+          "cmd": 22.354,
+          "reclaim": 5.254,
+          "total": 164.661
+        },
+        "control": {
+          "spawn": 132.951,
+          "cmd": 22.532,
+          "reclaim": 5.127,
+          "total": 160.61
+        },
+        "activity": {
+          "spawn": 133.651,
+          "cmd": 21.415,
+          "reclaim": 5.355,
+          "total": 160.42
+        }
+      },
+      {
+        "activity": {
+          "spawn": 133.789,
+          "cmd": 23.655,
+          "reclaim": 5.22,
+          "total": 162.664
+        },
+        "control": {
+          "spawn": 134.701,
+          "cmd": 21.999,
+          "reclaim": 5.357,
+          "total": 162.057
+        },
+        "default_platform": {
+          "spawn": 127.551,
+          "cmd": 21.276,
+          "reclaim": 4.521,
+          "total": 153.348
+        },
+        "sync_dispatch": {
+          "spawn": 139.664,
+          "cmd": 21.65,
+          "reclaim": 4.933,
+          "total": 166.247
+        }
+      },
+      {
+        "sync_dispatch": {
+          "spawn": 142.676,
+          "cmd": 21.325,
+          "reclaim": 5.468,
+          "total": 169.47
+        },
+        "default_platform": {
+          "spawn": 133.146,
+          "cmd": 22.017,
+          "reclaim": 5.146,
+          "total": 160.309
+        },
+        "control": {
+          "spawn": 136.306,
+          "cmd": 21.716,
+          "reclaim": 5.102,
+          "total": 163.125
+        },
+        "activity": {
+          "spawn": 134.788,
+          "cmd": 21.418,
+          "reclaim": 5.588,
+          "total": 161.793
+        }
+      },
+      {
+        "activity": {
+          "spawn": 135.072,
+          "cmd": 21.994,
+          "reclaim": 5.123,
+          "total": 162.188
+        },
+        "control": {
+          "spawn": 138.464,
+          "cmd": 21.925,
+          "reclaim": 5.273,
+          "total": 165.662
+        },
+        "default_platform": {
+          "spawn": 139.551,
+          "cmd": 22.35,
+          "reclaim": 4.321,
+          "total": 166.221
+        },
+        "sync_dispatch": {
+          "spawn": 134.404,
+          "cmd": 21.896,
+          "reclaim": 5.337,
+          "total": 161.637
+        }
+      },
+      {
+        "sync_dispatch": {
+          "spawn": 136.675,
+          "cmd": 22.113,
+          "reclaim": 4.36,
+          "total": 163.148
+        },
+        "default_platform": {
+          "spawn": 136.22,
+          "cmd": 21.787,
+          "reclaim": 4.298,
+          "total": 162.305
+        },
+        "control": {
+          "spawn": 138.225,
+          "cmd": 22.208,
+          "reclaim": 5.688,
+          "total": 166.121
+        },
+        "activity": {
+          "spawn": 136.908,
+          "cmd": 21.703,
+          "reclaim": 5.386,
+          "total": 163.997
+        }
+      }
+    ]
+  },
+  "start_sequences": {
+    "restart": [
+      [
+        103.435,
+        88.376,
+        83.518,
+        86.538
+      ],
+      [
+        85.859,
+        85.526,
+        85.247,
+        82.186
+      ]
+    ],
+    "recreate": [
+      [
+        89.559,
+        84.243,
+        81.884,
+        78.168
+      ],
+      [
+        91.042,
+        78.688,
+        81.126,
+        84.75
+      ]
+    ]
+  },
+  "layout": {
+    "warmups": [
+      {
+        "fast_1": {
+          "spawn": 135.971,
+          "cmd": 20.781,
+          "reclaim": 5.211,
+          "total": 161.964,
+          "Launch": 1.346,
+          "ImageVerify": 7.38,
+          "FrameworkConfigure": 6.601,
+          "FrameworkStart": 85.888,
+          "remaining_ready": 29.317
+        },
+        "fast_all": {
+          "spawn": 134.848,
+          "cmd": 20.871,
+          "reclaim": 5.37,
+          "total": 161.089,
+          "Launch": 1.37,
+          "ImageVerify": 9.576,
+          "FrameworkConfigure": 5.58,
+          "FrameworkStart": 86.319,
+          "remaining_ready": 27.031
+        },
+        "prefix_2MiB": {
+          "spawn": 128.913,
+          "cmd": 20.824,
+          "reclaim": 5.304,
+          "total": 155.041,
+          "Launch": 1.34,
+          "ImageVerify": 5.66,
+          "FrameworkConfigure": 5.247,
+          "FrameworkStart": 82.306,
+          "remaining_ready": 29.427
+        },
+        "prefix_250": {
+          "spawn": 130.827,
+          "cmd": 20.756,
+          "reclaim": 5.187,
+          "total": 156.77,
+          "Launch": 1.116,
+          "ImageVerify": 7.245,
+          "FrameworkConfigure": 5.335,
+          "FrameworkStart": 83.897,
+          "remaining_ready": 28.371
+        },
+        "prefix_32": {
+          "spawn": 128.982,
+          "cmd": 20.515,
+          "reclaim": 5.451,
+          "total": 154.947,
+          "Launch": 1.173,
+          "ImageVerify": 7.097,
+          "FrameworkConfigure": 5.245,
+          "FrameworkStart": 83.77,
+          "remaining_ready": 26.977
+        },
+        "fast_prefix": {
+          "spawn": 131.547,
+          "cmd": 20.667,
+          "reclaim": 5.207,
+          "total": 157.421,
+          "Launch": 1.409,
+          "ImageVerify": 7.802,
+          "FrameworkConfigure": 5.435,
+          "FrameworkStart": 83.707,
+          "remaining_ready": 28.529
+        },
+        "trimmed": {
+          "spawn": 133.047,
+          "cmd": 21.001,
+          "reclaim": 5.223,
+          "total": 159.271,
+          "Launch": 1.365,
+          "ImageVerify": 5.174,
+          "FrameworkConfigure": 5.554,
+          "FrameworkStart": 86.046,
+          "remaining_ready": 30.084
+        },
+        "control": {
+          "spawn": 131.039,
+          "cmd": 21.108,
+          "reclaim": 5.288,
+          "total": 157.436,
+          "Launch": 1.09,
+          "ImageVerify": 6.405,
+          "FrameworkConfigure": 5.299,
+          "FrameworkStart": 82.899,
+          "remaining_ready": 30.639
+        }
+      }
+    ],
+    "samples": [
+      {
+        "control": {
+          "spawn": 135.219,
+          "cmd": 22.388,
+          "reclaim": 5.204,
+          "total": 162.81,
+          "Launch": 1.43,
+          "ImageVerify": 6.147,
+          "FrameworkConfigure": 5.594,
+          "FrameworkStart": 85.293,
+          "remaining_ready": 31.902
+        },
+        "trimmed": {
+          "spawn": 128.825,
+          "cmd": 20.353,
+          "reclaim": 5.547,
+          "total": 154.725,
+          "Launch": 1.247,
+          "ImageVerify": 5.58,
+          "FrameworkConfigure": 5.492,
+          "FrameworkStart": 83.831,
+          "remaining_ready": 27.93
+        },
+        "fast_prefix": {
+          "spawn": 133.209,
+          "cmd": 21.837,
+          "reclaim": 5.629,
+          "total": 160.675,
+          "Launch": 1.174,
+          "ImageVerify": 8.365,
+          "FrameworkConfigure": 5.508,
+          "FrameworkStart": 84.741,
+          "remaining_ready": 28.442
+        },
+        "prefix_32": {
+          "spawn": 133.23,
+          "cmd": 20.848,
+          "reclaim": 5.215,
+          "total": 159.293,
+          "Launch": 1.246,
+          "ImageVerify": 7.1,
+          "FrameworkConfigure": 5.479,
+          "FrameworkStart": 85.066,
+          "remaining_ready": 29.398
+        },
+        "prefix_250": {
+          "spawn": 135.561,
+          "cmd": 21.15,
+          "reclaim": 5.392,
+          "total": 162.103,
+          "Launch": 1.334,
+          "ImageVerify": 6.972,
+          "FrameworkConfigure": 5.459,
+          "FrameworkStart": 88.448,
+          "remaining_ready": 28.328
+        },
+        "prefix_2MiB": {
+          "spawn": 131.593,
+          "cmd": 20.643,
+          "reclaim": 5.254,
+          "total": 157.49,
+          "Launch": 1.258,
+          "ImageVerify": 5.869,
+          "FrameworkConfigure": 5.303,
+          "FrameworkStart": 85.088,
+          "remaining_ready": 29.241
+        },
+        "fast_all": {
+          "spawn": 136.17,
+          "cmd": 20.627,
+          "reclaim": 5.479,
+          "total": 162.275,
+          "Launch": 1.44,
+          "ImageVerify": 9.728,
+          "FrameworkConfigure": 5.438,
+          "FrameworkStart": 86.588,
+          "remaining_ready": 27.537
+        },
+        "fast_1": {
+          "spawn": 132.523,
+          "cmd": 20.738,
+          "reclaim": 4.057,
+          "total": 157.317,
+          "Launch": 1.265,
+          "ImageVerify": 6.383,
+          "FrameworkConfigure": 5.38,
+          "FrameworkStart": 85.203,
+          "remaining_ready": 29.503
+        }
+      },
+      {
+        "fast_1": {
+          "spawn": 134.415,
+          "cmd": 21.796,
+          "reclaim": 4.607,
+          "total": 160.818,
+          "Launch": 1.325,
+          "ImageVerify": 6.292,
+          "FrameworkConfigure": 5.327,
+          "FrameworkStart": 84.866,
+          "remaining_ready": 29.425
+        },
+        "fast_all": {
+          "spawn": 133.302,
+          "cmd": 20.429,
+          "reclaim": 5.747,
+          "total": 159.477,
+          "Launch": 1.573,
+          "ImageVerify": 9.597,
+          "FrameworkConfigure": 5.421,
+          "FrameworkStart": 84.425,
+          "remaining_ready": 27.58
+        },
+        "prefix_2MiB": {
+          "spawn": 130.904,
+          "cmd": 21.285,
+          "reclaim": 5.44,
+          "total": 157.63,
+          "Launch": 1.103,
+          "ImageVerify": 6.074,
+          "FrameworkConfigure": 5.282,
+          "FrameworkStart": 83.769,
+          "remaining_ready": 29.527
+        },
+        "prefix_250": {
+          "spawn": 131.559,
+          "cmd": 20.664,
+          "reclaim": 4.447,
+          "total": 156.67,
+          "Launch": 1.456,
+          "ImageVerify": 7.026,
+          "FrameworkConfigure": 5.378,
+          "FrameworkStart": 83.323,
+          "remaining_ready": 29.43
+        },
+        "prefix_32": {
+          "spawn": 131.946,
+          "cmd": 20.786,
+          "reclaim": 4.513,
+          "total": 157.244,
+          "Launch": 1.362,
+          "ImageVerify": 6.649,
+          "FrameworkConfigure": 5.357,
+          "FrameworkStart": 84.421,
+          "remaining_ready": 29.412
+        },
+        "fast_prefix": {
+          "spawn": 133.058,
+          "cmd": 20.831,
+          "reclaim": 4.781,
+          "total": 158.669,
+          "Launch": 1.405,
+          "ImageVerify": 7.496,
+          "FrameworkConfigure": 5.307,
+          "FrameworkStart": 85.591,
+          "remaining_ready": 28.405
+        },
+        "trimmed": {
+          "spawn": 134.279,
+          "cmd": 20.242,
+          "reclaim": 5.761,
+          "total": 160.282,
+          "Launch": 1.194,
+          "ImageVerify": 5.522,
+          "FrameworkConfigure": 5.277,
+          "FrameworkStart": 87.146,
+          "remaining_ready": 30.478
+        },
+        "control": {
+          "spawn": 130.833,
+          "cmd": 20.718,
+          "reclaim": 5.36,
+          "total": 156.911,
+          "Launch": 1.386,
+          "ImageVerify": 5.443,
+          "FrameworkConfigure": 5.321,
+          "FrameworkStart": 82.584,
+          "remaining_ready": 30.968
+        }
+      },
+      {
+        "control": {
+          "spawn": 131.22,
+          "cmd": 20.386,
+          "reclaim": 5.281,
+          "total": 156.887,
+          "Launch": 1.297,
+          "ImageVerify": 5.654,
+          "FrameworkConfigure": 5.697,
+          "FrameworkStart": 82.798,
+          "remaining_ready": 30.9
+        },
+        "trimmed": {
+          "spawn": 129.47,
+          "cmd": 21.247,
+          "reclaim": 5.406,
+          "total": 156.123,
+          "Launch": 1.285,
+          "ImageVerify": 5.639,
+          "FrameworkConfigure": 5.409,
+          "FrameworkStart": 82.912,
+          "remaining_ready": 29.276
+        },
+        "fast_prefix": {
+          "spawn": 132.925,
+          "cmd": 20.703,
+          "reclaim": 4.718,
+          "total": 158.346,
+          "Launch": 1.389,
+          "ImageVerify": 7.722,
+          "FrameworkConfigure": 5.464,
+          "FrameworkStart": 84.305,
+          "remaining_ready": 29.198
+        },
+        "prefix_32": {
+          "spawn": 132.874,
+          "cmd": 20.658,
+          "reclaim": 5.463,
+          "total": 158.996,
+          "Launch": 1.182,
+          "ImageVerify": 6.886,
+          "FrameworkConfigure": 5.286,
+          "FrameworkStart": 85.498,
+          "remaining_ready": 29.175
+        },
+        "prefix_250": {
+          "spawn": 131.731,
+          "cmd": 21.32,
+          "reclaim": 4.699,
+          "total": 157.75,
+          "Launch": 1.268,
+          "ImageVerify": 7.349,
+          "FrameworkConfigure": 5.444,
+          "FrameworkStart": 83.57,
+          "remaining_ready": 29.333
+        },
+        "prefix_2MiB": {
+          "spawn": 130.44,
+          "cmd": 20.732,
+          "reclaim": 4.387,
+          "total": 155.559,
+          "Launch": 1.232,
+          "ImageVerify": 5.936,
+          "FrameworkConfigure": 5.428,
+          "FrameworkStart": 83.699,
+          "remaining_ready": 29.343
+        },
+        "fast_all": {
+          "spawn": 133.374,
+          "cmd": 21.069,
+          "reclaim": 4.455,
+          "total": 158.897,
+          "Launch": 1.379,
+          "ImageVerify": 9.596,
+          "FrameworkConfigure": 5.47,
+          "FrameworkStart": 84.63,
+          "remaining_ready": 27.431
+        },
+        "fast_1": {
+          "spawn": 131.843,
+          "cmd": 21.037,
+          "reclaim": 5.439,
+          "total": 158.319,
+          "Launch": 1.229,
+          "ImageVerify": 6.362,
+          "FrameworkConfigure": 5.382,
+          "FrameworkStart": 83.687,
+          "remaining_ready": 30.439
+        }
+      },
+      {
+        "fast_1": {
+          "spawn": 133.153,
+          "cmd": 20.29,
+          "reclaim": 5.561,
+          "total": 159.004,
+          "Launch": 1.374,
+          "ImageVerify": 6.582,
+          "FrameworkConfigure": 5.419,
+          "FrameworkStart": 84.665,
+          "remaining_ready": 30.303
+        },
+        "fast_all": {
+          "spawn": 134.55,
+          "cmd": 20.594,
+          "reclaim": 5.342,
+          "total": 160.485,
+          "Launch": 1.607,
+          "ImageVerify": 9.567,
+          "FrameworkConfigure": 5.483,
+          "FrameworkStart": 84.787,
+          "remaining_ready": 28.281
+        },
+        "prefix_2MiB": {
+          "spawn": 129.531,
+          "cmd": 20.625,
+          "reclaim": 5.403,
+          "total": 155.559,
+          "Launch": 1.387,
+          "ImageVerify": 5.845,
+          "FrameworkConfigure": 5.453,
+          "FrameworkStart": 82.626,
+          "remaining_ready": 29.282
+        },
+        "prefix_250": {
+          "spawn": 130.922,
+          "cmd": 20.53,
+          "reclaim": 5.458,
+          "total": 156.91,
+          "Launch": 1.238,
+          "ImageVerify": 7.301,
+          "FrameworkConfigure": 5.39,
+          "FrameworkStart": 83.752,
+          "remaining_ready": 28.362
+        },
+        "prefix_32": {
+          "spawn": 130.314,
+          "cmd": 20.62,
+          "reclaim": 5.571,
+          "total": 156.505,
+          "Launch": 1.202,
+          "ImageVerify": 6.757,
+          "FrameworkConfigure": 5.321,
+          "FrameworkStart": 82.877,
+          "remaining_ready": 29.436
+        },
+        "fast_prefix": {
+          "spawn": 132.546,
+          "cmd": 20.662,
+          "reclaim": 5.279,
+          "total": 158.487,
+          "Launch": 1.146,
+          "ImageVerify": 7.93,
+          "FrameworkConfigure": 5.418,
+          "FrameworkStart": 84.966,
+          "remaining_ready": 28.235
+        },
+        "trimmed": {
+          "spawn": 131.909,
+          "cmd": 20.633,
+          "reclaim": 5.728,
+          "total": 158.271,
+          "Launch": 1.092,
+          "ImageVerify": 5.726,
+          "FrameworkConfigure": 5.287,
+          "FrameworkStart": 85.54,
+          "remaining_ready": 29.353
+        },
+        "control": {
+          "spawn": 132.042,
+          "cmd": 21.721,
+          "reclaim": 5.443,
+          "total": 159.206,
+          "Launch": 1.279,
+          "ImageVerify": 5.829,
+          "FrameworkConfigure": 5.397,
+          "FrameworkStart": 83.698,
+          "remaining_ready": 31.068
+        }
+      }
+    ],
+    "bytes": {
+      "control": 7371018,
+      "trimmed": 7371018,
+      "fast_prefix": 11271637,
+      "prefix_32": 9780221,
+      "prefix_250": 10385943,
+      "prefix_2MiB": 8259394,
+      "fast_all": 17149495,
+      "fast_1": 9207077
+    }
+  },
+  "kernel_size": [
+    {
+      "warmups": [
+        {
+          "trimmed_with_network_cuts": {
+            "spawn": 135.017,
+            "cmd": 20.299,
+            "reclaim": 4.892,
+            "total": 160.207,
+            "Launch": 1.383,
+            "ImageVerify": 5.374,
+            "FrameworkConfigure": 5.367,
+            "FrameworkStart": 87.132,
+            "remaining_ready": 30.474
+          },
+          "control": {
+            "spawn": 134.684,
+            "cmd": 21.196,
+            "reclaim": 5.615,
+            "total": 161.495,
+            "Launch": 1.225,
+            "ImageVerify": 6.124,
+            "FrameworkConfigure": 5.61,
+            "FrameworkStart": 85.982,
+            "remaining_ready": 30.444
+          },
+          "size": {
+            "spawn": 135.603,
+            "cmd": 21.396,
+            "reclaim": 4.693,
+            "total": 161.691,
+            "Launch": 1.181,
+            "ImageVerify": 5.379,
+            "FrameworkConfigure": 5.388,
+            "FrameworkStart": 85.355,
+            "remaining_ready": 32.993
+          }
+        }
+      ],
+      "samples": [
+        {
+          "size": {
+            "spawn": 136.275,
+            "cmd": 22.336,
+            "reclaim": 4.63,
+            "total": 163.241,
+            "Launch": 1.126,
+            "ImageVerify": 5.918,
+            "FrameworkConfigure": 6.321,
+            "FrameworkStart": 84.659,
+            "remaining_ready": 33.164
+          },
+          "control": {
+            "spawn": 136.507,
+            "cmd": 21.034,
+            "reclaim": 5.52,
+            "total": 163.06,
+            "Launch": 1.225,
+            "ImageVerify": 5.782,
+            "FrameworkConfigure": 5.57,
+            "FrameworkStart": 87.541,
+            "remaining_ready": 31.257
+          },
+          "trimmed_with_network_cuts": {
+            "spawn": 130.605,
+            "cmd": 20.814,
+            "reclaim": 5.352,
+            "total": 156.771,
+            "Launch": 1.294,
+            "ImageVerify": 5.249,
+            "FrameworkConfigure": 5.335,
+            "FrameworkStart": 83.928,
+            "remaining_ready": 29.73
+          }
+        },
+        {
+          "trimmed_with_network_cuts": {
+            "spawn": 130.984,
+            "cmd": 20.568,
+            "reclaim": 5.532,
+            "total": 157.084,
+            "Launch": 1.346,
+            "ImageVerify": 5.728,
+            "FrameworkConfigure": 5.291,
+            "FrameworkStart": 83.606,
+            "remaining_ready": 30.249
+          },
+          "control": {
+            "spawn": 133.747,
+            "cmd": 20.824,
+            "reclaim": 5.407,
+            "total": 159.979,
+            "Launch": 1.314,
+            "ImageVerify": 6.626,
+            "FrameworkConfigure": 5.72,
+            "FrameworkStart": 84.758,
+            "remaining_ready": 28.912
+          },
+          "size": {
+            "spawn": 134.816,
+            "cmd": 21.776,
+            "reclaim": 4.416,
+            "total": 161.008,
+            "Launch": 1.332,
+            "ImageVerify": 6.029,
+            "FrameworkConfigure": 5.414,
+            "FrameworkStart": 84.129,
+            "remaining_ready": 32.917
+          }
+        },
+        {
+          "size": {
+            "spawn": 138.646,
+            "cmd": 22.326,
+            "reclaim": 5.594,
+            "total": 166.566,
+            "Launch": 1.252,
+            "ImageVerify": 5.655,
+            "FrameworkConfigure": 5.642,
+            "FrameworkStart": 87.824,
+            "remaining_ready": 33.122
+          },
+          "control": {
+            "spawn": 133.263,
+            "cmd": 21.035,
+            "reclaim": 5.51,
+            "total": 159.808,
+            "Launch": 1.338,
+            "ImageVerify": 5.958,
+            "FrameworkConfigure": 5.656,
+            "FrameworkStart": 84.134,
+            "remaining_ready": 31.017
+          },
+          "trimmed_with_network_cuts": {
+            "spawn": 132.261,
+            "cmd": 20.932,
+            "reclaim": 5.193,
+            "total": 158.386,
+            "Launch": 1.213,
+            "ImageVerify": 5.557,
+            "FrameworkConfigure": 5.374,
+            "FrameworkStart": 85.001,
+            "remaining_ready": 30.167
+          }
+        },
+        {
+          "trimmed_with_network_cuts": {
+            "spawn": 131.643,
+            "cmd": 20.69,
+            "reclaim": 5.599,
+            "total": 157.932,
+            "Launch": 1.124,
+            "ImageVerify": 5.496,
+            "FrameworkConfigure": 5.376,
+            "FrameworkStart": 85.599,
+            "remaining_ready": 29.227
+          },
+          "control": {
+            "spawn": 133.479,
+            "cmd": 22.437,
+            "reclaim": 5.647,
+            "total": 161.564,
+            "Launch": 1.283,
+            "ImageVerify": 5.953,
+            "FrameworkConfigure": 5.425,
+            "FrameworkStart": 84.453,
+            "remaining_ready": 31.44
+          },
+          "size": {
+            "spawn": 138.771,
+            "cmd": 22.339,
+            "reclaim": 6.172,
+            "total": 167.283,
+            "Launch": 1.185,
+            "ImageVerify": 5.685,
+            "FrameworkConfigure": 5.442,
+            "FrameworkStart": 88.317,
+            "remaining_ready": 33.005
+          }
+        },
+        {
+          "size": {
+            "spawn": 138.208,
+            "cmd": 25.409,
+            "reclaim": 5.561,
+            "total": 169.178,
+            "Launch": 1.154,
+            "ImageVerify": 6.188,
+            "FrameworkConfigure": 5.609,
+            "FrameworkStart": 85.889,
+            "remaining_ready": 34.529
+          },
+          "control": {
+            "spawn": 133.086,
+            "cmd": 21.118,
+            "reclaim": 5.321,
+            "total": 159.526,
+            "Launch": 1.224,
+            "ImageVerify": 5.657,
+            "FrameworkConfigure": 5.734,
+            "FrameworkStart": 85.668,
+            "remaining_ready": 29.992
+          },
+          "trimmed_with_network_cuts": {
+            "spawn": 136.994,
+            "cmd": 21.165,
+            "reclaim": 5.495,
+            "total": 163.654,
+            "Launch": 1.398,
+            "ImageVerify": 5.243,
+            "FrameworkConfigure": 5.611,
+            "FrameworkStart": 89.315,
+            "remaining_ready": 30.738
+          }
+        },
+        {
+          "trimmed_with_network_cuts": {
+            "spawn": 132.021,
+            "cmd": 20.825,
+            "reclaim": 5.564,
+            "total": 158.41,
+            "Launch": 1.064,
+            "ImageVerify": 5.606,
+            "FrameworkConfigure": 5.287,
+            "FrameworkStart": 85.654,
+            "remaining_ready": 29.601
+          },
+          "control": {
+            "spawn": 131.983,
+            "cmd": 21.007,
+            "reclaim": 5.37,
+            "total": 158.36,
+            "Launch": 1.31,
+            "ImageVerify": 5.553,
+            "FrameworkConfigure": 5.544,
+            "FrameworkStart": 83.298,
+            "remaining_ready": 31.199
+          },
+          "size": {
+            "spawn": 135.9,
+            "cmd": 22.526,
+            "reclaim": 5.373,
+            "total": 163.799,
+            "Launch": 1.242,
+            "ImageVerify": 5.323,
+            "FrameworkConfigure": 5.322,
+            "FrameworkStart": 85.663,
+            "remaining_ready": 32.974
+          }
+        }
+      ]
+    },
+    {
+      "warmups": [
+        {
+          "size": {
+            "spawn": 144.014,
+            "cmd": 21.944,
+            "reclaim": 4.371,
+            "total": 170.329,
+            "Launch": 1.224,
+            "ImageVerify": 5.565,
+            "FrameworkConfigure": 5.848,
+            "FrameworkStart": 93.161,
+            "remaining_ready": 33.134
+          },
+          "control": {
+            "spawn": 138.149,
+            "cmd": 21.287,
+            "reclaim": 5.728,
+            "total": 165.163,
+            "Launch": 1.216,
+            "ImageVerify": 5.715,
+            "FrameworkConfigure": 5.57,
+            "FrameworkStart": 88.647,
+            "remaining_ready": 31.024
+          }
+        }
+      ],
+      "samples": [
+        {
+          "control": {
+            "spawn": 132.997,
+            "cmd": 21.116,
+            "reclaim": 5.619,
+            "total": 159.732,
+            "Launch": 1.051,
+            "ImageVerify": 6.269,
+            "FrameworkConfigure": 5.556,
+            "FrameworkStart": 85.314,
+            "remaining_ready": 29.818
+          },
+          "size": {
+            "spawn": 133.117,
+            "cmd": 21.867,
+            "reclaim": 5.571,
+            "total": 160.554,
+            "Launch": 1.18,
+            "ImageVerify": 5.977,
+            "FrameworkConfigure": 5.481,
+            "FrameworkStart": 83.237,
+            "remaining_ready": 32.041
+          }
+        },
+        {
+          "size": {
+            "spawn": 133.623,
+            "cmd": 21.234,
+            "reclaim": 5.417,
+            "total": 160.274,
+            "Launch": 1.43,
+            "ImageVerify": 5.137,
+            "FrameworkConfigure": 5.342,
+            "FrameworkStart": 84.722,
+            "remaining_ready": 31.843
+          },
+          "control": {
+            "spawn": 135.48,
+            "cmd": 20.334,
+            "reclaim": 5.21,
+            "total": 161.024,
+            "Launch": 1.182,
+            "ImageVerify": 5.903,
+            "FrameworkConfigure": 5.535,
+            "FrameworkStart": 86.587,
+            "remaining_ready": 30.834
+          }
+        },
+        {
+          "control": {
+            "spawn": 137.064,
+            "cmd": 20.413,
+            "reclaim": 5.798,
+            "total": 163.275,
+            "Launch": 1.143,
+            "ImageVerify": 6.218,
+            "FrameworkConfigure": 5.499,
+            "FrameworkStart": 88.186,
+            "remaining_ready": 31.193
+          },
+          "size": {
+            "spawn": 134.126,
+            "cmd": 21.457,
+            "reclaim": 5.321,
+            "total": 160.903,
+            "Launch": 1.474,
+            "ImageVerify": 5.987,
+            "FrameworkConfigure": 5.464,
+            "FrameworkStart": 83.362,
+            "remaining_ready": 32.63
+          }
+        },
+        {
+          "size": {
+            "spawn": 134.328,
+            "cmd": 21.782,
+            "reclaim": 5.174,
+            "total": 161.284,
+            "Launch": 1.285,
+            "ImageVerify": 5.381,
+            "FrameworkConfigure": 6.591,
+            "FrameworkStart": 83.594,
+            "remaining_ready": 32.818
+          },
+          "control": {
+            "spawn": 135.594,
+            "cmd": 20.517,
+            "reclaim": 5.472,
+            "total": 161.583,
+            "Launch": 1.28,
+            "ImageVerify": 6.38,
+            "FrameworkConfigure": 5.817,
+            "FrameworkStart": 84.567,
+            "remaining_ready": 32.951
+          }
+        },
+        {
+          "control": {
+            "spawn": 138.422,
+            "cmd": 20.166,
+            "reclaim": 5.353,
+            "total": 163.941,
+            "Launch": 1.27,
+            "ImageVerify": 6.095,
+            "FrameworkConfigure": 5.616,
+            "FrameworkStart": 87.828,
+            "remaining_ready": 32.883
+          },
+          "size": {
+            "spawn": 132.414,
+            "cmd": 21.97,
+            "reclaim": 5.123,
+            "total": 159.507,
+            "Launch": 1.289,
+            "ImageVerify": 5.637,
+            "FrameworkConfigure": 5.661,
+            "FrameworkStart": 82.068,
+            "remaining_ready": 32.872
+          }
+        },
+        {
+          "size": {
+            "spawn": 136.776,
+            "cmd": 22.021,
+            "reclaim": 5.391,
+            "total": 164.188,
+            "Launch": 1.083,
+            "ImageVerify": 5.781,
+            "FrameworkConfigure": 5.934,
+            "FrameworkStart": 86.316,
+            "remaining_ready": 32.851
+          },
+          "control": {
+            "spawn": 135.197,
+            "cmd": 20.457,
+            "reclaim": 5.268,
+            "total": 160.922,
+            "Launch": 1.226,
+            "ImageVerify": 5.803,
+            "FrameworkConfigure": 5.528,
+            "FrameworkStart": 84.874,
+            "remaining_ready": 32.706
+          }
+        }
+      ]
+    }
+  ]
+}

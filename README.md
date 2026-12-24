@@ -116,6 +116,8 @@ On one Apple M4, the [direct Virtualization.framework (VZ) worker](apple/README.
 
 Each command used a new, exclusive, offline VM with 1 vCPU and 512 MiB. The same CPython 3.12.16 probe wrote and verified 128 KiB. Services and image caches were ready. Each run excluded one warmup pair, alternated order and used no standby VM or snapshot. Each column reports its own median. The [VZ analysis](docs/evidence/apple-vz-startup/README.md) traces the earlier 43.7 ms deficit to guest boot and documents the security checks.
 
+A separate [direct VZ versus GuardedHVF study](docs/evidence/apple-vz-framework/README.md) measured **130.77 ms** and **101.79 ms** median cold spawn respectively. Managed GuardedHVF started faster in all 24 pairs. The VZ development profile used a smaller dedicated kernel. A separate six-pair trace put 86.28 of 86.87 ms inside the wait for the VZ callback.
+
 For eight sequential leases, GuardedHVF averaged **1,055 ms** with a new VM each time versus **1,889 ms** for BoxLite. Its experimental snapshot cycle took **936 ms** versus **1,908 ms** in a separate comparison. Each batch ran in both orders from empty inventory back to empty. Snapshot reuse is restricted to one trust domain. These short runs measure one host.
 
 [VZ results and reproduction](docs/evidence/apple-vz-startup/README.md) · [GuardedHVF results](docs/evidence/apple-guarded/README.md) · [Run the comparison](apple/README.md#cold-starts-and-contiguous-short-batches) · [Deploy GuardedHVF on a controlled Mac](docs/apple-hvf.md)
