@@ -24,6 +24,10 @@ def validate(run):
     mode, n = env["mode"], len(samples)
     require(mode in ("cycle", "none", "fresh", "global"), "unknown mode")
     require(n > 0 and len(run["warmups"]) == 1, "unexpected sample count")
+    require(
+        "sharing" in env and "network" in env,
+        "missing isolation evidence. For original Containerization files use --archive-timings",
+    )
     require(env["sharing"] == "exclusive" and env["network"] == "none", "isolation mismatch")
     require((env["vcpus"], env["guest_memory"]) == (1, "512MiB"), "resource mismatch")
     require(env["boxlite_vmm"] == "libkrun", "unexpected baseline VMM")
@@ -130,6 +134,26 @@ def validate(run):
         generations, resets = [0] * n, 0
     require(env["measured_generations"] == generations, "unexpected generation history")
     require(env["verified_resets_including_warmup"] == resets, "reset count")
+    validate_pairs(run, width)
+    if contiguous:
+        for name in NAMES:
+            wall = env["wall_ms"][name]
+            rows = [pair[name] for pair in samples]
+            audit = sum(checks) if name == "BoxLite" else 0
+            phases = sum(row[k] for row in rows for k in PHASES)
+            chained = rows[0]["spawn_ms"] + rows[0]["execute_ms"] + rows[-1]["reclaim_ms"]
+            chained += sum(row["handoff_ms"] for row in rows[1:])
+            # Allow independently rounded microseconds on all timestamps.
+            require(
+                math.isfinite(wall)
+                and wall > audit
+                and wall + 0.003 * n >= max(phases, chained) + audit,
+                "batch clock omits work",
+            )
+
+
+def validate_pairs(run, width):
+    samples = run["samples"]
     warmup = run["warmups"][0]
     probe = warmup["AgentBox"]["probe"]
     parts = probe.split()
@@ -153,21 +177,51 @@ def validate(run):
                     math.isfinite(row["handoff_ms"]) and row["handoff_ms"] + 0.002 >= minimum,
                     "handoff excludes teardown, spawn or execution",
                 )
-    if contiguous:
-        for name in NAMES:
-            wall = env["wall_ms"][name]
-            rows = [pair[name] for pair in samples]
-            audit = sum(checks) if name == "BoxLite" else 0
-            phases = sum(row[k] for row in rows for k in PHASES)
-            chained = rows[0]["spawn_ms"] + rows[0]["execute_ms"] + rows[-1]["reclaim_ms"]
-            chained += sum(row["handoff_ms"] for row in rows[1:])
-            # Allow independently rounded microseconds on all timestamps.
-            require(
-                math.isfinite(wall)
-                and wall > audit
-                and wall + 0.003 * n >= max(phases, chained) + audit,
-                "batch clock omits work",
-            )
+
+
+def archive_timings(run):
+    """Read only the timings in the first Containerization experiment."""
+    env, samples = run["environment"], run["samples"]
+    mode = env["mode"]
+    fields = {
+        "host",
+        "arch",
+        "agentbox_base_commit",
+        "agentbox_binary",
+        "guest",
+        "boxlite",
+        "boxlite_oci",
+        "apple_worker",
+        "mode",
+        "initial_prepare_ms",
+        "boxlite_vmm",
+    }
+    if mode == "fresh":
+        fields.add("refill_wait_ms")
+    require(
+        set(run) == {"environment", "samples", "warmups"}
+        and set(env) == fields
+        and mode in ("none", "fresh", "global")
+        and len(samples) == 12
+        and len(run["warmups"]) == 1,
+        "expected an original Containerization timing archive",
+    )
+    validate_pairs(run, 1)
+    report = dict(scope="timings_only", mode=mode, rounds=len(samples))
+    for name in NAMES:
+        rows = [pair[name] for pair in samples]
+        report[name] = {
+            **{f"median_{k}": median(row[k] for row in rows) for k in PHASES},
+            "median_ms": median(sum(row[k] for k in PHASES) for row in rows),
+        }
+    if mode == "fresh":
+        waits = env["refill_wait_ms"]
+        require(
+            len(waits) == 13 and all(math.isfinite(t) and t >= 0 for t in waits),
+            "invalid refill waits",
+        )
+        report["median_refill_wait_ms"] = median(waits[1:])
+    return report
 
 
 def restore_timing(run):
@@ -374,17 +428,28 @@ def summarize_suite(runs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
         "--suite", action="store_true", help="audit one or more matching apple_short.py suites"
+    )
+    selection.add_argument(
+        "--archive-timings",
+        action="store_true",
+        help="recompute original Containerization timings without claiming isolation evidence",
     )
     parser.add_argument("runs", nargs="+", type=Path)
     args = parser.parse_args()
-    data = {str(p): json.loads(p.read_text()) for p in args.runs}
-    out = (
-        summarize_suite(list(data.values()))
-        if args.suite
-        else {k: summarize(v) for k, v in data.items()}
-    )
+    summarize_one = archive_timings if args.archive_timings else summarize
+    try:
+        data = {str(p): json.loads(p.read_text()) for p in args.runs}
+        require(len(data) == len(args.runs), "duplicate input path")
+        out = (
+            summarize_suite(list(data.values()))
+            if args.suite
+            else {k: summarize_one(v) for k, v in data.items()}
+        )
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        parser.error(f"invalid benchmark input: {exc}")
     print(json.dumps(out, indent=2))
 
 

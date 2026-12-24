@@ -3,6 +3,7 @@
 import errno
 import gzip
 import io
+import json
 import select
 import stat
 import struct
@@ -27,6 +28,7 @@ from link_apple_init import arguments  # noqa: E402
 from report_apple_bench import (  # noqa: E402
     NAMES,
     PAYLOAD_HASH,
+    archive_timings,
     restore_timing,
     summarize,
     summarize_suite,
@@ -306,6 +308,23 @@ class RuntimeLayer(unittest.TestCase):
 
 
 class BenchmarkAccounting(unittest.TestCase):
+    def test_old_archives_are_timings_only(self):
+        folder = Path(__file__).resolve().parents[1] / "docs/evidence/apple-containerization"
+        for name, expected in [("none", 410.068), ("fresh", 34.4255), ("global", 248.1055)]:
+            data = json.loads((folder / f"{name}.json").read_text())
+            with self.assertRaisesRegex(ValueError, "missing isolation"):
+                summarize(data)
+            report = archive_timings(data)
+            self.assertEqual(report["scope"], "timings_only")
+            self.assertAlmostEqual(report["AgentBox"]["median_ms"], expected)
+            if name == "fresh":
+                self.assertAlmostEqual(report["median_refill_wait_ms"], 447.5855)
+            data["samples"][0]["AgentBox"]["probe"] = "wrong"
+            with self.assertRaisesRegex(ValueError, "workload result"):
+                archive_timings(data)
+        with self.assertRaisesRegex(ValueError, "original Containerization"):
+            archive_timings(self.run_data)
+
     def setUp(self):
         self.env = dict(
             mode="cycle",

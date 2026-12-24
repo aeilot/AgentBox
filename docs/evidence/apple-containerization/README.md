@@ -22,4 +22,12 @@ Each row reports medians in milliseconds across 12 sequential alternating pairs 
 - BoxLite measures create plus start, exec_sync, then stop plus removal. The runner separately verifies the VM configuration and removal. BoxLite starts a new VM each round. To compare already available VMs, exclude BoxLite startup and count AgentBox claim plus execution. In the template run this gives 29.45 ms for AgentBox and 28.93 ms for BoxLite. This is a phase comparison, not a BoxLite warm-pool implementation.
 - The APIs report lifecycle completion. Host physical memory release was not measured. No endurance, concurrency or tail-latency claims follow from this sample. The base commit in the JSON identifies the parent checkout. Binary hashes identify the local builds.
 
-[Reproduction steps](../../../apple/README.md)
+## Recalculate the original timings
+
+These three files predate the inventory, generation and isolation fields in the current report format. Use the following command from the repository root to check the paired probe outputs and recalculate medians. The report labels its scope `timings_only`. The original records cannot independently verify the isolation or settlement claims. The strict suite validator rejects this format.
+
+```sh
+python3.12 tools/report_apple_bench.py --archive-timings docs/evidence/apple-containerization/*.json
+```
+
+[Run a current comparison](../../../apple/README.md#same-host-short-benchmark)
