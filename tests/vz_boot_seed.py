@@ -35,6 +35,11 @@ def build_worker(directory, name, before, after):
     assert source.count(before) == 1, f"stale injection point for {name}"
     native = directory / "Native.swift"
     native.write_text(source.replace(before, after))
+    return compile_worker(directory, name, APPLE / "Sources/AgentBoxApple/Worker.swift", native)
+
+
+def compile_worker(directory, name, shared, native):
+    """Compile and sign a disposable diagnostic worker outside the source tree."""
     binary = directory / name
     subprocess.run(
         [
@@ -43,12 +48,13 @@ def build_worker(directory, name, before, after):
             "-swift-version",
             "6",
             "-warnings-as-errors",
+            "-Osize",
             "-parse-as-library",
             "-target",
             "arm64-apple-macosx26.0",
             "-module-cache-path",
             directory / "swift-cache",
-            APPLE / "Sources/AgentBoxApple/Worker.swift",
+            shared,
             native,
             "-o",
             binary,
