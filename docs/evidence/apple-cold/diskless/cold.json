@@ -1,0 +1,273 @@
+{
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "harness": "a287b52df18ed07b88c79d7533279133fc96f06bf7207cae6a976f17e1834462",
+    "agentbox_base_commit": "fdb4f81db69d7ef09793c3fcfd0ac4dec3fd99c1",
+    "agentbox_binary": "2ee4828e3fcfeb6ca79a17fb5d3c521525cee6d60dc934fe88b11e50fd2cc339",
+    "guest": "sha256:140b7de9121e41f2af6e57a18ce81863ac9d758834c00458a52041b9eecc5eab",
+    "boxlite": "0.17.4",
+    "boxlite_source": "create",
+    "boxlite_oci": "sha256:f6f9a7f3f80f01e10c4a21a5f9932d7758aa54cbaf1903cde6d2702f17343893",
+    "agentbox_accel": "hvf-guarded",
+    "apple_worker": null,
+    "qemu_sha256": "a7ace1986bb2af7e706402c3bd36b8450a463409e17a707a4c5a078cc521aba1",
+    "hvf_policy_sha256": "89933ada23d286f317f3cf8e937afb56f14374100fc85f11c907349a2ea75330",
+    "agentbox_policy": "4e78dc66b4e1379accdda5a6befdc528da1b73fee1204ce9902f12d137846529",
+    "kernel": "ce1da7a349cd13c48658c228c4aa529b73a6ef6d3fe814dc296182ccf9f56f9a",
+    "initrd": "ada3e59eada552450de1627cf074e1c5c3e5ff1044219318e1ec735709111f78",
+    "runtime_layer": null,
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "mode": "none",
+    "vcpus": 1,
+    "guest_memory": "512MiB",
+    "network": "none",
+    "sharing": "exclusive",
+    "leases_per_turn": 1,
+    "contiguous": false,
+    "boxlite_first": false,
+    "initial_prepare_ms": 0,
+    "load_before": [
+      5.8271484375,
+      5.17822265625,
+      5.32421875
+    ],
+    "load_after": [
+      5.4404296875,
+      5.1083984375,
+      5.298828125
+    ],
+    "boxlite_vmm": "libkrun",
+    "boxlite_starting_boxes": 0,
+    "boxlite_starting_base_qcow2_count": 0,
+    "boxlite_starting_base_qcow2_bytes": 0,
+    "starting_slots": 0,
+    "starting_reserved_mib": 0,
+    "first_per_turn": [
+      "AgentBox",
+      "BoxLite",
+      "AgentBox",
+      "BoxLite",
+      "AgentBox",
+      "BoxLite",
+      "AgentBox",
+      "BoxLite",
+      "AgentBox",
+      "BoxLite",
+      "AgentBox",
+      "BoxLite"
+    ],
+    "boxlite_final_boxes": 0,
+    "boxlite_final_base_qcow2_count": 0,
+    "boxlite_final_base_qcow2_bytes": 0,
+    "group_changes": 11,
+    "measured_slot_count": 12,
+    "measured_generations": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "final_slots": 0,
+    "verified_resets_including_warmup": 0,
+    "final_reserved_mib": 0,
+    "cpu_unknown_intervals": 39
+  },
+  "warmups": [
+    {
+      "BoxLite": {
+        "spawn_ms": 1379.38,
+        "execute_ms": 25.326,
+        "reclaim_ms": 58.877,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 131.197,
+        "execute_ms": 21.73,
+        "reclaim_ms": 5.903,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "AgentBox": {
+        "spawn_ms": 128.736,
+        "execute_ms": 22.188,
+        "reclaim_ms": 4.703,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 157.791,
+        "execute_ms": 27.552,
+        "reclaim_ms": 64.319,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 162.061,
+        "execute_ms": 26.728,
+        "reclaim_ms": 63.814,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 137.625,
+        "execute_ms": 24.221,
+        "reclaim_ms": 5.974,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 133.409,
+        "execute_ms": 21.977,
+        "reclaim_ms": 5.977,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 144.775,
+        "execute_ms": 25.848,
+        "reclaim_ms": 58.903,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 144.753,
+        "execute_ms": 25.446,
+        "reclaim_ms": 62.791,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 127.939,
+        "execute_ms": 22.229,
+        "reclaim_ms": 5.746,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 127.615,
+        "execute_ms": 20.732,
+        "reclaim_ms": 6.092,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 143.753,
+        "execute_ms": 26.016,
+        "reclaim_ms": 60.437,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 162.879,
+        "execute_ms": 25.02,
+        "reclaim_ms": 60.97,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 129.923,
+        "execute_ms": 22.182,
+        "reclaim_ms": 6.087,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 132.354,
+        "execute_ms": 22.34,
+        "reclaim_ms": 5.825,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 141.411,
+        "execute_ms": 24.524,
+        "reclaim_ms": 63.878,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 144.396,
+        "execute_ms": 24.419,
+        "reclaim_ms": 54.217,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 127.599,
+        "execute_ms": 23.599,
+        "reclaim_ms": 6.048,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 231.432,
+        "execute_ms": 22.907,
+        "reclaim_ms": 6.01,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 159.788,
+        "execute_ms": 25.414,
+        "reclaim_ms": 55.378,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 143.39,
+        "execute_ms": 24.322,
+        "reclaim_ms": 64.202,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 128.227,
+        "execute_ms": 22.092,
+        "reclaim_ms": 5.208,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 127.524,
+        "execute_ms": 23.117,
+        "reclaim_ms": 4.577,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 142.103,
+        "execute_ms": 26.398,
+        "reclaim_ms": 61.81,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 146.699,
+        "execute_ms": 26.967,
+        "reclaim_ms": 59.461,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 131.705,
+        "execute_ms": 22.191,
+        "reclaim_ms": 6.409,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ]
+}

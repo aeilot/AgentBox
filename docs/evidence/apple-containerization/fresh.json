@@ -1,0 +1,216 @@
+{
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "arch": "arm64",
+    "agentbox_base_commit": "fdb4f81db69d7ef09793c3fcfd0ac4dec3fd99c1",
+    "agentbox_binary": "49def5f2f7cb5ee138306e921c7ab916b555b5bfc3ad588d9c44624fa1612124",
+    "guest": "sha256:c50cdecd4cc6e10df18f0dcb700c6a7a03a4ba85589236b5d2de5c9cac8159d3",
+    "boxlite": "0.17.4",
+    "boxlite_oci": "sha256:f6f9a7f3f80f01e10c4a21a5f9932d7758aa54cbaf1903cde6d2702f17343893",
+    "apple_worker": "117773c56a860457b478b9f265126901e416a3ed1a798ac06be6f46c494fc7ae",
+    "mode": "fresh",
+    "initial_prepare_ms": 361.928,
+    "boxlite_vmm": "libkrun",
+    "refill_wait_ms": [
+      403.924,
+      451.691,
+      388.433,
+      443.48,
+      394.855,
+      399.49,
+      411.361,
+      430.271,
+      572.72,
+      656.783,
+      565.732,
+      567.28,
+      455.272
+    ]
+  },
+  "warmups": [
+    {
+      "BoxLite": {
+        "spawn_ms": 1574.25,
+        "execute_ms": 26.765,
+        "reclaim_ms": 59.918,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 1.994,
+        "execute_ms": 22.744,
+        "reclaim_ms": 5.772,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "AgentBox": {
+        "spawn_ms": 1.549,
+        "execute_ms": 23.164,
+        "reclaim_ms": 5.37,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 158.83,
+        "execute_ms": 27.995,
+        "reclaim_ms": 56.557,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 146.325,
+        "execute_ms": 25.765,
+        "reclaim_ms": 59.371,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 2.768,
+        "execute_ms": 26.566,
+        "reclaim_ms": 4.562,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 1.514,
+        "execute_ms": 22.165,
+        "reclaim_ms": 5.334,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 148.583,
+        "execute_ms": 27.942,
+        "reclaim_ms": 59.134,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 157.687,
+        "execute_ms": 28.071,
+        "reclaim_ms": 59.943,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 1.81,
+        "execute_ms": 27.565,
+        "reclaim_ms": 5.58,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 1.512,
+        "execute_ms": 22.714,
+        "reclaim_ms": 5.536,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 146.606,
+        "execute_ms": 26.135,
+        "reclaim_ms": 59.294,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 153.993,
+        "execute_ms": 27.093,
+        "reclaim_ms": 59.374,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 1.853,
+        "execute_ms": 28.814,
+        "reclaim_ms": 5.498,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 1.4,
+        "execute_ms": 24.378,
+        "reclaim_ms": 5.631,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 162.344,
+        "execute_ms": 26.44,
+        "reclaim_ms": 59.208,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 147.178,
+        "execute_ms": 27.39,
+        "reclaim_ms": 60.833,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 4.724,
+        "execute_ms": 174.005,
+        "reclaim_ms": 6.87,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 1.543,
+        "execute_ms": 24.191,
+        "reclaim_ms": 4.565,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 253.101,
+        "execute_ms": 71.806,
+        "reclaim_ms": 56.606,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 242.759,
+        "execute_ms": 43.926,
+        "reclaim_ms": 59.558,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 1.748,
+        "execute_ms": 56.356,
+        "reclaim_ms": 6.397,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 2.295,
+        "execute_ms": 27.376,
+        "reclaim_ms": 7.965,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 193.341,
+        "execute_ms": 54.631,
+        "reclaim_ms": 59.625,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 164.244,
+        "execute_ms": 38.086,
+        "reclaim_ms": 58.522,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 1.761,
+        "execute_ms": 37.333,
+        "reclaim_ms": 5.353,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ]
+}

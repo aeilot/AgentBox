@@ -4,6 +4,10 @@
 
 In this 20-sample KVM run per policy, a ready single-use VM took 3.66 ms to claim at the median and about a second to replenish.
 
+The [Apple Silicon comparison](evidence/apple-guarded/README.md) starts every cold pair without a VM. On one M4, [GuardedHVF](apple-hvf.md) measured **106.5 ms to spawn** and **133.9 ms through destruction** at the median versus 150.3 and 234.0 ms for BoxLite across 12 paired observations. Direct VZ took 187.5 and 214.7 ms versus 143.8 and 232.4 ms in its own 12-pair run. These Mac measurements have different clocks, workloads and enforcement from the KVM pool experiment below.
+
+The original [VZ study](evidence/apple-vz/README.md) measured 11.44% less total time than BoxLite over 24 sequential leases and 10.45% less in a repeat. VZ still trailed in the latest cold comparison. The Mac paths have different host isolation boundaries and lack the Linux enforcement used in the KVM test below.
+
 ## What a client waits for
 
 Two Groups alternated on one physical slot. The client requested one exclusive Agent, ran Python, then stopped the Agent and waited for a terminal receipt.

@@ -1,0 +1,122 @@
+{
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "harness": "a287b52df18ed07b88c79d7533279133fc96f06bf7207cae6a976f17e1834462",
+    "agentbox_base_commit": "fdb4f81db69d7ef09793c3fcfd0ac4dec3fd99c1",
+    "agentbox_binary": "2ee4828e3fcfeb6ca79a17fb5d3c521525cee6d60dc934fe88b11e50fd2cc339",
+    "guest": "sha256:140b7de9121e41f2af6e57a18ce81863ac9d758834c00458a52041b9eecc5eab",
+    "boxlite": "0.17.4",
+    "boxlite_source": "create",
+    "boxlite_oci": "sha256:f6f9a7f3f80f01e10c4a21a5f9932d7758aa54cbaf1903cde6d2702f17343893",
+    "agentbox_accel": "hvf-guarded",
+    "apple_worker": null,
+    "qemu_sha256": "a7ace1986bb2af7e706402c3bd36b8450a463409e17a707a4c5a078cc521aba1",
+    "hvf_policy_sha256": "89933ada23d286f317f3cf8e937afb56f14374100fc85f11c907349a2ea75330",
+    "agentbox_policy": "4e78dc66b4e1379accdda5a6befdc528da1b73fee1204ce9902f12d137846529",
+    "kernel": "ce1da7a349cd13c48658c228c4aa529b73a6ef6d3fe814dc296182ccf9f56f9a",
+    "initrd": "ada3e59eada552450de1627cf074e1c5c3e5ff1044219318e1ec735709111f78",
+    "runtime_layer": null,
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "mode": "none",
+    "vcpus": 1,
+    "guest_memory": "512MiB",
+    "network": "none",
+    "sharing": "exclusive",
+    "leases_per_turn": 2,
+    "contiguous": true,
+    "boxlite_first": true,
+    "initial_prepare_ms": 0,
+    "load_before": [
+      5.32470703125,
+      5.08984375,
+      5.291015625
+    ],
+    "load_after": [
+      5.32470703125,
+      5.08984375,
+      5.291015625
+    ],
+    "boxlite_vmm": "libkrun",
+    "boxlite_starting_boxes": 0,
+    "boxlite_starting_base_qcow2_count": 0,
+    "boxlite_starting_base_qcow2_bytes": 0,
+    "starting_slots": 0,
+    "starting_reserved_mib": 0,
+    "first_per_turn": [
+      "BoxLite"
+    ],
+    "boxlite_inspect_ms": [
+      0.205,
+      0.192
+    ],
+    "wall_ms": {
+      "BoxLite": 485.301,
+      "AgentBox": 321.222
+    },
+    "boxlite_final_boxes": 0,
+    "boxlite_final_base_qcow2_count": 0,
+    "boxlite_final_base_qcow2_bytes": 0,
+    "group_changes": 1,
+    "measured_slot_count": 2,
+    "measured_generations": [
+      0,
+      0
+    ],
+    "final_slots": 0,
+    "verified_resets_including_warmup": 0,
+    "final_reserved_mib": 0,
+    "cpu_unknown_intervals": 9
+  },
+  "warmups": [
+    {
+      "AgentBox": {
+        "spawn_ms": 130.13,
+        "execute_ms": 22.449,
+        "reclaim_ms": 6.067,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 1377.784,
+        "execute_ms": 25.156,
+        "reclaim_ms": 65.711,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "BoxLite": {
+        "spawn_ms": 144.754,
+        "execute_ms": 25.388,
+        "reclaim_ms": 63.961,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 131.936,
+        "execute_ms": 22.042,
+        "reclaim_ms": 4.8,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 161.265,
+        "execute_ms": 25.245,
+        "reclaim_ms": 64.228,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 250.516
+      },
+      "AgentBox": {
+        "spawn_ms": 131.523,
+        "execute_ms": 25.045,
+        "reclaim_ms": 5.846,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 161.384
+      }
+    }
+  ]
+}

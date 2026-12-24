@@ -1,0 +1,25 @@
+{
+  "agentbox_commit": "be9d93bb462449bc01bc92ebff02cfca54f7d4ee",
+  "guardedhvf_commit": "3ff5779ae87df07ca8b27b1aa3870799e2067aa6",
+  "rustc": "1.98.0",
+  "swift": "6.4.4",
+  "qemu": "11.1.3",
+  "boxlite": "0.17.4",
+  "python": "3.12.16",
+  "trials": 26,
+  "measured_pairs": 136,
+  "verified_cycle_resets": 44,
+  "guardedhvf_sha256": "ed65e458a740fd2df84c0d35adcf86e32a70ed613e3563a482dfe894fb4b0d23",
+  "native_vz_sha256": "5ad7e77d870067ff69903afe329b06b4371d6df7f101bff0b4c524c279312942",
+  "common_inputs": {
+    "harness": "9cb92d86b8053f14c610896ecd8ec8f10626c94c32cc57b3654c44d7413df5d3",
+    "agentbox_base_commit": "be9d93bb462449bc01bc92ebff02cfca54f7d4ee",
+    "agentbox_binary": "0512b1a1b1ee21e7a3739f037688208a41ea5eade5c81c99b1f0eb96b9c570e6",
+    "guest": "sha256:fd758162c15a898d15472f07b1f03706f8dc149a049fe61892b6f2116af2c7b7",
+    "kernel": "cb8a2e6485cc5df375186c7ce8ff9bf4a851c37da66a79264d38d3a6683f1376",
+    "initrd": "a80edc67a2150b96c5d7ab510fcc6d970d16eac18d902a5f1c3fbf62f1bbb1f9",
+    "runtime_layer": "0d8febd03253b4b17fb992c0b949497563b300ae019c430ce55862104d268577",
+    "boxlite_oci": "sha256:f6f9a7f3f80f01e10c4a21a5f9932d7758aa54cbaf1903cde6d2702f17343893",
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340"
+  }
+}

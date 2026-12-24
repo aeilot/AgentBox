@@ -4,6 +4,12 @@
 
 The supported 1.1 deployment is a **dedicated Linux host for a controlled organization**. Keep real credentials, sensitive workloads and mutually untrusted tenants outside the test environment. The project has an [internal isolation review](https://github.com/aeilot/AgentBox/blob/main/docs/isolation-audit.md) and [release checks](https://github.com/aeilot/AgentBox/blob/main/docs/qualification.md). Independent review and long-duration qualification remain open.
 
+## Apple Silicon source builds
+
+The [GuardedHVF deployment profile](docs/apple-hvf.md) requires a dedicated non-root account, operator-approved SHA-256 pins and real host confinement probes. Managed mode permits exclusive offline VMs and destroys each after one lease, including prewarmed inventory. Its [native Seatbelt implementation](https://github.com/aeilot/GuardedHVF/blob/main/SECURITY.md) uses a private ABI. Requalify after OS and package updates. The [VZ and Containerization workers](apple/README.md) and snapshot rollback on macOS require development mode.
+
+Mac hosts report `enforced=false`. They lack the Linux cgroup meter and independent cgroup watchdog. Unknown CPU intervals must remain unknown. Linux-only clients continue to require KVM and enforcement. The following policy describes the Linux 1.1 deployment.
+
 ## Choose the isolation and reuse policy
 
 | Policy | Trust assumption and behavior |

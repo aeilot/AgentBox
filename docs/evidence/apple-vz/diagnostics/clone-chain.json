@@ -1,0 +1,176 @@
+[
+  {
+    "seed": [
+      "qcow2",
+      "raw"
+    ]
+  },
+  {
+    "trial": 1,
+    "clone": [
+      "qcow2",
+      "qcow2",
+      "raw"
+    ],
+    "started": true,
+    "seed_after_removal": [
+      "qcow2",
+      "qcow2",
+      "raw"
+    ]
+  },
+  {
+    "trial": 2,
+    "clone": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ],
+    "started": true,
+    "seed_after_removal": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ]
+  },
+  {
+    "trial": 3,
+    "clone": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ],
+    "started": true,
+    "seed_after_removal": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ]
+  },
+  {
+    "trial": 4,
+    "clone": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ],
+    "started": true,
+    "seed_after_removal": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ]
+  },
+  {
+    "trial": 5,
+    "clone": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ],
+    "started": true,
+    "seed_after_removal": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ]
+  },
+  {
+    "trial": 6,
+    "clone": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ],
+    "started": true,
+    "seed_after_removal": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ]
+  },
+  {
+    "trial": 7,
+    "clone": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ],
+    "started": true,
+    "seed_after_removal": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ]
+  },
+  {
+    "trial": 8,
+    "clone": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ],
+    "started": false,
+    "seed_after_removal": [
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "qcow2",
+      "raw"
+    ]
+  }
+]

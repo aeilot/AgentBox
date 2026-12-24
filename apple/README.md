@@ -1,0 +1,188 @@
+# Apple Silicon workers and verified pools
+
+AgentBox can use three paths on Apple Silicon. [The same-host comparison](../docs/evidence/apple-guarded/README.md) measures the first two with one pinned guest.
+
+| Backend | Selected by the operator | Scope |
+| --- | --- | --- |
+| [GuardedHVF](../docs/apple-hvf.md) | `--accel hvf-guarded --hvf-managed` | Separate launcher, QEMU with HVF, signed-code checks, single-use exclusive VMs |
+| Direct Virtualization.framework | `--accel apple --dev --apple-worker …/native-vz` | Small Swift worker, no SwiftPM dependency |
+| Apple Containerization 0.61.0 | `--accel apple --dev --apple-worker …/test-apple` | VZ instance configured with Apple's Swift package |
+
+Each Swift worker owns one offline arm64 VM. Both use the same [device configuration and control protocol](Sources/AgentBoxApple/Worker.swift). The [Containerization adapter](Sources/AgentBoxApple/Containerization.swift) adds a SwiftNIO event loop. No path uses a host directory share, guest NIC, Apple CLI service or OCI daemon. Use a dedicated test host. macOS lacks the Linux cgroup and VMM watchdog guarantees.
+
+## Build and exercise
+
+Run the commands from the AgentBox root. The Swift workers require Apple Silicon, macOS 26+, Swift 6.2+ and the macOS SDK. The host tools require Rust 1.90+ and CPython 3.12. Use the first block to build the direct VZ worker. The local ad hoc signature carries the virtualization entitlement.
+
+```sh
+base=.build/boxlite-bench
+cargo build --locked --release --target-dir "$base/target" --bin agentboxd
+worker="$base/native-vz"
+xcrun swiftc -swift-version 6 -Osize -parse-as-library -target arm64-apple-macosx26.0 \
+  -Xlinker -dead_strip apple/Sources/AgentBoxApple/Worker.swift apple/Native/Native.swift -o "$worker"
+strip -u -r "$worker"
+codesign --force --sign - --entitlements apple/virtualization.entitlements "$worker"
+codesign --verify --strict "$worker"
+```
+
+To test Containerization, use the alternative worker below. The first build downloads Swift dependencies and digest-locked Alpine packages. The test harness defaults to this worker when `--worker` is omitted.
+
+```sh
+swift build --package-path apple -c release -j 5 --disable-automatic-resolution -Xswiftc -Osize
+cp apple/.build/release/AgentBoxApple "$base/test-apple"
+strip -u -r "$base/test-apple"
+codesign --force --sign - --entitlements apple/virtualization.entitlements "$base/test-apple"
+codesign --verify --strict "$base/test-apple"
+python3.12 tools/build_guest.py --apple --cache-stdlib --output .build/apple-guest
+python3.12 -B tests/template_pool.py apple fresh
+python3.12 -B tests/template_pool.py apple global
+python3.12 -B tests/template_pool.py apple tamper
+```
+
+Rebuild the daemon, worker and guest together. The shim verifies the worker first. While the executable loads, the shim checks the entire image. The worker waits on a private control socket for the admission byte before opening the boot files or creating a VM. PID 1 must report the expected mount profile and port protocol. The stock Apple image uses gzip stored blocks and checked-hash bytecode with `--cache-stdlib`. The regular Linux guest retains its existing build defaults.
+
+### Optional diskless kernel
+
+The [build recipe](kernel/configure.sh) starts from the pinned Alpine virt config and builds upstream Linux 6.18.70. It removes loadable modules, block storage and external networking drivers. Console and randomness drivers are built in. It retains 4 KiB pages, enables KASLR, hardens the slab allocator and raises mmap randomization to 28 bits. This kernel is specific to the offline Apple profile. Other guests keep the stock kernel.
+
+Install `qemu-system-aarch64` with HVF support. The host downloads [pinned compiler packages and Linux source](kernel/build.lock.json) on the first run. The build uses a temporary 4 GiB Linux VM with no network or directory shares. Add `--offline` after the cache has been populated. The builder checks the resulting kernel configuration before publishing the Image and its local digest.
+
+```sh
+python3.12 tools/build_apple_kernel.py --jobs 3
+python3.12 tools/build_guest.py --offline --apple --cache-stdlib \
+  --apple-kernel .build/apple-kernel/Image \
+  --apple-kernel-sha256 "$(cat .build/apple-kernel/Image.sha256)" \
+  --output .build/apple-diskless
+for mode in fresh global tamper; do
+  python3.12 -B tests/template_pool.py apple "$mode" --image-dir .build/apple-diskless
+done
+```
+
+The example trusts a build the operator just performed locally. For deployment, pin the expected kernel and final guest digests through a trusted channel. A hash shipped beside an unknown binary carries no provenance. No kernel, compiler packages or VM state are distributed here. The upstream [Linux sources](https://cdn.kernel.org/pub/linux/kernel/v6.x/) and Alpine packages retain their own licenses.
+
+The source and compiler inputs are pinned. Binary hashes can differ between builds with the same resolved configuration. The kernel retains [GCC latent entropy](https://github.com/gregkh/linux/blob/v6.18.70/scripts/gcc-plugins/latent_entropy_plugin.c#L94-L115), which uses random constants during compilation. Record the local `config`, `Image.sha256` and final guest digest for every build.
+
+### Optional read-only runtime layer
+
+Choose this profile when a dedicated read-only block device is allowed. The diskless profile above remains available for policies that forbid block devices. Use separate output directories. The first layer build fetches [additional pinned SquashFS tools](kernel/layer.lock.json) and packs the files in a temporary offline HVF VM.
+
+```sh
+python3.12 tools/build_apple_kernel.py --runtime-layer --jobs 3 \
+  --output .build/apple-layer-kernel
+python3.12 tools/build_guest.py --apple --cache-stdlib --runtime-layer \
+  --apple-kernel .build/apple-layer-kernel/Image \
+  --apple-kernel-sha256 "$(cat .build/apple-layer-kernel/Image.sha256)" \
+  --output .build/apple-layered
+for mode in fresh global tamper; do
+  python3.12 -B tests/template_pool.py apple "$mode" --image-dir .build/apple-layered --runtime-layer
+done
+```
+
+The [partitioner](../tools/apple_layer.py) keeps the interpreter and common imports in the boot archive. It replaces cold regular files under `/usr` with links to their original bytes on SquashFS. Software that inspects symlinks or resolved paths can observe the change. Both profiles carry the same installed Python files. All mutable guest state stays in the VM.
+
+Use `--apple-runtime-layer` on the daemon with the layered image directory and its explicitly pinned `--image-digest`. Each slot gets a private, read-only copy of `runtime.sqfs` outside the worker's writable subtree. Allow up to 64 MiB of additional file space per slot. The worker attaches the disk read-only, PID 1 verifies the device and mounts it with `ro,nodev,nosuid`. The shim keeps an open descriptor, checks that the path still identifies the same private file and verifies every block again before each restore. A mismatched image, writable file or replaced inode prevents reuse.
+
+### Native guest supervisor
+
+The comparison uses the optional Rust [PID 1](../guest/apple-init/src/boot.rs) and the pinned kernel with built-in drivers. The same image works with both Swift workers and GuardedHVF. This removes the Python interpreter and its imports from the ready handshake. Workloads can still run the same Python interpreter. The supervisor mounts the private filesystems, prepares job cgroups, checks the data port and configures unprivileged child execution before accepting work.
+
+Install LLVM lld and make `ld.lld` available on PATH. Run the following after building `.build/apple-layer-kernel/Image` as above. The native supervisor uses a separate locked Cargo build, the musl static PIE startup objects and a [build-time ELF check](../tools/apple_init.py) for arm64 PIE, stack permissions, RELRO and external dependencies.
+
+```sh
+rustup target add aarch64-unknown-linux-musl
+python3.12 tools/build_guest.py --apple --apple-native-init --cache-stdlib --runtime-layer \
+  --apple-kernel .build/apple-layer-kernel/Image \
+  --apple-kernel-sha256 "$(cat .build/apple-layer-kernel/Image.sha256)" \
+  --output .build/apple-native
+```
+
+For a diskless native build, omit `--runtime-layer`, use the diskless kernel and its digest, and choose a different output directory. Use `--offline` only after the package and Cargo caches have been populated.
+
+### Service policy
+
+For manual use pass `--dev --arch aarch64 --accel apple --apple-worker "$PWD/$base/test-apple" --image-dir "$PWD/.build/apple-guest" --image-digest "$(cat .build/apple-guest/digest)"` to `agentboxd serve` with a private state directory and socket. Set a host budget and pick one pool policy.
+
+| SDK request | Daemon options | Credential options | After release |
+| --- | --- | --- | --- |
+| `reuse="none"` | No pool needed | Default | Destroy |
+| `reuse="fresh", warm="required"` | `--warm-target 1` | `--global` | Destroy and replenish |
+| `reuse="global", warm="required"` | `--warm-target 1 --allow-snapshot-reuse --template-pool --max-snapshot-resets 8` | `--global --allow-snapshot-reuse` | Verify reset or retire |
+
+Restrict same-slot reset to Groups in one trust domain. Use separate daemon configurations for single-use and snapshot pools. The smoke test also exercises explicit SDK prewarming with a zero background target.
+
+## Template and ownership
+
+The design draws on [TrEnv-X's VMM lifecycle](https://github.com/kvcache-ai/TrEnv-X/blob/8bb02dc99df909f065322b576812401657680311/packages/orchestrator/sandbox/vmm.go#L177-L191). A host owns the inventory. A Group pays for its bound slot. Returning a slot ends the lease, and the slot still occupies host capacity while the shim resets it. The next Group cannot bind until verification and the ledger transition complete. The daemon wakes the reaper on retirement. Its periodic reconciliation loop remains a fallback.
+
+1. After guest preparation and before any lease, pause and save the baseline. Record its SHA-256 digest and ordered block digests from the same read. The Apple state file uses the existing private baseline path even though its format is native VZ.
+2. Drain the guest, fence the lease and pause. Stop the VZ machine while making and hashing a disposable copy. APFS can clone the file. Wait for confirmed stop and verify the entire copy in up to four parallel lanes before restore.
+3. Restore into the same slot with its original VZ machine identifier. Reattach the console and resume. PID 1 holds the prior port open until it sees a new character-device inode for the same device. Wait for the distinct restored greeting before sending a fresh nonce. Reject a second disconnect, partial frame or stale response. Mix in new host entropy and verify a clean guest with a new identity.
+4. Pause, check the channel, advance the generation and confirm the proof again before publishing readiness. A failed reset quarantines the slot for destruction. A generation cap forces retirement. On final shutdown the worker awaits VZ stop before exiting.
+
+Apple templates are per slot. Independent slots do not share a VZ machine identifier. QEMU supports a daemon-local template across replacement VMs for the exact primary policy. Only the first verified, pre-lease baseline seeds it. Budget up to 128 MiB of additional daemon RAM outside slot charges, plus temporary snapshot files. The cache ends with the daemon. Test QEMU on this Mac with a stock `.build/aarch64` guest, QEMU and qemu-img installed, and `python3.12 -B tests/template_pool.py hvf global`.
+
+The tests alternate two principals, check workspace and temporary file isolation, check distinct guest identities, verify generation rollover and require zero remaining slots after shutdown. The global tests damage a disposable baseline or the slot's runtime layer and require quarantine, destruction and blocked snapshot admissions. The tamper test checks a same-length image mutation after daemon startup. These tests provide no assurance against a compromised hypervisor or a hostile host. Keep snapshot sharing opt-in.
+
+## End-to-end tests
+
+Use the native worker, the layered Rust guest and the release daemon from above. Each test runs its own temporary daemon. The lifecycle and fault suites interrupt only their own services. The pipeline uses the Group SDK and three exclusive VMs per caller. Switch `--worker` to `"$base/test-apple"` to test Containerization.
+
+```sh
+base=.build/boxlite-bench
+for mode in fresh global tamper; do
+  python3.12 -B tests/template_pool.py apple "$mode" --worker "$base/native-vz" \
+    --image-dir .build/apple-native --runtime-layer || exit 1
+done
+for suite in context jobs shared lifecycle pipeline faults; do
+  python3.12 -B "tests/$suite.py" --dev --accel apple --worker "$base/native-vz" \
+    --daemon "$base/target/release/agentboxd" \
+    --image-dir .build/apple-native --runtime-layer || exit 1
+done
+```
+
+For GuardedHVF, follow [the installation and preflight](../docs/apple-hvf.md#build-and-qualify-locally). Export `GUARDED_HVF`, replace `apple` with `hvf-guarded` in the accelerator argument only, and remove `--worker` and its value from these tests. They exercise development features, including snapshot rollback. Run `tests/apple_managed.py` separately for the exclusive single-use deployment policy.
+
+The lifecycle test streams binary data through a daemon outage. The single-slot tests echo 128 KiB plus a lease-specific byte before and after reset. The fault suite covers a damaged baseline, an interrupted three-VM bind and VMM loss. Linux-only watchdog and cgroup checks are outside this Mac run.
+
+## Same-host short benchmark
+
+Build the comparison OCI layout from the same cached Alpine packages. Install the pinned BoxLite Python wheel in a dedicated environment. Use a fresh label per run.
+
+```sh
+python3.12 -m venv .build/apple-bench-env
+py=.build/apple-bench-env/bin/python
+"$py" -m pip install boxlite==0.17.4
+python3.12 tests/apple_oci.py
+```
+
+`none` boots and destroys every VM. `global` starts with a verified slot and includes reset in each receipt. `cycle` starts empty, saves once, resets after each intermediate lease and destroys the final VM. `--handoff` times adjacent leases without inserting the competing runtime or inventory checks between them. The additional `fresh` mode records separate replacement wait times.
+
+| BoxLite source | Timed work |
+| --- | --- |
+| `create` | Create, start, execute, stop and remove each Box |
+| `snapshot` | Capture a clean online disk snapshot before first use. Stop, roll back and reattach before the next start. Remove the final Box. |
+| `clone-restore` | Start and stop a clean seed, capture its disk and clone it. Restore that seed before subsequent clones. Stop and remove each clone and remove the seed at the end. |
+| `clone` | Repeatedly clone the same stopped seed. This diagnostic failed on this Mac with BoxLite 0.17.4. See the [incomplete runs](../docs/evidence/apple-vz/diagnostics/failed-clones.json). |
+
+For a diagnostic run use `--mode global --trace-vz` with its own label. It enables `AGENTBOX_TRACE_VZ=1` for the test host, recording stage names and microseconds in the slot's private log. The JSON trace includes first preparation and the excluded warmup. `StopAck` measures the remaining wait after the overlapped copy and digest. `Load` includes `FrameworkRestore` and `PortAttach`. The worker timings are nested. Adding them to the outer times would double count. Keep tracing disabled for the paired performance comparison.
+
+### Cold starts and contiguous short batches
+
+Run the two suites separately on the same idle Mac with the same `.build/apple-native` image. Use the [GuardedHVF checkout](../docs/apple-hvf.md#build-and-qualify-locally) for the first suite. Each suite alternates twelve cold pairs, then tests two, four and eight leases in both orders, with and without rollback. Each batch pays for its own first boot and last destruction. Change the prefix before repeating a suite.
+
+```sh
+export GUARDED_HVF="$(realpath ../GuardedHVF/target/release/guarded-hvf)"
+py=.build/apple-bench-env/bin/python
+"$py" -B tests/apple_short.py --prefix local_hvf --accel hvf-guarded \
+  --image-dir .build/apple-native --runtime-layer
+"$py" -B tests/apple_short.py --prefix local_vz --accel apple \
+  --worker .build/boxlite-bench/native-vz --image-dir .build/apple-native --runtime-layer
+python3.12 tools/report_apple_bench.py --suite .build/boxlite-bench/local_hvf_*.json
+python3.12 tools/report_apple_bench.py --suite .build/boxlite-bench/local_vz_*.json
+```
+
+The GuardedHVF harness selects managed mode for one-shot and replacement comparisons. Snapshot modes use `--dev`. Every test derives temporary pins from its own local inputs. Never use the harness as a production trust source.
+
+For a single four-lease cycle, use `tests/apple_boxlite.py --contiguous --rounds 4 --mode cycle` with the image, accelerator and a new `--label`. Repeat with `--boxlite-first` and a different label. Use `--mode none` to require a new VM for every lease. The harness removes its private BoxLite cache after checking inventory and closing the SDK.
+
+See the [current paired evidence](../docs/evidence/apple-guarded/README.md), [pre-extraction comparisons](../docs/evidence/apple-cold/README.md), [VZ measurements](../docs/evidence/apple-vz/README.md), [early Containerization results](../docs/evidence/apple-containerization/README.md) and [research and design decisions](../docs/apple-vz-research.md).

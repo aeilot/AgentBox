@@ -2,6 +2,12 @@
 
 AgentBox 1.1 的[内部验证](docs/isolation-audit.md)记录了新增的信任边界与早期隔离审计的范围。请在专用测试机与可销毁的测试数据上验证。**不要把同一宿主开放给相互不信任的生产租户。** 代码尚未通过独立安全评审，长测暂停，未形成 1.1 的长时稳定性结论。新建一次性 VM 可避免租期之间共享 VMM 进程。快照模式的同机复用仅限一个受控信任域。
 
+## Apple Silicon 源码构建
+
+[GuardedHVF 托管模式](docs/apple-hvf.md)要求专用非 root 账户、独立核准的摘要和实际的宿主隔离探测。每台虚机仅供一个租期独占，断网运行，用完销毁，预热库存也遵循这一约束。[宿主隔离策略](https://github.com/aeilot/GuardedHVF/blob/main/SECURITY.md)使用 macOS 私有 Seatbelt 接口，升级系统或依赖后需要重新验收。原生 VZ、Containerization 和 Mac 快照回收都需要开发模式。
+
+Mac 始终报告 `enforced=false`，缺少 Linux cgroup 计量和独立看门狗。无法测量的 CPU 区间记为未知。要求 Linux KVM 强制隔离的客户端仍会拒绝 Mac 节点。以下部署边界适用于 Linux 1.1 版本。
+
 ## 信任关系
 
 | 边界 | 保护措施 | 仍需信任的部分 |

@@ -1,0 +1,230 @@
+{
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "harness": "a287b52df18ed07b88c79d7533279133fc96f06bf7207cae6a976f17e1834462",
+    "agentbox_base_commit": "fdb4f81db69d7ef09793c3fcfd0ac4dec3fd99c1",
+    "agentbox_binary": "2ee4828e3fcfeb6ca79a17fb5d3c521525cee6d60dc934fe88b11e50fd2cc339",
+    "guest": "sha256:140b7de9121e41f2af6e57a18ce81863ac9d758834c00458a52041b9eecc5eab",
+    "boxlite": "0.17.4",
+    "boxlite_source": "create",
+    "boxlite_oci": "sha256:f6f9a7f3f80f01e10c4a21a5f9932d7758aa54cbaf1903cde6d2702f17343893",
+    "agentbox_accel": "hvf-guarded",
+    "apple_worker": null,
+    "qemu_sha256": "a7ace1986bb2af7e706402c3bd36b8450a463409e17a707a4c5a078cc521aba1",
+    "hvf_policy_sha256": "89933ada23d286f317f3cf8e937afb56f14374100fc85f11c907349a2ea75330",
+    "agentbox_policy": "4e78dc66b4e1379accdda5a6befdc528da1b73fee1204ce9902f12d137846529",
+    "kernel": "ce1da7a349cd13c48658c228c4aa529b73a6ef6d3fe814dc296182ccf9f56f9a",
+    "initrd": "ada3e59eada552450de1627cf074e1c5c3e5ff1044219318e1ec735709111f78",
+    "runtime_layer": null,
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "mode": "none",
+    "vcpus": 1,
+    "guest_memory": "512MiB",
+    "network": "none",
+    "sharing": "exclusive",
+    "leases_per_turn": 8,
+    "contiguous": true,
+    "boxlite_first": true,
+    "initial_prepare_ms": 0,
+    "load_before": [
+      4.33203125,
+      4.87158203125,
+      5.2041015625
+    ],
+    "load_after": [
+      4.33203125,
+      4.87158203125,
+      5.2041015625
+    ],
+    "boxlite_vmm": "libkrun",
+    "boxlite_starting_boxes": 0,
+    "boxlite_starting_base_qcow2_count": 0,
+    "boxlite_starting_base_qcow2_bytes": 0,
+    "starting_slots": 0,
+    "starting_reserved_mib": 0,
+    "first_per_turn": [
+      "BoxLite"
+    ],
+    "boxlite_inspect_ms": [
+      0.227,
+      0.207,
+      0.189,
+      0.206,
+      0.192,
+      0.212,
+      0.205,
+      0.221
+    ],
+    "wall_ms": {
+      "BoxLite": 1886.933,
+      "AgentBox": 1247.702
+    },
+    "boxlite_final_boxes": 0,
+    "boxlite_final_base_qcow2_count": 0,
+    "boxlite_final_base_qcow2_bytes": 0,
+    "group_changes": 7,
+    "measured_slot_count": 8,
+    "measured_generations": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "final_slots": 0,
+    "verified_resets_including_warmup": 0,
+    "final_reserved_mib": 0,
+    "cpu_unknown_intervals": 27
+  },
+  "warmups": [
+    {
+      "AgentBox": {
+        "spawn_ms": 139.731,
+        "execute_ms": 24.468,
+        "reclaim_ms": 6.706,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 1400.992,
+        "execute_ms": 25.49,
+        "reclaim_ms": 62.037,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "BoxLite": {
+        "spawn_ms": 144.412,
+        "execute_ms": 25.634,
+        "reclaim_ms": 60.372,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 127.026,
+        "execute_ms": 22.985,
+        "reclaim_ms": 4.749,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 145.662,
+        "execute_ms": 25.283,
+        "reclaim_ms": 64.005,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 231.365
+      },
+      "AgentBox": {
+        "spawn_ms": 128.265,
+        "execute_ms": 22.013,
+        "reclaim_ms": 5.227,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 155.051
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 157.691,
+        "execute_ms": 24.956,
+        "reclaim_ms": 58.94,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 246.704
+      },
+      "AgentBox": {
+        "spawn_ms": 128.309,
+        "execute_ms": 23.013,
+        "reclaim_ms": 6.062,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 156.571
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 146.118,
+        "execute_ms": 25.54,
+        "reclaim_ms": 61.286,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 230.653
+      },
+      "AgentBox": {
+        "spawn_ms": 127.366,
+        "execute_ms": 21.873,
+        "reclaim_ms": 8.339,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 155.321
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 147.445,
+        "execute_ms": 25.648,
+        "reclaim_ms": 60.262,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 234.432
+      },
+      "AgentBox": {
+        "spawn_ms": 127.314,
+        "execute_ms": 22.78,
+        "reclaim_ms": 4.423,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 158.454
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 143.642,
+        "execute_ms": 25.144,
+        "reclaim_ms": 63.897,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 229.1
+      },
+      "AgentBox": {
+        "spawn_ms": 127.626,
+        "execute_ms": 22.761,
+        "reclaim_ms": 4.857,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 154.824
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 159.875,
+        "execute_ms": 24.838,
+        "reclaim_ms": 63.921,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 248.671
+      },
+      "AgentBox": {
+        "spawn_ms": 127.222,
+        "execute_ms": 21.34,
+        "reclaim_ms": 5.932,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 153.442
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 145.418,
+        "execute_ms": 25.311,
+        "reclaim_ms": 59.575,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 234.703
+      },
+      "AgentBox": {
+        "spawn_ms": 128.726,
+        "execute_ms": 23.286,
+        "reclaim_ms": 6.053,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+        "handoff_ms": 157.96
+      }
+    }
+  ]
+}

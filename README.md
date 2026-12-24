@@ -103,6 +103,23 @@ Each VM stays in its own cgroup. The host reserves capacity once. A Group is cha
 
 In one [AArch64 KVM trial](docs/latency.md), the median private spawn took 945 ms and claiming an already-ready single-use VM took 3.66 ms. The median wait for a ready replacement was 999 ms. The trial used one slot and 20 requests per policy.
 
+## Apple Silicon benchmarks
+
+On one Apple M4, **AgentBox with [GuardedHVF](https://github.com/aeilot/GuardedHVF) reduced median cold lifecycle time by 42.8%** against BoxLite 0.17.4. The direct Virtualization.framework (VZ) worker started more slowly but finished the full lifecycle 7.6% sooner. Both comparisons use source builds on macOS. The v1.1 release packages target Linux.
+
+| Runtime | Cold spawn | Execute | Reclaim | Total |
+| --- | ---: | ---: | ---: | ---: |
+| AgentBox + GuardedHVF | **106.5 ms** | 21.1 ms | 5.7 ms | **133.9 ms** |
+| BoxLite paired with GuardedHVF | 150.3 ms | 25.1 ms | 62.9 ms | 234.0 ms |
+| AgentBox + direct VZ | 187.5 ms | 22.0 ms | 5.4 ms | **214.7 ms** |
+| BoxLite paired with VZ | **143.8 ms** | 25.8 ms | 62.3 ms | 232.4 ms |
+
+Each comparison used 12 alternating pairs after one excluded warmup. Each command received a new exclusive offline VM with 1 vCPU and 512 MiB. The same CPython 3.12.16 probe wrote and verified 128 KiB. The clock includes destruction. Artifacts were cached and services were running. Each column reports its own median.
+
+For eight sequential leases, GuardedHVF averaged **1,055 ms** with a new VM each time versus **1,889 ms** for BoxLite. Its experimental snapshot cycle took **936 ms** versus **1,908 ms** in a separate comparison. Each batch ran in both orders from empty inventory back to empty. Snapshot reuse is restricted to one trust domain. These short runs measure one host.
+
+[Raw results and timing boundaries](docs/evidence/apple-guarded/README.md) · [Run the comparison](apple/README.md#cold-starts-and-contiguous-short-batches) · [Deploy GuardedHVF on a controlled Mac](docs/apple-hvf.md)
+
 ## BoxLite migration
 
 The [AI Pipeline port](docs/ai-pipeline.md) preserves all five handlers in the [pinned upstream example](https://github.com/boxlite-ai/boxlite/blob/911b12897b92ffbc34fd0d07bc355cc743e23652/examples/python/07_advanced/ai_pipeline/host.py). The coder, reviewer and tester each receive their own VM. [Run it with the installed SDK](docs/guide.md#run-the-boxlite-ai-pipeline) or use the integration tests to exercise two independent Groups under both pool policies.

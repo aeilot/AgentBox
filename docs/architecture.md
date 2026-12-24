@@ -10,6 +10,8 @@ The application owns a Group, requests execution through Agents and selects the 
 
 The [mixed example](../examples/mixed_group.py) makes the distinction observable. The planner writes a file and the coder reads it. The tester can see only the bytes the application forwards. The Group reports three active Agents and two leased VMs. Once the last Agent exits, the project still holds a verified total of 60 and its compute reservation is zero. The [AI Pipeline](ai-pipeline.md) needs three exclusive roles, so that batch must acquire all three VMs before any role starts.
 
+The Linux 1.1 deployment uses QEMU/KVM with cgroup v2. On Apple Silicon the same Group and lease model can drive [GuardedHVF](apple-hvf.md#what-gets-approved) or a [VZ worker](../apple/README.md). The former uses a separate launcher with a versioned admission protocol. The latter uses a signed Swift process. The host keeps its reservation while each worker starts or retires, regardless of the accelerator. The [Mac evidence](evidence/apple-guarded/README.md) reports latency separately from Linux resource enforcement.
+
 ## Ownership and lifetimes
 
 | Object | Who owns it | What ends it |

@@ -86,7 +86,7 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
   /usr/bin/python3 tests/run.py
 ```
 
-**Apple Silicon 开发机**可显式运行 `python3 tests/run.py --dev --accel hvf`。也可用 `python3 tests/pipeline.py --dev --accel tcg` 做可信示例的功能测试。开发模式没有 Linux 上的全部强制限制，服务端不会自动降级。
+**Apple Silicon 开发机**可使用 [GuardedHVF 托管模式](docs/apple-hvf.md)运行独占、断网、用完销毁的 VM，也可测试[原生 VZ 与 Apple Containerization](apple/README.md)。普通 `--dev --accel hvf` 仅适用于可信的开发测试。macOS 缺少 Linux cgroup 强制限制和 CPU 计量，服务端不会自动降级。
 
 [部署指南](docs/operations/host.md) 包括守护进程启动、凭据发放、SDK 接入、重启和故障处置。检查已有 cgroup 委托时，可直接运行 `python3 tests/run.py --cgroup-root /path/to/slots`。
 
@@ -114,6 +114,23 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
 默认每台预留 768 MiB，三台合计 2304 MiB。每个实例终身使用一个固定 cgroup。换租只转移账本上的归属，宿主始终只预留一次。控制面通过文件描述符传递将执行流交给 shim，守护进程重启期间已授权的流仍可继续。
 
 在一次[单槽 AArch64 KVM 短测](docs/latency.md)中，每种策略运行 20 次。私有冷启动中位数为 945 ms，领取就绪的单次实例为 3.66 ms，补货等待为 999 ms。
+
+## Apple Silicon 同机短测
+
+在一台 Apple M4 上，**AgentBox 搭配 [GuardedHVF](https://github.com/aeilot/GuardedHVF) 的完整冷启动生命周期中位数比 BoxLite 0.17.4 低 42.8%**。原生 Virtualization.framework（VZ）启动更慢，算上执行与销毁后总耗时低 7.6%。两条路径均由源码构建，v1.1 发布包仍面向 Linux。
+
+| 运行时 | 冷启动 | 执行 | 回收 | 完整生命周期 |
+| --- | ---: | ---: | ---: | ---: |
+| AgentBox + GuardedHVF | **106.5 ms** | 21.1 ms | 5.7 ms | **133.9 ms** |
+| BoxLite 与 GuardedHVF 同组 | 150.3 ms | 25.1 ms | 62.9 ms | 234.0 ms |
+| AgentBox + 原生 VZ | 187.5 ms | 22.0 ms | 5.4 ms | **214.7 ms** |
+| BoxLite 与 VZ 同组 | **143.8 ms** | 25.8 ms | 62.3 ms | 232.4 ms |
+
+每组先预跑一对，再交替顺序测 12 对。服务已启动，镜像在本地缓存。每条命令都新建独占、断网的 1 vCPU、512 MiB 虚机，用相同的 CPython 3.12.16 写入并校验 128 KiB 文件。总耗时计到销毁完成，各列分别取中位数。
+
+连续租用 8 次，每次新建虚机时 GuardedHVF 平均耗时 **1,055 ms**，同组 BoxLite 为 **1,889 ms**。另一次对照中，实验性快照回收耗时 **936 ms**，同组 BoxLite 为 **1,908 ms**。每批都交换先后顺序各跑一次，从零库存开始，最后回到零库存。快照回收仅限同一信任域，以上结果仅代表这台机器上的短测。
+
+[原始数据与计时口径](docs/evidence/apple-guarded/README.md) · [复测步骤](apple/README.md#cold-starts-and-contiguous-short-batches) · [在受控 Mac 上接入 GuardedHVF](docs/apple-hvf.md)
 
 ## 从 BoxLite 迁移
 

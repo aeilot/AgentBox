@@ -1,0 +1,254 @@
+{
+  "status": "aborted",
+  "boxlite": "0.17.4",
+  "requested_pairs": 24,
+  "source": "clone",
+  "warmup_pair": 0,
+  "harness": "73edc4f6109f72d3d62eaca8be38eda9ea54ea381b4e0bbe36f580e008d8f3dd",
+  "attempts": [
+    {
+      "label": "VZLayerClone",
+      "printed": [
+        {
+          "pair": 0,
+          "BoxLite": {
+            "spawn_ms": 1542.256,
+            "execute_ms": 27.855,
+            "reclaim_ms": 59.489,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          },
+          "AgentBox": {
+            "spawn_ms": 216.085,
+            "execute_ms": 22.396,
+            "reclaim_ms": 4.437,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          }
+        },
+        {
+          "pair": 1,
+          "AgentBox": {
+            "spawn_ms": 413.376,
+            "execute_ms": 25.899,
+            "reclaim_ms": 178.227,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          },
+          "BoxLite": {
+            "spawn_ms": 384.247,
+            "execute_ms": 30.823,
+            "reclaim_ms": 58.792,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          }
+        },
+        {
+          "pair": 2,
+          "AgentBox": {
+            "spawn_ms": 1.107,
+            "execute_ms": 24.798,
+            "reclaim_ms": 184.58,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 204.152
+          },
+          "BoxLite": {
+            "spawn_ms": 161.778,
+            "execute_ms": 26.663,
+            "reclaim_ms": 58.796,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 247.293
+          }
+        },
+        {
+          "pair": 3,
+          "BoxLite": {
+            "spawn_ms": 171.802,
+            "execute_ms": 26.796,
+            "reclaim_ms": 56.103,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          },
+          "AgentBox": {
+            "spawn_ms": 1.849,
+            "execute_ms": 24.832,
+            "reclaim_ms": 188.695,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          }
+        },
+        {
+          "pair": 4,
+          "BoxLite": {
+            "spawn_ms": 157.93,
+            "execute_ms": 30.753,
+            "reclaim_ms": 58.904,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 244.852
+          },
+          "AgentBox": {
+            "spawn_ms": 1.206,
+            "execute_ms": 25.429,
+            "reclaim_ms": 199.415,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 215.351
+          }
+        },
+        {
+          "pair": 5,
+          "AgentBox": {
+            "spawn_ms": 1.976,
+            "execute_ms": 28.545,
+            "reclaim_ms": 187.693,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          },
+          "BoxLite": {
+            "spawn_ms": 177.225,
+            "execute_ms": 29.351,
+            "reclaim_ms": 59.198,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          }
+        },
+        {
+          "pair": 6,
+          "AgentBox": {
+            "spawn_ms": 1.748,
+            "execute_ms": 27.168,
+            "reclaim_ms": 211.812,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 216.636
+          },
+          "BoxLite": {
+            "spawn_ms": 171.706,
+            "execute_ms": 28.825,
+            "reclaim_ms": 58.654,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 259.793
+          }
+        }
+      ],
+      "call": "await vm.start()",
+      "error": "boxlite.errors.EngineError: engine reported an error: The VM failed to start.",
+      "vmm": [
+        "[2026-12-24T04:36:07.670292Z ERROR krun] Error configuring virtio-blk for block",
+        "[krun] 04:36:07.670307 krun_start_enter returned (status=-22, elapsed=0ms)"
+      ]
+    },
+    {
+      "label": "VZClone2",
+      "printed": [
+        {
+          "pair": 0,
+          "BoxLite": {
+            "spawn_ms": 1728.278,
+            "execute_ms": 25.712,
+            "reclaim_ms": 59.575,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          },
+          "AgentBox": {
+            "spawn_ms": 267.109,
+            "execute_ms": 24.338,
+            "reclaim_ms": 7.449,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          }
+        },
+        {
+          "pair": 1,
+          "AgentBox": {
+            "spawn_ms": 430.063,
+            "execute_ms": 25.307,
+            "reclaim_ms": 227.626,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          },
+          "BoxLite": {
+            "spawn_ms": 388.774,
+            "execute_ms": 26.279,
+            "reclaim_ms": 58.76,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          }
+        },
+        {
+          "pair": 2,
+          "AgentBox": {
+            "spawn_ms": 1.583,
+            "execute_ms": 31.31,
+            "reclaim_ms": 187.11,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 260.544
+          },
+          "BoxLite": {
+            "spawn_ms": 164.984,
+            "execute_ms": 31.335,
+            "reclaim_ms": 54.332,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 255.135
+          }
+        },
+        {
+          "pair": 3,
+          "BoxLite": {
+            "spawn_ms": 167.051,
+            "execute_ms": 28.724,
+            "reclaim_ms": 54.102,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          },
+          "AgentBox": {
+            "spawn_ms": 2.116,
+            "execute_ms": 26.481,
+            "reclaim_ms": 179.814,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          }
+        },
+        {
+          "pair": 4,
+          "BoxLite": {
+            "spawn_ms": 161.929,
+            "execute_ms": 26.49,
+            "reclaim_ms": 58.749,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 242.567
+          },
+          "AgentBox": {
+            "spawn_ms": 1.419,
+            "execute_ms": 24.29,
+            "reclaim_ms": 175.406,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 205.542
+          }
+        },
+        {
+          "pair": 5,
+          "AgentBox": {
+            "spawn_ms": 1.332,
+            "execute_ms": 26.537,
+            "reclaim_ms": 171.752,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          },
+          "BoxLite": {
+            "spawn_ms": 175.63,
+            "execute_ms": 28.22,
+            "reclaim_ms": 58.724,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+          }
+        },
+        {
+          "pair": 6,
+          "AgentBox": {
+            "spawn_ms": 1.22,
+            "execute_ms": 24.859,
+            "reclaim_ms": 195.114,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 197.85
+          },
+          "BoxLite": {
+            "spawn_ms": 173.244,
+            "execute_ms": 28.234,
+            "reclaim_ms": 59.017,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "handoff_ms": 260.254
+          }
+        }
+      ],
+      "call": "await vm.start()",
+      "error": "boxlite.errors.EngineError: engine reported an error: The VM failed to start.",
+      "vmm": [
+        "[2026-12-24T04:36:53.698795Z ERROR krun] Error configuring virtio-blk for block",
+        "[krun] 04:36:53.698813 krun_start_enter returned (status=-22, elapsed=0ms)"
+      ]
+    }
+  ]
+}

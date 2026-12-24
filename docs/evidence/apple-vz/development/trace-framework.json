@@ -1,0 +1,721 @@
+{
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "harness": "e907e4c42a4dc1c0dc58a16bd5e332c9f73b4d80ccfc22c62f377258db9c9153",
+    "agentbox_base_commit": "fdb4f81db69d7ef09793c3fcfd0ac4dec3fd99c1",
+    "agentbox_binary": "68ebeb55a0a77db98c53356ad8a164847012f46d0d3dc334b1a0957c6c664ac2",
+    "guest": "sha256:f9f45503d1976e27de93dca0eb1d2c9f77fefbc9efc56368a0314cb2a471e763",
+    "boxlite": "0.17.4",
+    "boxlite_source": "create",
+    "boxlite_oci": "sha256:f6f9a7f3f80f01e10c4a21a5f9932d7758aa54cbaf1903cde6d2702f17343893",
+    "apple_worker": "d8afccaa4c3d2fd9e647387d19180bc7d6d91947d33167573eb4bd40fb77d38f",
+    "kernel": "cb8a2e6485cc5df375186c7ce8ff9bf4a851c37da66a79264d38d3a6683f1376",
+    "initrd": "785ead8c09b0231a3ede6733b97b1105897f2ad62ecec28b8471e7596ca67bf0",
+    "runtime_layer": "0d8febd03253b4b17fb992c0b949497563b300ae019c430ce55862104d268577",
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "mode": "global",
+    "vcpus": 1,
+    "guest_memory": "512MiB",
+    "network": "none",
+    "sharing": "exclusive",
+    "leases_per_turn": 1,
+    "initial_prepare_ms": 660.589,
+    "load_before": [
+      5.55859375,
+      6.13427734375,
+      6.5078125
+    ],
+    "load_after": [
+      5.513671875,
+      6.115234375,
+      6.49853515625
+    ],
+    "boxlite_vmm": "libkrun",
+    "boxlite_starting_boxes": 0,
+    "boxlite_starting_base_qcow2_count": 0,
+    "boxlite_starting_base_qcow2_bytes": 0,
+    "starting_slots": 1,
+    "starting_reserved_mib": 768,
+    "first_per_turn": [
+      "AgentBox",
+      "BoxLite",
+      "AgentBox",
+      "BoxLite",
+      "AgentBox",
+      "BoxLite"
+    ],
+    "boxlite_final_boxes": 0,
+    "boxlite_final_base_qcow2_count": 0,
+    "boxlite_final_base_qcow2_bytes": 0,
+    "group_changes": 5,
+    "measured_slot_count": 1,
+    "measured_generations": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "final_slots": 1,
+    "verified_resets_including_warmup": 7,
+    "final_reserved_mib": 768,
+    "cpu_unknown_intervals": 14
+  },
+  "warmups": [
+    {
+      "BoxLite": {
+        "spawn_ms": 1484.2,
+        "execute_ms": 25.713,
+        "reclaim_ms": 59.351,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 2.113,
+        "execute_ms": 23.168,
+        "reclaim_ms": 183.823,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "AgentBox": {
+        "spawn_ms": 1.34,
+        "execute_ms": 25.336,
+        "reclaim_ms": 188.859,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 157.401,
+        "execute_ms": 26.155,
+        "reclaim_ms": 59.335,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 147.271,
+        "execute_ms": 26.329,
+        "reclaim_ms": 55.336,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 1.811,
+        "execute_ms": 23.984,
+        "reclaim_ms": 178.587,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 1.456,
+        "execute_ms": 25.265,
+        "reclaim_ms": 177.876,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 146.382,
+        "execute_ms": 27.029,
+        "reclaim_ms": 59.052,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 144.712,
+        "execute_ms": 26.895,
+        "reclaim_ms": 58.802,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 1.812,
+        "execute_ms": 26.484,
+        "reclaim_ms": 178.761,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "AgentBox": {
+        "spawn_ms": 1.347,
+        "execute_ms": 24.456,
+        "reclaim_ms": 177.876,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "BoxLite": {
+        "spawn_ms": 144.012,
+        "execute_ms": 26.876,
+        "reclaim_ms": 58.863,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "BoxLite": {
+        "spawn_ms": 145.3,
+        "execute_ms": 26.417,
+        "reclaim_ms": 59.299,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "AgentBox": {
+        "spawn_ms": 1.838,
+        "execute_ms": 26.629,
+        "reclaim_ms": 177.496,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "apple_stages_us_including_warmup": [
+    [
+      "BootVerify",
+      5139
+    ],
+    [
+      "Launch",
+      1787
+    ],
+    [
+      "ImageVerify",
+      9965
+    ],
+    [
+      "FrameworkConfigure",
+      8072
+    ],
+    [
+      "FrameworkStart",
+      88592
+    ],
+    [
+      "Ready",
+      431249
+    ],
+    [
+      "PrepareWrite",
+      9
+    ],
+    [
+      "Prepared",
+      66
+    ],
+    [
+      "Pause",
+      248
+    ],
+    [
+      "FrameworkSave",
+      169420
+    ],
+    [
+      "Save",
+      169540
+    ],
+    [
+      "Seal",
+      17115
+    ],
+    [
+      "Resume",
+      215
+    ],
+    [
+      "ProbeWrite",
+      4
+    ],
+    [
+      "Probe",
+      164
+    ],
+    [
+      "VerifyWrite",
+      5
+    ],
+    [
+      "Verify",
+      337
+    ],
+    [
+      "Pause",
+      129
+    ],
+    [
+      "Quiesce",
+      106
+    ],
+    [
+      "DrainPause",
+      171
+    ],
+    [
+      "Disarm",
+      0
+    ],
+    [
+      "Copy",
+      143
+    ],
+    [
+      "FrameworkStop",
+      3457
+    ],
+    [
+      "Digest",
+      8468
+    ],
+    [
+      "StopAck",
+      10
+    ],
+    [
+      "FrameworkRestore",
+      169324
+    ],
+    [
+      "PortAttach",
+      59
+    ],
+    [
+      "Load",
+      169555
+    ],
+    [
+      "Resume",
+      202
+    ],
+    [
+      "Reconnect",
+      1543
+    ],
+    [
+      "ProbeWrite",
+      4
+    ],
+    [
+      "Probe",
+      139
+    ],
+    [
+      "VerifyWrite",
+      5
+    ],
+    [
+      "Verify",
+      520
+    ],
+    [
+      "Pause",
+      157
+    ],
+    [
+      "Quiesce",
+      107
+    ],
+    [
+      "DrainPause",
+      181
+    ],
+    [
+      "Disarm",
+      0
+    ],
+    [
+      "Copy",
+      160
+    ],
+    [
+      "FrameworkStop",
+      4077
+    ],
+    [
+      "Digest",
+      8103
+    ],
+    [
+      "StopAck",
+      10
+    ],
+    [
+      "FrameworkRestore",
+      173748
+    ],
+    [
+      "PortAttach",
+      37
+    ],
+    [
+      "Load",
+      173950
+    ],
+    [
+      "Resume",
+      151
+    ],
+    [
+      "Reconnect",
+      1696
+    ],
+    [
+      "ProbeWrite",
+      8
+    ],
+    [
+      "Probe",
+      325
+    ],
+    [
+      "VerifyWrite",
+      9
+    ],
+    [
+      "Verify",
+      903
+    ],
+    [
+      "Pause",
+      213
+    ],
+    [
+      "Quiesce",
+      115
+    ],
+    [
+      "DrainPause",
+      211
+    ],
+    [
+      "Disarm",
+      0
+    ],
+    [
+      "Copy",
+      144
+    ],
+    [
+      "FrameworkStop",
+      4208
+    ],
+    [
+      "Digest",
+      8927
+    ],
+    [
+      "StopAck",
+      21
+    ],
+    [
+      "FrameworkRestore",
+      163276
+    ],
+    [
+      "PortAttach",
+      51
+    ],
+    [
+      "Load",
+      163673
+    ],
+    [
+      "Resume",
+      150
+    ],
+    [
+      "Reconnect",
+      1480
+    ],
+    [
+      "ProbeWrite",
+      4
+    ],
+    [
+      "Probe",
+      139
+    ],
+    [
+      "VerifyWrite",
+      5
+    ],
+    [
+      "Verify",
+      461
+    ],
+    [
+      "Pause",
+      104
+    ],
+    [
+      "Quiesce",
+      103
+    ],
+    [
+      "DrainPause",
+      183
+    ],
+    [
+      "Disarm",
+      0
+    ],
+    [
+      "Copy",
+      135
+    ],
+    [
+      "FrameworkStop",
+      4094
+    ],
+    [
+      "Digest",
+      8139
+    ],
+    [
+      "StopAck",
+      9
+    ],
+    [
+      "FrameworkRestore",
+      164154
+    ],
+    [
+      "PortAttach",
+      40
+    ],
+    [
+      "Load",
+      164353
+    ],
+    [
+      "Resume",
+      137
+    ],
+    [
+      "Reconnect",
+      1472
+    ],
+    [
+      "ProbeWrite",
+      4
+    ],
+    [
+      "Probe",
+      136
+    ],
+    [
+      "VerifyWrite",
+      4
+    ],
+    [
+      "Verify",
+      479
+    ],
+    [
+      "Pause",
+      114
+    ],
+    [
+      "Quiesce",
+      80
+    ],
+    [
+      "DrainPause",
+      185
+    ],
+    [
+      "Disarm",
+      0
+    ],
+    [
+      "Copy",
+      155
+    ],
+    [
+      "FrameworkStop",
+      4129
+    ],
+    [
+      "Digest",
+      8374
+    ],
+    [
+      "StopAck",
+      10
+    ],
+    [
+      "FrameworkRestore",
+      163881
+    ],
+    [
+      "PortAttach",
+      38
+    ],
+    [
+      "Load",
+      164088
+    ],
+    [
+      "Resume",
+      150
+    ],
+    [
+      "Reconnect",
+      1487
+    ],
+    [
+      "ProbeWrite",
+      3
+    ],
+    [
+      "Probe",
+      152
+    ],
+    [
+      "VerifyWrite",
+      6
+    ],
+    [
+      "Verify",
+      694
+    ],
+    [
+      "Pause",
+      623
+    ],
+    [
+      "Quiesce",
+      95
+    ],
+    [
+      "DrainPause",
+      181
+    ],
+    [
+      "Disarm",
+      0
+    ],
+    [
+      "Copy",
+      149
+    ],
+    [
+      "FrameworkStop",
+      4065
+    ],
+    [
+      "Digest",
+      8159
+    ],
+    [
+      "StopAck",
+      9
+    ],
+    [
+      "FrameworkRestore",
+      164125
+    ],
+    [
+      "PortAttach",
+      38
+    ],
+    [
+      "Load",
+      164311
+    ],
+    [
+      "Resume",
+      133
+    ],
+    [
+      "Reconnect",
+      1448
+    ],
+    [
+      "ProbeWrite",
+      3
+    ],
+    [
+      "Probe",
+      136
+    ],
+    [
+      "VerifyWrite",
+      5
+    ],
+    [
+      "Verify",
+      468
+    ],
+    [
+      "Pause",
+      122
+    ],
+    [
+      "Quiesce",
+      114
+    ],
+    [
+      "DrainPause",
+      198
+    ],
+    [
+      "Disarm",
+      0
+    ],
+    [
+      "Copy",
+      146
+    ],
+    [
+      "FrameworkStop",
+      4078
+    ],
+    [
+      "Digest",
+      7714
+    ],
+    [
+      "StopAck",
+      11
+    ],
+    [
+      "FrameworkRestore",
+      163868
+    ],
+    [
+      "PortAttach",
+      40
+    ],
+    [
+      "Load",
+      164086
+    ],
+    [
+      "Resume",
+      164
+    ],
+    [
+      "Reconnect",
+      1463
+    ],
+    [
+      "ProbeWrite",
+      4
+    ],
+    [
+      "Probe",
+      134
+    ],
+    [
+      "VerifyWrite",
+      5
+    ],
+    [
+      "Verify",
+      499
+    ],
+    [
+      "Pause",
+      107
+    ]
+  ]
+}
