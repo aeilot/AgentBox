@@ -133,9 +133,20 @@ sudo systemd-run --wait --collect --pipe --uid="$(id -u)" \
 
 另一次[原生 VZ 与 GuardedHVF 直接对照](docs/evidence/apple-vz-framework/README.md)中，两者冷启动中位数分别为 **130.77 ms** 和 **101.79 ms**。24 对测试中，托管模式的 GuardedHVF 每次都先就绪。VZ 开发模式使用了更小的专用内核。独立的 6 对追踪显示，VZ 框架启动的 86.87 ms 里，86.28 ms 用于等待回调。
 
+与 Apple 的 [Containerization](https://github.com/apple/containerization) 0.61.0 框架对比，原生 VZ 在 **24 对冷启动中全部更快**：
+
+| 同一 daemon 上的路径 | 冷启动 | 首个正确结果 | 完整生命周期 |
+| --- | ---: | ---: | ---: |
+| 原生 VZ，精简 Guest 并启用启动熵注入 | **133.4 ms** | **155.6 ms** | **160.8 ms** |
+| Containerization worker，通用 Guest | 194.1 ms | 216.1 ms | 221.6 ms |
+
+优势主要来自更小的 Guest。两侧使用同一 Guest 时，原生 VZ 的配对中位数只快 3.0 ms。两条路径底层都是 Virtualization.framework。Apple 的 `container` 命令行[没有测试](docs/evidence/apple-containerization-cold/README.md)。
+
 连续租用 8 次，每次新建虚机时 GuardedHVF 平均耗时 **1,055 ms**，同组 BoxLite 为 **1,889 ms**。另一次对照中，实验性快照回收耗时 **936 ms**，同组 BoxLite 为 **1,908 ms**。每批都交换先后顺序各跑一次，从零库存开始，最后回到零库存。快照回收仅限同一信任域，以上结果仅代表这台机器上的短测。
 
-[VZ 数据与复测](docs/evidence/apple-vz-startup/README.md) · [GuardedHVF 数据](docs/evidence/apple-guarded/README.md) · [复测步骤](apple/README.md#cold-starts-and-contiguous-short-batches) · [在受控 Mac 上接入 GuardedHVF](docs/apple-hvf.md)
+单次租用池现在会在虚机租出时立即准备下一台，前提是宿主有空余容量。在原生 VZ 上，目标为一台的池连续完成 8 个短租约，耗时从 **1,558 ms** 降到 **1,395 ms**。2 至 8 个租约的 24 对批次全部更快。补货与命令同时运行，命令耗时从 22.0 ms 变为 24.8 ms。命令这么短时，每次新建虚机仍然更快，为 1,279 ms。详见[补货实验](docs/evidence/apple-pool-refill/README.md)。
+
+[VZ 数据与复测](docs/evidence/apple-vz-startup/README.md) · [Containerization 对照](docs/evidence/apple-containerization-cold/README.md) · [GuardedHVF 数据](docs/evidence/apple-guarded/README.md) · [复测步骤](apple/README.md#cold-starts-and-contiguous-short-batches) · [在受控 Mac 上接入 GuardedHVF](docs/apple-hvf.md)
 
 ## 从 BoxLite 迁移
 

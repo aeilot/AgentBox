@@ -121,9 +121,20 @@ Each command used a new, exclusive, offline VM with 1 vCPU and 512 MiB. The same
 
 A separate [direct VZ versus GuardedHVF study](docs/evidence/apple-vz-framework/README.md) measured **130.77 ms** and **101.79 ms** median cold spawn respectively. Managed GuardedHVF started faster in all 24 pairs. The VZ development profile used a smaller dedicated kernel. A separate six-pair trace put 86.28 of 86.87 ms inside the wait for the VZ callback.
 
+Against Apple's [Containerization](https://github.com/apple/containerization) 0.61.0 framework, the direct VZ path started faster in **24 of 24 pairs**:
+
+| Path on the same daemon | Cold spawn | First correct result | Total |
+| --- | ---: | ---: | ---: |
+| Direct VZ, lean guest with boot seed | **133.4 ms** | **155.6 ms** | **160.8 ms** |
+| Containerization worker, common guest | 194.1 ms | 216.1 ms | 221.6 ms |
+
+Most of this lead comes from the smaller guest. With the same guest on both sides, direct VZ was 3.0 ms faster at the paired median. Both paths use Virtualization.framework. Apple's `container` command was [not measured](docs/evidence/apple-containerization-cold/README.md).
+
 For eight sequential leases, GuardedHVF averaged **1,055 ms** with a new VM each time versus **1,889 ms** for BoxLite. Its experimental snapshot cycle took **936 ms** versus **1,908 ms** in a separate comparison. Each batch ran in both orders from empty inventory back to empty. Snapshot reuse is restricted to one trust domain. These short runs measure one host.
 
-[VZ results and reproduction](docs/evidence/apple-vz-startup/README.md) · [GuardedHVF results](docs/evidence/apple-guarded/README.md) · [Run the comparison](apple/README.md#cold-starts-and-contiguous-short-batches) · [Deploy GuardedHVF on a controlled Mac](docs/apple-hvf.md)
+Single-use pools now start a replacement as soon as a VM is leased, if the host has spare capacity. On direct VZ, eight short leases from a pool of one fell from **1,558 ms** to **1,395 ms**, and all 24 paired batches of two to eight leases finished sooner. The command itself took 24.8 ms in place of 22.0 ms beside the booting replacement. For commands this short, a new VM each time was still faster at 1,279 ms. See the [refill trial](docs/evidence/apple-pool-refill/README.md).
+
+[VZ results and reproduction](docs/evidence/apple-vz-startup/README.md) · [Containerization comparison](docs/evidence/apple-containerization-cold/README.md) · [GuardedHVF results](docs/evidence/apple-guarded/README.md) · [Run the comparison](apple/README.md#cold-starts-and-contiguous-short-batches) · [Deploy GuardedHVF on a controlled Mac](docs/apple-hvf.md)
 
 ## BoxLite migration
 

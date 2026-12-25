@@ -1,0 +1,24 @@
+{
+  "containerization": "0.61.0",
+  "swift_nio": "2.106.1",
+  "containerization_worker": "fdde775e2dd67aacbe38fe3c5340655c05ea98095a07c38a7c70ff0db28e030f",
+  "native_worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+  "daemon": "e025e9fade8567a5f3acf6a49bb4e310f95288cf8f3ac69d1bda15757947442d",
+  "lean_guest": "sha256:3e3f2c39e599ab1ed00f97a5bb122c73374260ecc1788c948e11f375680ffa72",
+  "common_guest": "sha256:fd758162c15a898d15472f07b1f03706f8dc149a049fe61892b6f2116af2c7b7",
+  "sources": {
+    "apple/Package.swift": "5f42257b5f383174133cc5b08d7b781b346dbc536bfc2bd459a924528238ac4b",
+    "apple/Package.resolved": "724b1a0307f7dd88549358ac8f4bf0d550253c4370d1c00cb60d82c94a938e58",
+    "apple/Sources/AgentBoxApple/Containerization.swift": "788bfdd07fca5bad81748b24e646d185b2b6ce16d69a911bc877a934a5d4289a",
+    "apple/Sources/AgentBoxApple/Worker.swift": "3e16fbb574aac7fd35b2e233d348db141bac62c85c8c0e9a32933783239c5936",
+    "apple/Native/Native.swift": "baa3ed79a4556f87ebba0a34231f831b1d4e5c0e84664b8133e2c8f8a1c2c647",
+    "apple/virtualization.entitlements": "6e65351116b8d88c889b7119c38e7700a750d41f35a4075f947b3feb9000c154"
+  },
+  "swift_flags": [
+    "-c",
+    "release",
+    "-Xswiftc",
+    "-Osize"
+  ],
+  "compiler": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)"
+}

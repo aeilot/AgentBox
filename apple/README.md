@@ -128,7 +128,7 @@ The host pins the [Linux 6.18.70 sources](kernel/build.lock.json), applies a [tw
 - **Fresh boot entropy.** The trusted [worker](Native/Native.swift) appends a version tag and 64 new random bytes from [SecRandomCopyBytes](https://developer.apple.com/documentation/security/secrandomcopybytes%28_%3A_%3A_%3A%29) to that private descriptor. Only a public mode flag appears on the kernel command line. The [guest hook](kernel/vz-boot-seed.h) checks the record, feeds the existing bootloader randomness API, clears the record before unpacking, and requires a ready RNG. The worker truncates and closes its copy after VZ starts. This is an unlinked file, with no promise of forensic erasure on the host filesystem.
 - **Independent lease checks.** [PID 1](../guest/apple-init/src/boot.rs) requires the virtio entropy source, consumes fresh device output and still mixes an independent host seed for every lease, including restores. The original challenge, verification, pause and generation checks remain in force. The mode tag is framing. Trust comes from the locally approved artifacts, host and loader. This profile does not protect against a hostile host.
 
-The seeded profile targets modern virtio PCI and removes unused platform drivers and dynamic debug. The build checks VM generation support and existing hardening options. The [configuration delta](../docs/evidence/apple-vz-framework/builds.json) applies only to this kernel. The compact profile moves additional cold Python files to the same read-only SquashFS device. The worker still attaches no guest network or directory share. For another deployment, qualify and pin the new guest digest independently. Switching back requires the previous image and removing `--apple-boot-seed`.
+The seeded profile targets modern virtio PCI and removes unused platform drivers and dynamic debug. The build checks VM generation support and existing hardening options. The [configuration delta](../docs/evidence/apple-vz-framework/builds.json) applies only to this kernel. The compact profile moves additional cold Python files and all standard library sources to the same read-only SquashFS device. Its sealed bytecode loads without rereading the source. The worker still attaches no guest network or directory share. For another deployment, qualify and pin the new guest digest independently. Switching back requires the previous image and removing `--apple-boot-seed`.
 
 ### Service policy
 
@@ -206,6 +206,41 @@ python3.12 -B tests/apple_cold.py --daemon "$daemon" --worker "$worker" \
 For a kernel-only comparison, use `--control-image` in place of `--hvf-image`. The control needs the same worker, seed policy, ramdisk and layer with a different kernel. To recreate the study's control, build the seeded kernel from [the preceding recipe](https://github.com/aeilot/AgentBox/tree/2039b082c479cc0cf992a0b8280df351d1962b6a/apple/kernel) in a separate checkout. Build a second guest with that kernel and its own verified digest using the same guest builder. Point `--control-image` at the resulting guest directory. Use six pairs each way and report a separate trace.
 
 `--trace` enables nested worker timers. The report counts `FrameworkDisk` inside configuration, and queue dispatch, synchronous submission and Swift continuation inside `FrameworkStart`. The remainder of start measures the wait for the VZ callback. The outer ready interval still includes the guest handshake. The report rejects mixed profiles, duplicate runs and incompatible traces.
+
+### Compare one change at a time
+
+The [latest trials](../docs/evidence/apple-vz-next/README.md) hold everything fixed except one artifact. Replace `--hvf-image` with one of these options. The report refuses a control that changes nothing or changes anything else.
+
+| Option | Only difference | Records |
+| --- | --- | --- |
+| `--control-worker PATH` | Swift worker | Source, flags or toolchain, exactly one of them |
+| `--control-daemon PATH` | `agentboxd` | Both binary digests |
+| `--control-guest DIR` | Ramdisk, optionally the layer | Same kernel |
+| `--control-image DIR` | Kernel | Same user space |
+
+To compare with Apple's Containerization framework, use `--containerization-worker "$base/test-apple"`, optionally with `--containerization-image DIR` for its own guest. That side never uses a boot seed. See the [recorded comparison](../docs/evidence/apple-containerization-cold/README.md).
+
+Build workers with [the recording builder](../tools/build_vz_worker.py), which writes `worker.json` next to the binary: `python3.12 -B tools/build_vz_worker.py --output .build/worker-a`. Run each trial in both orders, then exchange the two artifacts and repeat. Two builds of the same code differed by about 1 ms on this Mac.
+
+### Time complete batches of VZ and GuardedHVF
+
+The variables come from the comparison above. Each strategy uses its own process and output file. Add `--reverse` for a second process with the opposite order.
+
+```sh
+agentbox_batch() {
+  python3.12 -B tests/apple_batch.py "$@" --daemon "$daemon" --worker "$worker" \
+    --vz-image .build/apple-vz-seeded --apple-boot-seed
+}
+agentbox_batch none --hvf-image .build/apple-native --output "$out/none-1.json"
+agentbox_batch none --hvf-image .build/apple-native --reverse --output "$out/none-2.json"
+agentbox_batch pool --hvf-image .build/apple-native --output "$out/pool-1.json"
+agentbox_batch snapshot --output "$out/snapshot-1.json"
+python3.12 -B tools/report_apple_batch.py "$out/none-1.json" "$out/none-2.json"
+```
+
+`none` creates a VM for each lease. `pool` opens an empty single-use pool inside the clock and closes it at the end. `snapshot` keeps one VZ VM for a single trust domain and has no GuardedHVF side. A batch ends when the last VM is destroyed, including unused replacements.
+
+To compare two daemons on VZ, replace `--hvf-image DIR` with `--control-daemon PATH`. The [pool refill trial](../docs/evidence/apple-pool-refill/README.md) shows a complete comparison. Check the refill itself with `tests/refill.py`.
 
 ### Inspect VZ service startup
 
