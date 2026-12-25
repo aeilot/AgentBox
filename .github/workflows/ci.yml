@@ -179,8 +179,20 @@ jobs:
           echo "9a55502a922a090d39532f8455a7ddc5893ce3f4363fc62ac104d5374a9b5ae5  $wheel" | sha256sum -c -
           tar -xzf "$host" -C host --strip-components=1
           (cd host && sha256sum -c --quiet SHA256SUMS)
-          python3 -I host/tools/build_guest.py --offline --cache ../downloads --output guest
-          test "$(cat guest/digest)" = "$(jq -r .image_digest host/release.json)"
+          # Alpine no longer serves the 1.0.0 kernel package. Boot the released user
+          # space on the current kernel, and check that user space against the release.
+          old_kernel=d6fbdea3afa136657b88fbf458f3a03c1acc04242eb27798d413b37e9f5eecbb
+          lock=host/guest/packages.lock.json
+          jq --slurpfile now ../../guest/packages.lock.json '
+            def kernel: startswith("linux-virt-");
+            .x86_64 |= with_entries(select(.key | kernel | not))
+              + ($now[0].x86_64 | with_entries(select(.key | kernel)))' "$lock" > lock.json
+          mv lock.json "$lock"
+          python3 -I host/tools/build_guest.py --arch x86_64 --offline --cache ../downloads \
+            --output guest
+          initrd=$(sha256sum < guest/initrd.gz | cut -d' ' -f1)
+          image=$(printf '%s:%s' "$old_kernel" "$initrd" | sha256sum | cut -d' ' -f1)
+          test "sha256:$image" = "$(jq -r .image_digest host/release.json)"
           ../../.venv/bin/python -m pip install --no-index --no-deps --target sdk "$wheel"
       - name: Build external clients and install the packed Node SDK
         run: |
