@@ -178,6 +178,8 @@ The lifecycle test streams binary data through a daemon outage. The single-slot 
 
 ## Compare direct VZ with GuardedHVF
 
+The [next implementation plan (Chinese)](../docs/apple-next.md) separates worker changes, framework diagnostics and end-to-end batch measurements. It lists the acceptance checks for each experiment.
+
 The [framework study](../docs/evidence/apple-vz-framework/README.md) compares cold VMs with one SDK command and separate temporary daemons. Build the [native supervisor](#native-guest-supervisor), [seeded VZ guest](#faster-cold-boot-on-direct-vz), release daemon and Swift worker above. Follow the [GuardedHVF preflight](../docs/apple-hvf.md#build-and-qualify-locally) on the same Mac. Keep the reviewed QEMU on `PATH`. The tests use Python 3.12 with assertions, with no BoxLite wheel or OCI layout required.
 
 Run the commands sequentially. Use a fresh output directory each time. The harness requires an even 2–12 measured pairs and keeps the excluded warmup. Each VM starts after the SDK request, without a pool or snapshot. The two profiles use different guest artifacts with identical work. The optional common-guest command uses the unseeded layered image on both sides.
