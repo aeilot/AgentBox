@@ -11,31 +11,77 @@ import tempfile
 import time
 from pathlib import Path
 
-from apple_measure import host_metadata, profile_metadata
+from apple_measure import host_metadata, profile_metadata, worker_stages
 from harness import ROOT, Host
 from lifecycle import project, rows
-from vz_boot_seed import APPLE, compile_worker
 
 sys.path.insert(0, str(ROOT / "tools"))
-from report_vz_service import SERVICE, align, mean_windows  # noqa: E402
+from build_vz_worker import NAME, SOURCES, build  # noqa: E402
+from report_vz_service import SERVICE, STAGES, group_events, join, summarize  # noqa: E402
+
+WORKER = SOURCES[0]
+
+
+CLOCK = "service_ticks "
 
 
 def instrument(directory):
-    source = (APPLE / "Sources/AgentBoxApple/Worker.swift").read_text()
-    anchor = """instance.vzVirtualMachine.start { result in
-                    let callback = StageTimer()"""
-    assert source.count(anchor) == 1, "update the VZ clock boundaries"
-    stamped = r"""let call = mach_continuous_time()
+    """Stamp one start on the unified log's clock. Print after the last boundary."""
+    source = (ROOT / WORKER).read_text()
+
+    def edit(before, after):
+        nonlocal source
+        assert source.count(before) == 1, "update the VZ clock boundaries"
+        source = source.replace(before, after)
+
+    edit(
+        "@main\nstruct Worker {",
+        """// Written only on the VZ queue, then read after the continuation resumes.
+final class LaunchClock: @unchecked Sendable {
+    var ticks = [UInt64](repeating: 0, count: 5)
+}
+
+@main
+struct Worker {""",
+    )
+    edit(
+        """        let bounds: Boundaries = try await""",
+        """        let clock = LaunchClock()
+        let requested = mach_continuous_time()
+        let bounds: Boundaries = try await""",
+    )
+    edit(
+        """                instance.vzVirtualMachine.start { result in
+                    let callback = StageTimer()""",
+        """                clock.ticks[1] = mach_continuous_time()
                 instance.vzVirtualMachine.start { result in
-                    let stop = mach_continuous_time()
-                    let callback = StageTimer()
-                    var scale = mach_timebase_info_data_t()
-                    mach_timebase_info(&scale)
-                    let line = "service_ticks \(call) \(stop) \(scale.numer) \(scale.denom)\n"
-                    FileHandle.standardError.write(Data(line.utf8))"""
-    worker = directory / "Worker.swift"
-    worker.write_text(source.replace(anchor, stamped))
-    return compile_worker(directory, "vz-service-clock", worker, APPLE / "Native/Native.swift")
+                    clock.ticks[3] = mach_continuous_time()
+                    let callback = StageTimer()""",
+    )
+    edit(
+        """                entered.finish("FrameworkSubmit")""",
+        """                clock.ticks[2] = mach_continuous_time()
+                entered.finish("FrameworkSubmit")""",
+    )
+    edit(
+        """        let resumed = StageTimer()
+""",
+        """        let resumed = StageTimer()
+        clock.ticks[4] = mach_continuous_time()
+        clock.ticks[0] = requested
+        var scale = mach_timebase_info_data_t()
+        mach_timebase_info(&scale)
+        let stamps = clock.ticks.map(String.init) + [String(scale.numer), String(scale.denom)]
+        FileHandle.standardError.write(
+            Data(("service_ticks " + stamps.joined(separator: " ") + "\\n").utf8))
+""",
+    )
+    for name in SOURCES:
+        path = directory / "source" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / name).read_bytes())
+    (directory / "source" / WORKER).write_text(source)
+    return build(directory / "source", directory / "worker")
 
 
 def services():
@@ -51,12 +97,10 @@ def services():
     return result
 
 
-def events_by_pid(clocks, seconds):
+def events_by_pid(pids, seconds):
     # Filter before reading messages. Reject ambiguous concurrent launches.
-    data = {pid: [] for pid in clocks}
-    pids = ",".join(str(pid) for pid in clocks)
-    predicate = f'process == "{SERVICE}" AND processID IN {{{pids}}}'
-    lines = subprocess.check_output(
+    chosen = ",".join(str(pid) for pid in pids)
+    text = subprocess.check_output(
         [
             "/usr/bin/log",
             "show",
@@ -67,25 +111,30 @@ def events_by_pid(clocks, seconds):
             "--info",
             "--debug",
             "--predicate",
-            predicate,
+            f'process == "{SERVICE}" AND processID IN {{{chosen}}}',
         ],
         text=True,
         timeout=30,
     )
-    for line in lines.splitlines():
-        if not line.startswith("{"):
-            continue
-        event = json.loads(line)
-        if (pid := event.get("processID")) in clocks:
-            data[pid].append(event)
-    return [align(data[pid], bounds) for pid, bounds in clocks.items()]
+    return group_events(text, pids)
 
 
 def clock(host):
-    slot = rows(host, "bind")[-1]
-    path = host.db / "slots" / slot["slot"] / "worker.log"
-    (line,) = [s for s in path.read_text().splitlines() if s.startswith("service_ticks ")]
-    return tuple(map(int, line.split()[1:]))
+    slot = rows(host, "bind")[-1]["slot"]
+    path = host.db / "slots" / slot / "worker.log"
+    (line,) = [s for s in path.read_text().splitlines() if s.startswith(CLOCK)]
+    recorded = [(k, us) for k, us in worker_stages(host, slot) if k in STAGES]
+    assert len(recorded) == len(STAGES), "missing or duplicate stage"
+    return tuple(map(int, line.split()[1:])), dict(recorded)
+
+
+async def gone(pid):
+    """The service must leave with its VM. Otherwise it belonged to another launch."""
+    for _ in range(200):
+        if pid not in services():
+            return
+        await asyncio.sleep(0.01)
+    raise RuntimeError("the new VZ service outlived this VM")
 
 
 async def collect(host, rounds):
@@ -106,6 +155,7 @@ async def collect(host, rounds):
             await vm.stop()
             receipt = await group.wait_reclaimed(vm.batch_id)
             assert receipt.destroyed == 1 and receipt.reset_verified == 0
+        await gone(pid)
         state = host.inspect()
         assert state["slots"] == state["reserved_mib"] == 0
     assert not rows(host, "quarantine")
@@ -131,11 +181,13 @@ def main():
     args.cgroup_root = None
     os.environ["AGENTBOX_TRACE_VZ"] = "1"
     with tempfile.TemporaryDirectory(prefix="abx-vz-service-") as lab:
-        args.worker = instrument(Path(lab))
+        record = instrument(Path(lab))
+        args.worker = Path(lab) / "worker" / NAME
         with Host(args, slots=1, pool=False) as host:
             env = dict(
                 **host_metadata(host.daemon, Path(__file__)),
                 guest=host.digest,
+                worker_build=record,
                 **profile_metadata(host, args),
             )
             start = time.monotonic()
@@ -143,9 +195,10 @@ def main():
     # The unified log may lag the callback. Only successful, complete joins
     # are usable. Never serialize the process IDs, absolute ticks or messages.
     time.sleep(0.5)
-    samples = events_by_pid(clocks, int(time.monotonic() - start) + 3)
-    report = dict(environment=env, warmups=samples[:1], samples=samples[1:])
-    summary = mean_windows(report["samples"])
+    events = events_by_pid(clocks, int(time.monotonic() - start) + 3)
+    samples = [join(events[pid], *measured) for pid, measured in clocks.items()]
+    report = dict(schema=2, environment=env, warmups=samples[:1], samples=samples[1:])
+    summary = summarize(report["samples"])
     with args.output.open("x") as f:
         print(json.dumps(report, indent=2), file=f)
     print(json.dumps(summary, indent=2))

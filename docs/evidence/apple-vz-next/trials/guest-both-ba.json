@@ -1,0 +1,326 @@
+{
+  "schema": 1,
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "host_build": "26B131",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "measurement_helper": "49f2d1a2a5244931536de9883d39db51fd6e32ad2feda4514937a1166873b361",
+    "harness": "42d72eb1d7299e54ab45e6bb6d8531af510521454e71ad71514fce5a86fae8b4",
+    "agentbox_base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+    "agentbox_binary": "f2e733c8fc35d90f1bdb088e26534a2f6ced4d5797aecd945c20b57f50f201bb",
+    "comparison": "guest",
+    "profiles": {
+      "VZ": {
+        "guest": "sha256:3e3f2c39e599ab1ed00f97a5bb122c73374260ecc1788c948e11f375680ffa72",
+        "agentbox_accel": "apple",
+        "apple_worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+        "apple_boot_seed": true,
+        "qemu_sha256": null,
+        "hvf_policy_sha256": null,
+        "hvf_managed": false,
+        "dev": true,
+        "cgroups": false,
+        "hvf_backend_sha256": null,
+        "hvf_backend": null,
+        "agentbox_policy": "776098348cb08436dc17c3e74e3a8dea4cff58fcc4abf31a84d1c4a775e44b39",
+        "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+        "initrd": "59774caf3633d6fc816085ea3b903f7fa5eab25522db74b431dd2021cfbc3bbf",
+        "runtime_layer": "f277b46b17ae96f91d170c546755df59558c72005f43a8c1dd23ddf562ddc566"
+      },
+      "VZGuestControl": {
+        "guest": "sha256:5957b24db332500477ccf491e4665f6e109fd5a432db74baee8a740aa7687e25",
+        "agentbox_accel": "apple",
+        "apple_worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+        "apple_boot_seed": true,
+        "qemu_sha256": null,
+        "hvf_policy_sha256": null,
+        "hvf_managed": false,
+        "dev": true,
+        "cgroups": false,
+        "hvf_backend_sha256": null,
+        "hvf_backend": null,
+        "agentbox_policy": "db03873c6793fd930fe66092b9d8824c61679a0871b79ab11ff1e7dcd23f0e90",
+        "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+        "initrd": "be39de3f6fa9cb5ad184fb7562829e652f93383e079caecad14930d184d70fc0",
+        "runtime_layer": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07"
+      }
+    },
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "baseline_first": true,
+    "trace": false,
+    "mode": "none",
+    "reservation_mib": 768,
+    "resources": {
+      "reuse": "none",
+      "isolation": "microvm",
+      "sharing": "exclusive",
+      "guest_memory": "512MiB",
+      "network": "none",
+      "vcpus": 1
+    },
+    "load_before": [
+      4.30517578125,
+      4.5234375,
+      4.71826171875
+    ],
+    "load_after": [
+      4.4404296875,
+      4.5478515625,
+      4.7255859375
+    ]
+  },
+  "warmups": [
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 135.307708,
+        "execute_ms": 22.3235,
+        "reclaim_ms": 4.295291,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZGuestControl": {
+        "spawn_ms": 134.402,
+        "execute_ms": 21.575292,
+        "reclaim_ms": 5.677917,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "first": "VZGuestControl",
+      "VZGuestControl": {
+        "spawn_ms": 133.232541,
+        "execute_ms": 22.31825,
+        "reclaim_ms": 5.217292,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 131.908583,
+        "execute_ms": 22.620959,
+        "reclaim_ms": 5.357208,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 133.533083,
+        "execute_ms": 22.308333,
+        "reclaim_ms": 5.567917,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZGuestControl": {
+        "spawn_ms": 133.880334,
+        "execute_ms": 21.260958,
+        "reclaim_ms": 5.465042,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZGuestControl",
+      "VZGuestControl": {
+        "spawn_ms": 134.519834,
+        "execute_ms": 21.518708,
+        "reclaim_ms": 4.177291,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 132.867959,
+        "execute_ms": 22.124666,
+        "reclaim_ms": 5.356375,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 132.902333,
+        "execute_ms": 22.568709,
+        "reclaim_ms": 5.247958,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZGuestControl": {
+        "spawn_ms": 133.879125,
+        "execute_ms": 21.355,
+        "reclaim_ms": 5.254416,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZGuestControl",
+      "VZGuestControl": {
+        "spawn_ms": 132.444375,
+        "execute_ms": 21.298625,
+        "reclaim_ms": 5.367541,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 133.281958,
+        "execute_ms": 24.485917,
+        "reclaim_ms": 5.330041,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 134.6205,
+        "execute_ms": 21.70325,
+        "reclaim_ms": 5.341708,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZGuestControl": {
+        "spawn_ms": 135.663917,
+        "execute_ms": 21.931875,
+        "reclaim_ms": 5.443542,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZGuestControl",
+      "VZGuestControl": {
+        "spawn_ms": 134.21725,
+        "execute_ms": 22.064333,
+        "reclaim_ms": 5.276083,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 133.10075,
+        "execute_ms": 21.12625,
+        "reclaim_ms": 5.273042,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 132.872958,
+        "execute_ms": 21.779875,
+        "reclaim_ms": 5.518125,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZGuestControl": {
+        "spawn_ms": 134.909875,
+        "execute_ms": 22.216,
+        "reclaim_ms": 5.622708,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZGuestControl",
+      "VZGuestControl": {
+        "spawn_ms": 133.274333,
+        "execute_ms": 22.397458,
+        "reclaim_ms": 5.4135,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 132.87,
+        "execute_ms": 22.439834,
+        "reclaim_ms": 5.259667,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 135.482083,
+        "execute_ms": 22.218792,
+        "reclaim_ms": 5.292833,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZGuestControl": {
+        "spawn_ms": 133.337458,
+        "execute_ms": 25.372042,
+        "reclaim_ms": 5.514458,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZGuestControl",
+      "VZGuestControl": {
+        "spawn_ms": 139.225916,
+        "execute_ms": 24.106792,
+        "reclaim_ms": 5.547,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 135.884042,
+        "execute_ms": 22.8465,
+        "reclaim_ms": 4.374625,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 137.071583,
+        "execute_ms": 25.418375,
+        "reclaim_ms": 5.963042,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZGuestControl": {
+        "spawn_ms": 133.286333,
+        "execute_ms": 20.908,
+        "reclaim_ms": 4.439833,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "audit": {
+    "VZ": {
+      "distinct_slots": 13,
+      "generations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group_changes": 12,
+      "reservations": 13,
+      "resets": 0,
+      "destroyed": 13,
+      "final_slots": 0,
+      "final_reserved_mib": 0,
+      "cpu_unknown_intervals": 39
+    },
+    "VZGuestControl": {
+      "distinct_slots": 13,
+      "generations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group_changes": 12,
+      "reservations": 13,
+      "resets": 0,
+      "destroyed": 13,
+      "final_slots": 0,
+      "final_reserved_mib": 0,
+      "cpu_unknown_intervals": 39
+    }
+  }
+}

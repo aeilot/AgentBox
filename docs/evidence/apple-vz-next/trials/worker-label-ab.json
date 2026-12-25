@@ -1,0 +1,380 @@
+{
+  "schema": 1,
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "host_build": "26B131",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "measurement_helper": "49f2d1a2a5244931536de9883d39db51fd6e32ad2feda4514937a1166873b361",
+    "harness": "5dcbc771d2e861b65d331f6d1217740f143ee6b51cd86b2ad2f41a418d04e98a",
+    "agentbox_base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+    "agentbox_binary": "dce3c1aca05c712ae3ace38cdc533a5e1e31fdb88cc9e6e6a8e3f57ab97c047e",
+    "comparison": "worker",
+    "profiles": {
+      "VZ": {
+        "guest": "sha256:5957b24db332500477ccf491e4665f6e109fd5a432db74baee8a740aa7687e25",
+        "agentbox_accel": "apple",
+        "apple_worker": "bd7de00df734fa3b0f58de2dc4b00b78deda9f3709cc7236cf6c77e4901a706b",
+        "apple_boot_seed": true,
+        "qemu_sha256": null,
+        "hvf_policy_sha256": null,
+        "hvf_managed": false,
+        "dev": true,
+        "cgroups": false,
+        "hvf_backend_sha256": null,
+        "hvf_backend": null,
+        "agentbox_policy": "741fabffc470dff5c7a21326e8b350a8c02b4d8712752c2a3e871fd68169a999",
+        "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+        "initrd": "be39de3f6fa9cb5ad184fb7562829e652f93383e079caecad14930d184d70fc0",
+        "runtime_layer": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07",
+        "worker_build": {
+          "schema": 1,
+          "sha256": "bd7de00df734fa3b0f58de2dc4b00b78deda9f3709cc7236cf6c77e4901a706b",
+          "base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+          "modified": [
+            "apple/Native/Native.swift"
+          ],
+          "sources": {
+            "apple/Sources/AgentBoxApple/Worker.swift": "3e16fbb574aac7fd35b2e233d348db141bac62c85c8c0e9a32933783239c5936",
+            "apple/Native/Native.swift": "648095ab3e1594f603c6d2ae539b2a5bc8266a485d9f6df449fc441a56c9d548",
+            "apple/virtualization.entitlements": "6e65351116b8d88c889b7119c38e7700a750d41f35a4075f947b3feb9000c154"
+          },
+          "flags": [
+            "-swift-version",
+            "6",
+            "-Osize",
+            "-parse-as-library",
+            "-target",
+            "arm64-apple-macosx26.0",
+            "-Xlinker",
+            "-dead_strip"
+          ],
+          "compiler": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+          "sdk": "27.3 26C57",
+          "entitlements": {
+            "com.apple.security.virtualization": true
+          }
+        }
+      },
+      "VZWorkerControl": {
+        "guest": "sha256:5957b24db332500477ccf491e4665f6e109fd5a432db74baee8a740aa7687e25",
+        "agentbox_accel": "apple",
+        "apple_worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+        "apple_boot_seed": true,
+        "qemu_sha256": null,
+        "hvf_policy_sha256": null,
+        "hvf_managed": false,
+        "dev": true,
+        "cgroups": false,
+        "hvf_backend_sha256": null,
+        "hvf_backend": null,
+        "agentbox_policy": "fa155886dc02aa67c517f7c3a6db87ffa728b8f0630f72beae762b089f1c2bc3",
+        "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+        "initrd": "be39de3f6fa9cb5ad184fb7562829e652f93383e079caecad14930d184d70fc0",
+        "runtime_layer": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07",
+        "worker_build": {
+          "schema": 1,
+          "sha256": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+          "base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+          "modified": [],
+          "sources": {
+            "apple/Sources/AgentBoxApple/Worker.swift": "3e16fbb574aac7fd35b2e233d348db141bac62c85c8c0e9a32933783239c5936",
+            "apple/Native/Native.swift": "baa3ed79a4556f87ebba0a34231f831b1d4e5c0e84664b8133e2c8f8a1c2c647",
+            "apple/virtualization.entitlements": "6e65351116b8d88c889b7119c38e7700a750d41f35a4075f947b3feb9000c154"
+          },
+          "flags": [
+            "-swift-version",
+            "6",
+            "-Osize",
+            "-parse-as-library",
+            "-target",
+            "arm64-apple-macosx26.0",
+            "-Xlinker",
+            "-dead_strip"
+          ],
+          "compiler": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+          "sdk": "27.3 26C57",
+          "entitlements": {
+            "com.apple.security.virtualization": true
+          }
+        }
+      }
+    },
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "baseline_first": false,
+    "trace": false,
+    "mode": "none",
+    "reservation_mib": 768,
+    "resources": {
+      "reuse": "none",
+      "isolation": "microvm",
+      "sharing": "exclusive",
+      "guest_memory": "512MiB",
+      "network": "none",
+      "vcpus": 1
+    },
+    "load_before": [
+      3.9755859375,
+      4.40380859375,
+      4.44287109375
+    ],
+    "load_after": [
+      3.8173828125,
+      4.36376953125,
+      4.42822265625
+    ]
+  },
+  "warmups": [
+    {
+      "first": "VZWorkerControl",
+      "VZWorkerControl": {
+        "spawn_ms": 129.380584,
+        "execute_ms": 21.33225,
+        "reclaim_ms": 5.426209,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 127.485291,
+        "execute_ms": 22.51475,
+        "reclaim_ms": 4.193167,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 128.965375,
+        "execute_ms": 21.910208,
+        "reclaim_ms": 5.284875,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZWorkerControl": {
+        "spawn_ms": 131.519834,
+        "execute_ms": 21.331083,
+        "reclaim_ms": 5.29675,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZWorkerControl",
+      "VZWorkerControl": {
+        "spawn_ms": 131.697917,
+        "execute_ms": 21.2875,
+        "reclaim_ms": 5.531042,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 134.418167,
+        "execute_ms": 20.7915,
+        "reclaim_ms": 5.2685,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 132.726666,
+        "execute_ms": 21.634917,
+        "reclaim_ms": 5.604084,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZWorkerControl": {
+        "spawn_ms": 131.972583,
+        "execute_ms": 23.141875,
+        "reclaim_ms": 5.375708,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZWorkerControl",
+      "VZWorkerControl": {
+        "spawn_ms": 132.318541,
+        "execute_ms": 21.176459,
+        "reclaim_ms": 5.677875,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 128.932041,
+        "execute_ms": 22.348792,
+        "reclaim_ms": 5.343042,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 130.991458,
+        "execute_ms": 21.098875,
+        "reclaim_ms": 5.457042,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZWorkerControl": {
+        "spawn_ms": 134.31575,
+        "execute_ms": 21.51775,
+        "reclaim_ms": 5.219875,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZWorkerControl",
+      "VZWorkerControl": {
+        "spawn_ms": 131.458708,
+        "execute_ms": 21.279833,
+        "reclaim_ms": 5.543167,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 133.105417,
+        "execute_ms": 22.428541,
+        "reclaim_ms": 5.709833,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 133.315583,
+        "execute_ms": 21.296083,
+        "reclaim_ms": 5.45675,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZWorkerControl": {
+        "spawn_ms": 132.24475,
+        "execute_ms": 22.298791,
+        "reclaim_ms": 5.4335,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZWorkerControl",
+      "VZWorkerControl": {
+        "spawn_ms": 130.68275,
+        "execute_ms": 22.486708,
+        "reclaim_ms": 5.278834,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 132.250792,
+        "execute_ms": 21.640458,
+        "reclaim_ms": 4.003,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 130.091917,
+        "execute_ms": 21.910541,
+        "reclaim_ms": 5.507,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZWorkerControl": {
+        "spawn_ms": 129.799583,
+        "execute_ms": 22.239959,
+        "reclaim_ms": 5.440333,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZWorkerControl",
+      "VZWorkerControl": {
+        "spawn_ms": 132.781125,
+        "execute_ms": 21.171417,
+        "reclaim_ms": 5.377375,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 129.296542,
+        "execute_ms": 21.84775,
+        "reclaim_ms": 4.035,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 131.418375,
+        "execute_ms": 20.905,
+        "reclaim_ms": 5.318709,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZWorkerControl": {
+        "spawn_ms": 131.667625,
+        "execute_ms": 21.495625,
+        "reclaim_ms": 5.502958,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZWorkerControl",
+      "VZWorkerControl": {
+        "spawn_ms": 130.895834,
+        "execute_ms": 22.010083,
+        "reclaim_ms": 5.405166,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 131.634333,
+        "execute_ms": 21.812917,
+        "reclaim_ms": 5.541125,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "audit": {
+    "VZ": {
+      "distinct_slots": 13,
+      "generations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group_changes": 12,
+      "reservations": 13,
+      "resets": 0,
+      "destroyed": 13,
+      "final_slots": 0,
+      "final_reserved_mib": 0,
+      "cpu_unknown_intervals": 39
+    },
+    "VZWorkerControl": {
+      "distinct_slots": 13,
+      "generations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group_changes": 12,
+      "reservations": 13,
+      "resets": 0,
+      "destroyed": 13,
+      "final_slots": 0,
+      "final_reserved_mib": 0,
+      "cpu_unknown_intervals": 39
+    }
+  }
+}

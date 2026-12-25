@@ -1,4 +1,4 @@
-"""Pair direct VZ with managed GuardedHVF or a control kernel on one Mac."""
+"""Pair direct VZ with managed GuardedHVF, or with one changed VZ part, on one Mac."""
 
 import argparse
 import asyncio
@@ -17,35 +17,75 @@ from harness import ROOT, Host
 from lifecycle import project, rows
 
 sys.path.insert(0, str(ROOT / "tools"))
-from report_apple_cold import check_control, summarize  # noqa: E402
+from build_vz_worker import describe  # noqa: E402
+from report_apple_cold import check_control, check_workers, summarize  # noqa: E402
+
+
+def sides(args):
+    """The comparison kind, then the daemon, image and worker of VZ and its baseline."""
+    daemon, image, worker = ours = (args.daemon, args.vz_image, args.worker)
+    if args.hvf_image:
+        kind, name, other = "guardedhvf", "GuardedHVF", (daemon, args.hvf_image, None)
+    elif args.control_worker:
+        kind, name, other = "worker", "VZWorkerControl", (daemon, image, args.control_worker)
+    elif args.control_daemon:
+        kind, name, other = "daemon", "VZDaemonControl", (args.control_daemon, image, worker)
+    elif args.control_guest:
+        kind, name, other = "guest", "VZGuestControl", (daemon, args.control_guest, worker)
+    elif args.containerization_worker:
+        kind, name = "containerization", "Containerization"
+        other = (daemon, args.containerization_image or image, args.containerization_worker)
+    else:
+        kind, name, other = "kernel", "VZControl", (daemon, args.control_image, worker)
+    return kind, {"VZ": ours, name: other}
 
 
 def configure(args, stack):
-    hosts, profiles = {}, {}
-    baseline = (
-        ("GuardedHVF", args.hvf_image) if args.hvf_image else ("VZControl", args.control_image)
-    )
-    for name, image in (("VZ", args.vz_image), baseline):
+    comparison, pair = sides(args)
+    builds = {}
+    if comparison == "worker":
+        # Refuse an unknown or repeated worker before any service or clock.
+        builds = {name: describe(worker) for name, (*_, worker) in pair.items()}
+        check_workers(*builds.values())
+    hosts, configs = {}, {}
+    for name, (daemon, image, worker) in pair.items():
         native = name != "GuardedHVF"
         config = SimpleNamespace(
-            daemon=args.daemon,
+            daemon=daemon,
             arch="aarch64",
             mode="none",
             dev=native,
             cgroup_root=None,
             runtime_layer=True,
-            worker=args.worker,
+            worker=worker,
             accel="apple" if native else "hvf-guarded",
-            apple_boot_seed=native and args.apple_boot_seed,
+            apple_boot_seed=native and name != "Containerization" and args.apple_boot_seed,
             image_dir=image.resolve(strict=True),
         )
         host = Host(config, slots=1, pool=False)
         if not native:
             host.args.append("--hvf-managed")
         hosts[name] = stack.enter_context(host)
-        profiles[name] = dict(guest=host.digest, **profile_metadata(host, config))
-    check_control(profiles)
-    return hosts, profiles
+        configs[name] = config
+
+    def identify():
+        """Ask each daemon and reread each artifact. Also used after the clocks."""
+        profiles = {
+            name: dict(guest=host.digest, **profile_metadata(host, configs[name]))
+            for name, host in hosts.items()
+        }
+        for name in builds:
+            profiles[name]["worker_build"] = describe(configs[name].worker)
+        if comparison == "daemon":
+            for name, config in configs.items():
+                binary = sha256(config.daemon.read_bytes()).hexdigest()
+                profiles[name]["agentbox_binary"] = binary
+        check_control(profiles, comparison)
+        return dict(
+            host_metadata(args.daemon, Path(__file__)), comparison=comparison, profiles=profiles
+        )
+
+    return hosts, identify
 
 
 def empty(host):
@@ -85,7 +125,7 @@ async def sample(host, group, trace):
     return record
 
 
-def audit(host, groups, count):
+def audit(host, groups, count, destroyed):
     bindings = rows(host, "bind")
     assert len(bindings) == count and not rows(host, "quarantine")
     assert groups[0].id != groups[1].id
@@ -102,17 +142,18 @@ def audit(host, groups, count):
         ),
         reservations=report["reservations"],
         resets=report["verified_resets"],
+        destroyed=destroyed,
         final_slots=report["active_reservations"],
         final_reserved_mib=final["reserved_mib"],
         cpu_unknown_intervals=report["unknown_intervals"],
     )
 
 
-async def trial(args, hosts, profiles):
+async def trial(args, hosts, identify):
+    identity = identify()
     env = dict(
-        **host_metadata(args.daemon, Path(__file__)),
+        **identity,
         command=sha256(probe.encode()).hexdigest(),
-        profiles=profiles,
         baseline_first=args.baseline_first,
         trace=args.trace,
         mode="none",
@@ -122,9 +163,10 @@ async def trial(args, hosts, profiles):
     for name, host in hosts.items():
         groups[name] = [await project(host, g, allow=False) for g in ("alpha", "beta")]
         profile = dict(host.profile, reuse="none")
-        assert profile.pop("image") == profiles[name]["guest"]
+        assert profile.pop("image") == env["profiles"][name]["guest"]
         assert env.setdefault("resources", profile) == profile
     names = tuple(hosts)
+    destroyed = dict.fromkeys(names, 0)
     result = dict(schema=1, environment=env, warmups=[], samples=[], audit={})
     for i in range(args.rounds + 1):
         if i == 1:
@@ -134,13 +176,15 @@ async def trial(args, hosts, profiles):
         for name in order:
             empty(hosts[name])
             pair[name] = await sample(hosts[name], groups[name][i % 2], args.trace)
+            destroyed[name] += 1  # sample() has checked this lease's receipt
         assert pair["VZ"]["probe"] == pair[names[1]]["probe"]
         result["samples" if i else "warmups"].append(pair)
     env["load_after"] = os.getloadavg()
     for name, host in hosts.items():
-        result["audit"][name] = audit(host, groups[name], args.rounds + 1)
+        result["audit"][name] = audit(host, groups[name], args.rounds + 1, destroyed[name])
         for group in groups[name]:
             await group.delete()
+    assert identify() == identity, "an artifact changed during the run"
     return result
 
 
@@ -154,6 +198,25 @@ def main():
     other.add_argument(
         "--control-image", type=Path, help="same VZ worker and user space, different kernel"
     )
+    other.add_argument(
+        "--control-worker",
+        type=Path,
+        help="same VZ image, different worker, both from tools/build_vz_worker.py",
+    )
+    other.add_argument(
+        "--control-daemon", type=Path, help="same VZ image and worker, different agentboxd"
+    )
+    other.add_argument(
+        "--control-guest", type=Path, help="same VZ kernel and worker, different user space"
+    )
+    other.add_argument(
+        "--containerization-worker",
+        type=Path,
+        help="Apple's Containerization worker. It never uses a boot seed",
+    )
+    parser.add_argument(
+        "--containerization-image", type=Path, help="its guest, by default the VZ image"
+    )
     parser.add_argument("--apple-boot-seed", action="store_true")
     parser.add_argument("--baseline-first", action="store_true")
     parser.add_argument("--trace", action="store_true", help="separate diagnostic runs only")
@@ -162,6 +225,8 @@ def main():
     args = parser.parse_args()
     if not __debug__ or platform.system() != "Darwin" or platform.machine() != "arm64":
         parser.error("run on Apple Silicon with Python assertions enabled")
+    if args.containerization_image and not args.containerization_worker:
+        parser.error("--containerization-image needs --containerization-worker")
     if args.output.exists():
         parser.error("refusing to overwrite an existing run")
     os.environ["AGENTBOX_TRACE_HVF"] = os.environ["AGENTBOX_TRACE_VZ"] = str(int(args.trace))

@@ -1,0 +1,328 @@
+{
+  "schema": 1,
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "host_build": "26B131",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "measurement_helper": "49f2d1a2a5244931536de9883d39db51fd6e32ad2feda4514937a1166873b361",
+    "harness": "42d72eb1d7299e54ab45e6bb6d8531af510521454e71ad71514fce5a86fae8b4",
+    "agentbox_base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+    "agentbox_binary": "101e2aac662063e55f9ccb0456a12c77431202cd3c5386207a1680c6092751f8",
+    "comparison": "daemon",
+    "profiles": {
+      "VZ": {
+        "guest": "sha256:5957b24db332500477ccf491e4665f6e109fd5a432db74baee8a740aa7687e25",
+        "agentbox_accel": "apple",
+        "apple_worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+        "apple_boot_seed": true,
+        "qemu_sha256": null,
+        "hvf_policy_sha256": null,
+        "hvf_managed": false,
+        "dev": true,
+        "cgroups": false,
+        "hvf_backend_sha256": null,
+        "hvf_backend": null,
+        "agentbox_policy": "25692c7bf085a6077ae1caaf30a1e1207300cb064286a70ad6f5702b36b671a8",
+        "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+        "initrd": "be39de3f6fa9cb5ad184fb7562829e652f93383e079caecad14930d184d70fc0",
+        "runtime_layer": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07",
+        "agentbox_binary": "101e2aac662063e55f9ccb0456a12c77431202cd3c5386207a1680c6092751f8"
+      },
+      "VZDaemonControl": {
+        "guest": "sha256:5957b24db332500477ccf491e4665f6e109fd5a432db74baee8a740aa7687e25",
+        "agentbox_accel": "apple",
+        "apple_worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+        "apple_boot_seed": true,
+        "qemu_sha256": null,
+        "hvf_policy_sha256": null,
+        "hvf_managed": false,
+        "dev": true,
+        "cgroups": false,
+        "hvf_backend_sha256": null,
+        "hvf_backend": null,
+        "agentbox_policy": "db03873c6793fd930fe66092b9d8824c61679a0871b79ab11ff1e7dcd23f0e90",
+        "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+        "initrd": "be39de3f6fa9cb5ad184fb7562829e652f93383e079caecad14930d184d70fc0",
+        "runtime_layer": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07",
+        "agentbox_binary": "f2e733c8fc35d90f1bdb088e26534a2f6ced4d5797aecd945c20b57f50f201bb"
+      }
+    },
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "baseline_first": false,
+    "trace": false,
+    "mode": "none",
+    "reservation_mib": 768,
+    "resources": {
+      "reuse": "none",
+      "isolation": "microvm",
+      "sharing": "exclusive",
+      "guest_memory": "512MiB",
+      "network": "none",
+      "vcpus": 1
+    },
+    "load_before": [
+      2.8662109375,
+      4.33251953125,
+      4.66455078125
+    ],
+    "load_after": [
+      2.79638671875,
+      4.29345703125,
+      4.64892578125
+    ]
+  },
+  "warmups": [
+    {
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "spawn_ms": 132.275875,
+        "execute_ms": 21.521,
+        "reclaim_ms": 5.498042,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 130.409375,
+        "execute_ms": 21.348416,
+        "reclaim_ms": 5.259417,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 130.514959,
+        "execute_ms": 20.912333,
+        "reclaim_ms": 5.371375,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZDaemonControl": {
+        "spawn_ms": 132.865125,
+        "execute_ms": 21.343375,
+        "reclaim_ms": 5.208583,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "spawn_ms": 132.719,
+        "execute_ms": 22.418625,
+        "reclaim_ms": 5.163125,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 129.719417,
+        "execute_ms": 22.351167,
+        "reclaim_ms": 5.274417,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 129.992209,
+        "execute_ms": 23.374,
+        "reclaim_ms": 5.271333,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZDaemonControl": {
+        "spawn_ms": 131.830334,
+        "execute_ms": 24.053,
+        "reclaim_ms": 5.232583,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "spawn_ms": 128.922916,
+        "execute_ms": 21.407959,
+        "reclaim_ms": 5.238458,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 130.798541,
+        "execute_ms": 21.041459,
+        "reclaim_ms": 5.204333,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 133.262875,
+        "execute_ms": 20.925083,
+        "reclaim_ms": 5.269,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZDaemonControl": {
+        "spawn_ms": 133.967084,
+        "execute_ms": 21.108958,
+        "reclaim_ms": 5.24025,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "spawn_ms": 132.7865,
+        "execute_ms": 21.415375,
+        "reclaim_ms": 5.2195,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 130.798708,
+        "execute_ms": 22.85875,
+        "reclaim_ms": 5.343125,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 133.859583,
+        "execute_ms": 23.562917,
+        "reclaim_ms": 4.392792,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZDaemonControl": {
+        "spawn_ms": 133.966709,
+        "execute_ms": 20.942916,
+        "reclaim_ms": 5.093667,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "spawn_ms": 136.742,
+        "execute_ms": 21.314292,
+        "reclaim_ms": 5.415667,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 128.393709,
+        "execute_ms": 20.758208,
+        "reclaim_ms": 5.241584,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 127.329167,
+        "execute_ms": 22.334542,
+        "reclaim_ms": 5.263458,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZDaemonControl": {
+        "spawn_ms": 129.942083,
+        "execute_ms": 22.96,
+        "reclaim_ms": 5.219834,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "spawn_ms": 130.33275,
+        "execute_ms": 22.978292,
+        "reclaim_ms": 5.310458,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 135.788042,
+        "execute_ms": 22.533083,
+        "reclaim_ms": 5.101584,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZ",
+      "VZ": {
+        "spawn_ms": 129.905209,
+        "execute_ms": 21.213291,
+        "reclaim_ms": 5.406958,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZDaemonControl": {
+        "spawn_ms": 130.580459,
+        "execute_ms": 21.114708,
+        "reclaim_ms": 5.319292,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    },
+    {
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "spawn_ms": 131.033292,
+        "execute_ms": 22.596625,
+        "reclaim_ms": 5.256125,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      },
+      "VZ": {
+        "spawn_ms": 130.041791,
+        "execute_ms": 22.675209,
+        "reclaim_ms": 4.167625,
+        "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850"
+      }
+    }
+  ],
+  "audit": {
+    "VZ": {
+      "distinct_slots": 13,
+      "generations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group_changes": 12,
+      "reservations": 13,
+      "resets": 0,
+      "destroyed": 13,
+      "final_slots": 0,
+      "final_reserved_mib": 0,
+      "cpu_unknown_intervals": 39
+    },
+    "VZDaemonControl": {
+      "distinct_slots": 13,
+      "generations": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "group_changes": 12,
+      "reservations": 13,
+      "resets": 0,
+      "destroyed": 13,
+      "final_slots": 0,
+      "final_reserved_mib": 0,
+      "cpu_unknown_intervals": 39
+    }
+  }
+}

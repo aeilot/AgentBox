@@ -1,0 +1,10 @@
+--- apple/Native/Native.swift
++++ .build/vz-next/src/label/apple/Native/Native.swift
+@@ -112,6 +112,7 @@
+         config.cpuCount = cpus
+         config.memorySize = mib << 20
+         config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
++        if #available(macOS 27.0, *) { config.label = "agentbox" }
+         let admission = try admitImage()
+         let configuration = StageTimer()
+         let ramdisk = admission == .seeded ? try BootRamdisk() : nil

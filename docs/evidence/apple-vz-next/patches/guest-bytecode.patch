@@ -1,0 +1,11 @@
+--- base/tools/build_guest.py
++++ g1a/tools/build_guest.py
+@@ -220,7 +220,7 @@
+             continue
+         code = compile(src, "/" + name, "exec", dont_inherit=True, optimize=0)
+         header = (
+-            importlib.util.MAGIC_NUMBER + struct.pack("<I", 3) + importlib.util.source_hash(src)
++            importlib.util.MAGIC_NUMBER + struct.pack("<I", 1) + importlib.util.source_hash(src)
+         )
+         fs.add(
+             importlib.util.cache_from_source(name, optimization=""), header + marshal.dumps(code)

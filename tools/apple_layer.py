@@ -26,6 +26,10 @@ def hot_file(path, *, compact=False):
     if path.startswith("usr/bin/"):
         return True
     if path.startswith("usr/lib/python3.12/"):
+        # Compact images trust sealed bytecode. Only tracebacks and modules
+        # without a cache still read these sources.
+        if compact and path.endswith(".py"):
+            return False
         relative = path.removeprefix("usr/lib/python3.12/").removeprefix("__pycache__/")
         # Native PID 1 doesn't import Python packages during boot. Keep
         # startup codecs and common entry points hot. The rest still ship

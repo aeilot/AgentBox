@@ -194,8 +194,12 @@ def base_guest(arch, cache, offline=False, *, apple=False):
     return fs, kernel
 
 
-def cache_stdlib(fs, *, apple=False):
-    """Install checked-hash bytecode for common Python imports on diskless images."""
+def cache_stdlib(fs, *, apple=False, checked=True):
+    """Install hash-based bytecode for common Python imports on diskless images.
+
+    By default an import rereads and hashes the source. Leave that out only when
+    the image seal covers both files and no guest command can write either one.
+    """
     import importlib.util
     import marshal
     import sys
@@ -219,9 +223,8 @@ def cache_stdlib(fs, *, apple=False):
         elif not (apple and name == "agentbox/guest.py"):
             continue
         code = compile(src, "/" + name, "exec", dont_inherit=True, optimize=0)
-        header = (
-            importlib.util.MAGIC_NUMBER + struct.pack("<I", 3) + importlib.util.source_hash(src)
-        )
+        flags = struct.pack("<I", 3 if checked else 1)
+        header = importlib.util.MAGIC_NUMBER + flags + importlib.util.source_hash(src)
         fs.add(
             importlib.util.cache_from_source(name, optimization=""), header + marshal.dumps(code)
         )
@@ -402,7 +405,7 @@ def main():
             )
         fs.add("init", init.replace(mount, mount + b"\n" + discover), stat.S_IFREG | 0o755)
     if args.cache_stdlib:
-        cache_stdlib(fs, apple=args.apple)
+        cache_stdlib(fs, apple=args.apple, checked=not args.vz_boot_seed)
     layer = None
     if args.runtime_layer:
         import apple_layer

@@ -1,0 +1,218 @@
+{
+  "schema": 2,
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "host_build": "26B131",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "measurement_helper": "49f2d1a2a5244931536de9883d39db51fd6e32ad2feda4514937a1166873b361",
+    "harness": "cacfd01ceb40879832a218bd487cd27f0c8a0d85d8cd739d811ae7e23fcdf8f3",
+    "agentbox_base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+    "agentbox_binary": "dce3c1aca05c712ae3ace38cdc533a5e1e31fdb88cc9e6e6a8e3f57ab97c047e",
+    "guest": "sha256:5957b24db332500477ccf491e4665f6e109fd5a432db74baee8a740aa7687e25",
+    "worker_build": {
+      "schema": 1,
+      "sha256": "93621141eaa54d2fc67c9c2e6f65bbea4905017ed1db98b21437044b027bdec2",
+      "base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+      "modified": [
+        "apple/Sources/AgentBoxApple/Worker.swift"
+      ],
+      "sources": {
+        "apple/Sources/AgentBoxApple/Worker.swift": "ac56b84fac64a387e3098d97651617f1db3269bc76d13b91dcf9bb58d9b982f6",
+        "apple/Native/Native.swift": "baa3ed79a4556f87ebba0a34231f831b1d4e5c0e84664b8133e2c8f8a1c2c647",
+        "apple/virtualization.entitlements": "6e65351116b8d88c889b7119c38e7700a750d41f35a4075f947b3feb9000c154"
+      },
+      "flags": [
+        "-swift-version",
+        "6",
+        "-Osize",
+        "-parse-as-library",
+        "-target",
+        "arm64-apple-macosx26.0",
+        "-Xlinker",
+        "-dead_strip"
+      ],
+      "compiler": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+      "sdk": "27.3 26C57",
+      "entitlements": {
+        "com.apple.security.virtualization": true
+      }
+    },
+    "agentbox_accel": "apple",
+    "apple_worker": "93621141eaa54d2fc67c9c2e6f65bbea4905017ed1db98b21437044b027bdec2",
+    "apple_boot_seed": true,
+    "qemu_sha256": null,
+    "hvf_policy_sha256": null,
+    "hvf_managed": false,
+    "dev": true,
+    "cgroups": false,
+    "hvf_backend_sha256": null,
+    "hvf_backend": null,
+    "agentbox_policy": "13234b22bbf38cb14cfa748e097a4537194cc8ad2f0424f54d8ea8d4bcf3d76b",
+    "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+    "initrd": "be39de3f6fa9cb5ad184fb7562829e652f93383e079caecad14930d184d70fc0",
+    "runtime_layer": "dc95a0c7834e135b5ae08df2ca006db3368026711ee5cdcd1c25097d656e4d07"
+  },
+  "warmups": [
+    {
+      "worker_ms": {
+        "requested": -0.03221,
+        "submitted": 0.0,
+        "returned": 0.51817,
+        "callback": 98.83342,
+        "resumed": 98.85496
+      },
+      "service_ms": {
+        "check_in": 12.05454,
+        "checked_in": 16.27529,
+        "tcc_send": 17.57575,
+        "tcc_reply": 29.20688,
+        "sky_server": 29.56587,
+        "sky_connection": 52.42912,
+        "sandbox_compile": 55.50692,
+        "first_xpc": 89.23596,
+        "second_xpc": 91.39442
+      },
+      "stages_us": {
+        "FrameworkSubmit": 518,
+        "FrameworkStart": 98889,
+        "FrameworkDispatch": 34,
+        "FrameworkContinuation": 19
+      }
+    }
+  ],
+  "samples": [
+    {
+      "worker_ms": {
+        "requested": -0.01629,
+        "submitted": 0.0,
+        "returned": 0.31012,
+        "callback": 81.84771,
+        "resumed": 81.869
+      },
+      "service_ms": {
+        "check_in": 7.23142,
+        "checked_in": 9.55946,
+        "tcc_send": 10.56517,
+        "tcc_reply": 18.501,
+        "sky_server": 18.77038,
+        "sky_connection": 36.21346,
+        "sandbox_compile": 39.90046,
+        "first_xpc": 73.67279,
+        "second_xpc": 75.68254
+      },
+      "stages_us": {
+        "FrameworkSubmit": 310,
+        "FrameworkStart": 81886,
+        "FrameworkDispatch": 18,
+        "FrameworkContinuation": 20
+      }
+    },
+    {
+      "worker_ms": {
+        "requested": -0.01646,
+        "submitted": 0.0,
+        "returned": 0.25075,
+        "callback": 82.758,
+        "resumed": 82.77842
+      },
+      "service_ms": {
+        "check_in": 7.31,
+        "checked_in": 9.91687,
+        "tcc_send": 10.85779,
+        "tcc_reply": 19.27946,
+        "sky_server": 19.62021,
+        "sky_connection": 36.80738,
+        "sandbox_compile": 39.65267,
+        "first_xpc": 74.61146,
+        "second_xpc": 76.71025
+      },
+      "stages_us": {
+        "FrameworkSubmit": 251,
+        "FrameworkStart": 82796,
+        "FrameworkDispatch": 17,
+        "FrameworkContinuation": 19
+      }
+    },
+    {
+      "worker_ms": {
+        "requested": -0.01487,
+        "submitted": 0.0,
+        "returned": 0.25867,
+        "callback": 83.386,
+        "resumed": 83.409
+      },
+      "service_ms": {
+        "check_in": 7.09887,
+        "checked_in": 9.45533,
+        "tcc_send": 10.39133,
+        "tcc_reply": 18.43371,
+        "sky_server": 18.72646,
+        "sky_connection": 37.86458,
+        "sandbox_compile": 40.59483,
+        "first_xpc": 74.71325,
+        "second_xpc": 76.80046
+      },
+      "stages_us": {
+        "FrameworkSubmit": 259,
+        "FrameworkStart": 83425,
+        "FrameworkDispatch": 16,
+        "FrameworkContinuation": 21
+      }
+    },
+    {
+      "worker_ms": {
+        "requested": -0.01896,
+        "submitted": 0.0,
+        "returned": 0.24963,
+        "callback": 82.19892,
+        "resumed": 82.22425
+      },
+      "service_ms": {
+        "check_in": 7.16658,
+        "checked_in": 9.48525,
+        "tcc_send": 10.46425,
+        "tcc_reply": 18.34329,
+        "sky_server": 18.6285,
+        "sky_connection": 35.80404,
+        "sandbox_compile": 38.61479,
+        "first_xpc": 73.92558,
+        "second_xpc": 76.18812
+      },
+      "stages_us": {
+        "FrameworkSubmit": 250,
+        "FrameworkStart": 82244,
+        "FrameworkDispatch": 20,
+        "FrameworkContinuation": 24
+      }
+    },
+    {
+      "worker_ms": {
+        "requested": -0.01537,
+        "submitted": 0.0,
+        "returned": 0.237,
+        "callback": 94.82292,
+        "resumed": 94.84129
+      },
+      "service_ms": {
+        "check_in": 7.78267,
+        "checked_in": 10.37071,
+        "tcc_send": 11.35962,
+        "tcc_reply": 19.28654,
+        "sky_server": 19.57946,
+        "sky_connection": 37.19354,
+        "sandbox_compile": 40.10271,
+        "first_xpc": 75.16033,
+        "second_xpc": 77.54871
+      },
+      "stages_us": {
+        "FrameworkSubmit": 237,
+        "FrameworkStart": 94858,
+        "FrameworkDispatch": 16,
+        "FrameworkContinuation": 16
+      }
+    }
+  ]
+}

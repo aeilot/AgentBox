@@ -1,0 +1,167 @@
+--- base/src/bin/agentboxd/admission.rs
++++ mark/src/bin/agentboxd/admission.rs
+@@ -599,6 +599,7 @@
+                 Decision::Joined(reply) => return Ok(reply),
+                 Decision::Wait => (),
+                 Decision::Launch(slots) => {
++                    crate::mark("d_launch");
+                     for slot in slots {
+                         self.prepare(slot);
+                     }
+@@ -607,7 +608,9 @@
+                     ticket.served();
+                     drop(ticket);
+                     self.changed.notify_waiters();
++                    crate::mark("d_bound");
+                     let result = timeout_at(deadline, self.commit_batch(b, &bindings)).await;
++                    crate::mark("d_activated");
+                     if let Ok(Ok(response)) = result {
+                         return Ok(response);
+                     }
+@@ -639,6 +642,7 @@
+         }
+     }
+     pub async fn admit(self: &Arc<Self>, b: Batch<'_>) -> Result<Response> {
++        crate::mark("d_admit");
+         let mut epoch = 0;
+         if let Some(response) = self.db.write(|db| {
+             if let Some(cached) = b.key.cached(db)? {
+--- base/src/bin/agentboxd/host.rs
++++ mark/src/bin/agentboxd/host.rs
+@@ -155,6 +155,7 @@
+     }
+ 
+     pub async fn boot(&self, slot: &Slot) -> Result<Proof> {
++        crate::mark("d_boot");
+         let machine = self
+             .catalog
+             .for_slot(slot)
+@@ -196,6 +197,7 @@
+             .stdout(stdout)
+             .stderr(log)
+             .spawn()?;
++        crate::mark("d_shim_spawned");
+         let pid = child.id().context("missing shim pid")?;
+         let mut input = child.stdin.take().context("missing shim input")?;
+         let published = child.stdout.take();
+@@ -229,6 +231,7 @@
+                 .await
+                 .context("shim exited before publication")?;
+             ensure!(signal == shim::PUBLISHED, "invalid publication signal");
++            crate::mark("d_published");
+         } else {
+             let mut delay = 2;
+             while !dir.join("shim.sock").try_exists()? {
+@@ -249,6 +252,7 @@
+             "invalid boot report"
+         );
+         self.check_members(slot, &s)?;
++        crate::mark("d_booted");
+         if let Some(cell) = cache {
+             if let Some(expected) = &boot.template_digest {
+                 ensure!(
+--- base/src/bin/agentboxd/main.rs
++++ mark/src/bin/agentboxd/main.rs
+@@ -31,6 +31,12 @@
+ use config::{Action, Cli, Identity, PoolAction};
+ use std::time::{SystemTime, UNIX_EPOCH};
+ 
++pub fn mark(name: &str) {
++    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
++    unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut t) };
++    let s = format!("mk {name} {}\n", t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64);
++    let _ = std::io::Write::write_all(&mut std::io::stderr(), s.as_bytes());
++}
+ fn now_ms() -> i64 {
+     SystemTime::now()
+         .duration_since(UNIX_EPOCH)
+@@ -118,10 +124,12 @@
+         Action::Guard => guard::serve().await,
+         Action::Shim => {
+             use std::os::unix::fs::MetadataExt;
++            mark("shim_main");
+             let lock = std::fs::File::open("alive.lock")?;
+             lock.try_lock()?;
+             anyhow::ensure!(lock.metadata()?.nlink() == 1, "reservation gone");
+             let boot: shim::Boot = serde_json::from_reader(std::io::stdin())?;
++            mark("shim_boot_read");
+             shim::serve(boot).await
+         }
+     }
+--- base/src/bin/agentboxd/shim.rs
++++ mark/src/bin/agentboxd/shim.rs
+@@ -744,6 +744,7 @@
+         boot,
+         vm,
+     };
++    crate::mark("s_booted");
+     let listener = publish(Path::new("."))?;
+     if worker.boot.image.uses_apple_guest() {
+         use std::io::Write;
+--- base/src/bin/agentboxd/vm/seal.rs
++++ mark/src/bin/agentboxd/vm/seal.rs
+@@ -122,6 +122,8 @@
+         }
+     }
+     let verify_lane = |lane: usize| -> Result<()> {
++        let begin = std::time::Instant::now();
++        let mut total = 0;
+         let mut buf = vec![0; READ_SIZE];
+         for &(file, offset, len, expected) in checks.iter().skip(lane).step_by(LANES) {
+             let mut block = Sha256::new();
+@@ -130,9 +132,11 @@
+                 file.read_exact_at(bytes, offset + i as u64)?;
+                 block.update(bytes);
+             }
++            total += len;
+             let actual: [u8; 32] = block.finalize().into();
+             ensure!(&actual == expected, "artifact block changed");
+         }
++        crate::mark(&format!("lane{lane}_{total}_{}", begin.elapsed().as_micros()));
+         Ok(())
+     };
+     thread::scope(|scope| -> Result<()> {
+--- base/src/bin/agentboxd/vm.rs
++++ mark/src/bin/agentboxd/vm.rs
+@@ -385,6 +385,7 @@
+             checks.push((ramdisk.as_path(), &files.ramdisk));
+         }
+         let runtime = self.stage_layer(files)?;
++        crate::mark("s_layer_staged");
+         if files.boot_seed
+             && let Some(layer) = &runtime
+         {
+@@ -407,7 +408,9 @@
+     ) -> Result<Option<RuntimeLayer>> {
+         use tokio::io::AsyncWriteExt;
+         let files = self.apple_files.as_ref().context("missing boot seals")?;
++        crate::mark("s_verify");
+         let runtime = self.verify_guest(files, private)?;
++        crate::mark("s_verified");
+         // Only now may the verified worker configure or start the VM.
+         let opcode = match (files.layer.is_some(), files.boot_seed) {
+             (false, false) => 0,
+@@ -416,6 +419,7 @@
+             (false, true) => bail!("VZ boot seed requires a runtime layer"),
+         };
+         control.write_all(&[opcode]).await?;
++        crate::mark("s_admit");
+         Ok(runtime)
+     }
+ }
+@@ -528,6 +532,7 @@
+     if trace {
+         worker.env("AGENTBOX_TRACE_VZ", "1");
+     }
++    crate::mark("s_ramdisk_ready");
+     let child = worker
+         .current_dir("vmm")
+         .arg(&image.dir)
+@@ -903,6 +908,7 @@
+                 expected["vz_boot_seed"] = 1.into();
+             }
+         }
++        crate::mark("s_ready");
+         ensure!(ready == expected, "invalid guest handshake");
+         progress
+             .during(Stage::PrepareWrite, async {

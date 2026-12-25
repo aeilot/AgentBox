@@ -1,0 +1,23 @@
+--- base/src/bin/agentboxd/admission.rs
++++ early/src/bin/agentboxd/admission.rs
+@@ -609,6 +609,9 @@
+                     self.changed.notify_waiters();
+                     let result = timeout_at(deadline, self.commit_batch(b, &bindings)).await;
+                     if let Ok(Ok(response)) = result {
++                        if b.pooled {
++                            self.retirement.notify_one();
++                        }
+                         return Ok(response);
+                     }
+                     self.db.write(|db| {
+--- base/src/bin/agentboxd/runtime.rs
++++ early/src/bin/agentboxd/runtime.rs
+@@ -19,7 +19,7 @@
+     pub cfg: Config,
+     pub db: Store,
+     pub changed: Notify,
+-    retirement: Notify,
++    pub(super) retirement: Notify,
+     pub imports: tokio::sync::Semaphore,
+     pub queue: super::admission::Queue,
+     pub backoff: std::sync::Mutex<super::admission::Backoff>,

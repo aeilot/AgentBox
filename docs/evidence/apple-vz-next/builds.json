@@ -1,0 +1,167 @@
+{
+  "schema": 1,
+  "agentbox_base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+  "daemon": "dce3c1aca05c712ae3ace38cdc533a5e1e31fdb88cc9e6e6a8e3f57ab97c047e",
+  "rebuilt_daemon": "f2e733c8fc35d90f1bdb088e26534a2f6ced4d5797aecd945c20b57f50f201bb",
+  "worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+  "vz_guest": "sha256:3e3f2c39e599ab1ed00f97a5bb122c73374260ecc1788c948e11f375680ffa72",
+  "hvf_guest": "sha256:fd758162c15a898d15472f07b1f03706f8dc149a049fe61892b6f2116af2c7b7",
+  "guardedhvf": "ed65e458a740fd2df84c0d35adcf86e32a70ed613e3563a482dfe894fb4b0d23",
+  "candidates": {
+    "worker-same-code": "3981b6799677e09fa718fd2dc3aa5e5232b31c82813f27b5b23ded178f81ea4c",
+    "worker-label": "bd7de00df734fa3b0f58de2dc4b00b78deda9f3709cc7236cf6c77e4901a706b",
+    "worker-target27": "6d266caef1cad3ff7e6f5fe1cddb0ad037e821539441118a4a77c7ffb74008e5",
+    "daemon-overlap": "101e2aac662063e55f9ccb0456a12c77431202cd3c5386207a1680c6092751f8",
+    "guest-bytecode": "sha256:5afd900be41f83393a8274fd72fb4f64e798502ec70d0381681b585fb9ab2f6b",
+    "guest-sources": "sha256:3e3f2c39e599ab1ed00f97a5bb122c73374260ecc1788c948e11f375680ffa72",
+    "guest-both": "sha256:3e3f2c39e599ab1ed00f97a5bb122c73374260ecc1788c948e11f375680ffa72",
+    "pool-refill": "6535b395e7ae545de78e3f3b5a4b6378b0477af46e0a8e85b8fc973572a3c5c6"
+  },
+  "worker_builds": {
+    "base": {
+      "schema": 1,
+      "sha256": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+      "base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+      "modified": [],
+      "sources": {
+        "apple/Sources/AgentBoxApple/Worker.swift": "3e16fbb574aac7fd35b2e233d348db141bac62c85c8c0e9a32933783239c5936",
+        "apple/Native/Native.swift": "baa3ed79a4556f87ebba0a34231f831b1d4e5c0e84664b8133e2c8f8a1c2c647",
+        "apple/virtualization.entitlements": "6e65351116b8d88c889b7119c38e7700a750d41f35a4075f947b3feb9000c154"
+      },
+      "flags": [
+        "-swift-version",
+        "6",
+        "-Osize",
+        "-parse-as-library",
+        "-target",
+        "arm64-apple-macosx26.0",
+        "-Xlinker",
+        "-dead_strip"
+      ],
+      "compiler": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+      "sdk": "27.3 26C57",
+      "entitlements": {
+        "com.apple.security.virtualization": true
+      }
+    },
+    "marker": {
+      "schema": 1,
+      "sha256": "3981b6799677e09fa718fd2dc3aa5e5232b31c82813f27b5b23ded178f81ea4c",
+      "base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+      "modified": [
+        "apple/Sources/AgentBoxApple/Worker.swift"
+      ],
+      "sources": {
+        "apple/Sources/AgentBoxApple/Worker.swift": "54f339f11927462d78afe52b53b2fcb1f25bc2158cf891af7304e566be73300a",
+        "apple/Native/Native.swift": "baa3ed79a4556f87ebba0a34231f831b1d4e5c0e84664b8133e2c8f8a1c2c647",
+        "apple/virtualization.entitlements": "6e65351116b8d88c889b7119c38e7700a750d41f35a4075f947b3feb9000c154"
+      },
+      "flags": [
+        "-swift-version",
+        "6",
+        "-Osize",
+        "-parse-as-library",
+        "-target",
+        "arm64-apple-macosx26.0",
+        "-Xlinker",
+        "-dead_strip"
+      ],
+      "compiler": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+      "sdk": "27.3 26C57",
+      "entitlements": {
+        "com.apple.security.virtualization": true
+      }
+    },
+    "label": {
+      "schema": 1,
+      "sha256": "bd7de00df734fa3b0f58de2dc4b00b78deda9f3709cc7236cf6c77e4901a706b",
+      "base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+      "modified": [
+        "apple/Native/Native.swift"
+      ],
+      "sources": {
+        "apple/Sources/AgentBoxApple/Worker.swift": "3e16fbb574aac7fd35b2e233d348db141bac62c85c8c0e9a32933783239c5936",
+        "apple/Native/Native.swift": "648095ab3e1594f603c6d2ae539b2a5bc8266a485d9f6df449fc441a56c9d548",
+        "apple/virtualization.entitlements": "6e65351116b8d88c889b7119c38e7700a750d41f35a4075f947b3feb9000c154"
+      },
+      "flags": [
+        "-swift-version",
+        "6",
+        "-Osize",
+        "-parse-as-library",
+        "-target",
+        "arm64-apple-macosx26.0",
+        "-Xlinker",
+        "-dead_strip"
+      ],
+      "compiler": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+      "sdk": "27.3 26C57",
+      "entitlements": {
+        "com.apple.security.virtualization": true
+      }
+    },
+    "target27": {
+      "schema": 1,
+      "sha256": "6d266caef1cad3ff7e6f5fe1cddb0ad037e821539441118a4a77c7ffb74008e5",
+      "base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+      "modified": [],
+      "sources": {
+        "apple/Sources/AgentBoxApple/Worker.swift": "3e16fbb574aac7fd35b2e233d348db141bac62c85c8c0e9a32933783239c5936",
+        "apple/Native/Native.swift": "baa3ed79a4556f87ebba0a34231f831b1d4e5c0e84664b8133e2c8f8a1c2c647",
+        "apple/virtualization.entitlements": "6e65351116b8d88c889b7119c38e7700a750d41f35a4075f947b3feb9000c154"
+      },
+      "flags": [
+        "-swift-version",
+        "6",
+        "-Osize",
+        "-parse-as-library",
+        "-target",
+        "arm64-apple-macosx26.0",
+        "-Xlinker",
+        "-dead_strip",
+        "-target",
+        "arm64-apple-macosx27.0"
+      ],
+      "compiler": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+      "sdk": "27.3 26C57",
+      "entitlements": {
+        "com.apple.security.virtualization": true
+      }
+    },
+    "mark": {
+      "schema": 1,
+      "sha256": "1511cee00a8663aa0005a429d1e222682bc4f4ebca3c2737fa4dfe994c480916",
+      "base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+      "modified": [
+        "apple/Sources/AgentBoxApple/Worker.swift",
+        "apple/Native/Native.swift"
+      ],
+      "sources": {
+        "apple/Sources/AgentBoxApple/Worker.swift": "c55dfe23dfd2b7b2cf2569689fadb80855d47c9fa8a5ce2fc2fe3cfee5ee726e",
+        "apple/Native/Native.swift": "d090bc201d6bf4973d4d39f178fb3c07e0085a45c872b239e1b0cbc5cf042e5d",
+        "apple/virtualization.entitlements": "6e65351116b8d88c889b7119c38e7700a750d41f35a4075f947b3feb9000c154"
+      },
+      "flags": [
+        "-swift-version",
+        "6",
+        "-Osize",
+        "-parse-as-library",
+        "-target",
+        "arm64-apple-macosx26.0",
+        "-Xlinker",
+        "-dead_strip"
+      ],
+      "compiler": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)",
+      "sdk": "27.3 26C57",
+      "entitlements": {
+        "com.apple.security.virtualization": true
+      }
+    }
+  },
+  "toolchain": {
+    "cargo": "1.98.0",
+    "python": "3.12",
+    "xcode": "27.3"
+  },
+  "original_guest": "sha256:5957b24db332500477ccf491e4665f6e109fd5a432db74baee8a740aa7687e25"
+}

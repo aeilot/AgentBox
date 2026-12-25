@@ -4,6 +4,7 @@ The labels describe observed event boundaries. No event claims exclusive
 ownership of the intervening CPU time. Never retain a log message or PID.
 """
 
+import json
 from math import isfinite
 from pathlib import Path
 from statistics import mean
@@ -23,6 +24,34 @@ MARKERS = (
     "second_xpc",
     "callback",
 )
+# The worker stamps these on the same clock as the unified log.
+BOUNDS = ("requested", "submitted", "returned", "callback", "resumed")
+SEGMENTS = dict(
+    dispatch=("requested", "submitted", "FrameworkDispatch"),
+    submit=("submitted", "returned", "FrameworkSubmit"),
+    callback_wait=("returned", "callback", None),
+    continuation=("callback", "resumed", "FrameworkContinuation"),
+)
+STAGES = {"FrameworkStart", *(stage for *_, stage in SEGMENTS.values() if stage)}
+# The production timers read another clock a few instructions away and
+# truncate to microseconds. A preempted thread can separate the two reads.
+CLOSURE_MS = 0.1
+
+
+def group_events(text, pids):
+    """Split one `log show` export by process. Fail when a launch left no trace."""
+    data = {pid: [] for pid in pids}
+    for line in text.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError as error:
+            raise ValueError("truncated log record") from error
+        if (pid := event.get("processID")) in data:
+            data[pid].append(event)
+    require(all(data.values()), "no log records for a launch. Check log access")
+    return data
 
 
 def marker(event):
@@ -95,3 +124,59 @@ def mean_windows(samples):
         result[key] = round(now - prev, 5)
         prev = now
     return result
+
+
+def check_worker(times, stages):
+    """The four segments must be ordered and agree with the production timers."""
+    require(
+        set(times) == set(BOUNDS)
+        and all(type(t) in (int, float) and isfinite(t) for t in times.values())
+        and times["submitted"] == 0
+        and times["requested"] <= 0 < times["returned"] < times["callback"] <= times["resumed"],
+        "invalid worker timeline",
+    )
+    require(
+        set(stages) == STAGES and all(type(t) is int and t >= 0 for t in stages.values()),
+        "invalid stage timers",
+    )
+    spans = {name: times[b] - times[a] for name, (a, b, _) in SEGMENTS.items()}
+    outer = stages["FrameworkStart"] / 1000
+    checks = [(sum(spans.values()), outer)]
+    checks += [(spans[k], stages[s] / 1000) for k, (*_, s) in SEGMENTS.items() if s]
+    require(
+        all(abs(a - b) <= CLOSURE_MS for a, b in checks),
+        "worker clock disagrees with the stage timers",
+    )
+    return spans
+
+
+def join(events, clock, stages):
+    """One launch: the worker boundaries and, separately, the service marks inside them."""
+    require(
+        len(clock) == 7 and all(type(t) is int and t > 0 for t in clock), "invalid worker clock"
+    )
+    *ticks, numer, denom = clock
+    service = align(events, (ticks[1], ticks[3], numer, denom))
+    times = {
+        name: round((tick - ticks[1]) * numer / denom / 1e6, 5)
+        for name, tick in zip(BOUNDS, ticks, strict=True)
+    }
+    require(service.pop("callback") == times["callback"], "callback clocks differ")
+    check_worker(times, stages)
+    return dict(worker_ms=times, service_ms=service, stages_us=dict(stages))
+
+
+def summarize(samples):
+    """Means over launches. Service windows overlay the worker time. Never add the two."""
+    require(samples, "empty launch trace")
+    spans, services = [], []
+    for row in samples:
+        require(set(row) == {"worker_ms", "service_ms", "stages_us"}, "unexpected launch fields")
+        spans.append(check_worker(row["worker_ms"], row["stages_us"]))
+        services.append(dict(row["service_ms"], callback=row["worker_ms"]["callback"]))
+    return dict(
+        launches=len(samples),
+        worker_segments_ms={k: round(mean(s[k] for s in spans), 5) for k in SEGMENTS},
+        worker_total_ms=round(mean(sum(s.values()) for s in spans), 5),
+        service_windows_ms=mean_windows(services),
+    )

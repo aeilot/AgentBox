@@ -2,6 +2,7 @@
 
 import errno
 import gzip
+import importlib.util
 import io
 import json
 import select
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from apple_init import DYNAMIC, HEADER, INTERP, LOAD, RELRO, SEGMENT, STACK, validate_init  # noqa: E402
 from apple_layer import partition  # noqa: E402
 from build_apple_kernel import LAYER_DRIVERS, REQUIRED, verify_config  # noqa: E402
-from build_guest import Archive, digest, pinned_apple_kernel  # noqa: E402
+from build_guest import Archive, cache_stdlib, digest, pinned_apple_kernel  # noqa: E402
 from link_apple_init import arguments  # noqa: E402
 from report_apple_bench import (  # noqa: E402
     NAMES,
@@ -312,18 +313,34 @@ class KernelPolicy(unittest.TestCase):
 
 
 class RuntimeLayer(unittest.TestCase):
-    def test_compact_layer_keeps_boot_codecs_and_moves_optional_modules(self):
+    def test_compact_layer_keeps_boot_bytecode_and_moves_sources(self):
         fs = Archive()
         root = "usr/lib/python3.12/encodings/"
-        for name in ("utf_8.py", "__pycache__/utf_8.cpython-312.pyc", "gb18030.py"):
+        hot = root + "__pycache__/utf_8.cpython-312.pyc"
+        for name in ("utf_8.py", "gb18030.py"):
             fs.add(root + name, b"original")
+        fs.add(hot, b"original")
+        fs.add("agentbox/guest.py", b"supervisor")
         archive = io.BytesIO()
         partition(fs, archive, compact=True)
-        self.assertEqual(fs.entries[root + "utf_8.py"][1], b"original")
-        self.assertEqual(fs.entries[root + "__pycache__/utf_8.cpython-312.pyc"][1], b"original")
+        self.assertEqual(fs.entries[hot][1], b"original")
+        self.assertEqual(fs.entries["agentbox/guest.py"][1], b"supervisor")
         with tarfile.open(fileobj=io.BytesIO(archive.getvalue())) as layer:
-            self.assertEqual(layer.getnames(), ["lib/python3.12/encodings/gb18030.py"])
-            self.assertEqual(layer.extractfile(layer.getnames()[0]).read(), b"original")
+            moved = ["lib/python3.12/encodings/gb18030.py", "lib/python3.12/encodings/utf_8.py"]
+            self.assertEqual(layer.getnames(), moved)
+            for name in moved:
+                self.assertEqual(layer.extractfile(name).read(), b"original")
+                self.assertEqual(fs.entries["usr/" + name][1], ("/runtime/" + name).encode())
+
+    def test_only_a_sealed_compact_image_skips_the_source_check(self):
+        for checked, flags in ((True, 3), (False, 1)):
+            fs = Archive()
+            name = "usr/lib/python3.12/json/__init__.py"
+            fs.add(name, b"answer = 42\n")
+            cache_stdlib(fs, apple=True, **({} if checked else {"checked": False}))
+            data = fs.entries["usr/lib/python3.12/json/__pycache__/__init__.cpython-312.pyc"][1]
+            self.assertEqual(struct.unpack("<I", data[4:8])[0], flags)
+            self.assertEqual(data[8:16], importlib.util.source_hash(b"answer = 42\n"))
 
     def test_only_cold_regular_files_move_and_remain_byte_identical(self):
         fs = Archive()

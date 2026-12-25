@@ -8,10 +8,12 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from build_vz_worker import ENTITLEMENTS, SOURCES  # noqa: E402
 from report_apple_bench import COLD_PROOF, PAYLOAD_HASH  # noqa: E402
 from report_apple_cold import NAMES, RESOURCES, load, summarize  # noqa: E402
 
 PIN = "a" * 64
+EVIDENCE = Path(__file__).resolve().parents[1] / "docs/evidence"
 
 
 def profile(native):
@@ -112,6 +114,230 @@ def fixture(trace=False):
                 pair[name]["stages_us"] = stages
         pairs.append(pair)
     return dict(schema=1, environment=env, audit=audit, warmups=pairs[:1], samples=pairs[1:])
+
+
+def build(worker, source):
+    return dict(
+        schema=1,
+        sha256=worker,
+        base_commit="0" * 40,
+        modified=[],
+        sources=dict.fromkeys(SOURCES, source),
+        flags=["-Osize"],
+        compiler="Swift 6",
+        sdk="27.3 26C57",
+        entitlements=ENTITLEMENTS.copy(),
+    )
+
+
+def worker_fixture(trace=False):
+    """The same run with a second native worker in place of GuardedHVF."""
+    run = fixture(trace)
+    env, other = run["environment"], "VZWorkerControl"
+    env["comparison"] = "worker"
+    vz = env["profiles"]["VZ"]
+    vz["worker_build"] = build(PIN, "1" * 64)
+    env["profiles"] = {
+        "VZ": vz,
+        other: dict(
+            copy.deepcopy(vz),
+            apple_worker="b" * 64,
+            agentbox_policy="c" * 64,
+            worker_build=build("b" * 64, "2" * 64),
+        ),
+    }
+    del run["audit"]["GuardedHVF"]
+    run["audit"]["VZ"]["destroyed"] = 3
+    run["audit"][other] = copy.deepcopy(run["audit"]["VZ"])
+    for pair in run["warmups"] + run["samples"]:
+        if pair["first"] == "GuardedHVF":
+            pair["first"] = other
+        del pair["GuardedHVF"]
+        pair[other] = copy.deepcopy(pair["VZ"])
+        pair[other]["spawn_ms"] += 4
+    return run
+
+
+def repin(p, **changed):
+    """Change artifacts of a profile together with the identities they imply."""
+    p.update(changed)
+    image = "sha256:" + sha256(f"{p['kernel']}:{p['initrd']}".encode()).hexdigest()
+    p["guest"] = (
+        "sha256:" + sha256(f"apple-squashfs-v1:{image}:{p['runtime_layer']}".encode()).hexdigest()
+    )
+    p["agentbox_policy"] = "e" * 64
+
+
+def control_fixture(kind, name):
+    """The same run against one other daemon or one other guest user space."""
+    run = worker_fixture()
+    env = run["environment"]
+    env["comparison"] = kind
+    vz = env["profiles"]["VZ"]
+    del vz["worker_build"]
+    other = copy.deepcopy(vz)
+    if kind == "daemon":
+        vz["agentbox_binary"], other["agentbox_binary"] = PIN, "b" * 64
+        other["agentbox_policy"] = "e" * 64  # a policy binds its daemon
+    else:
+        repin(other, initrd="b" * 64)
+        other["apple_boot_seed"] = kind != "containerization"
+    env["profiles"] = {"VZ": vz, name: other}
+    run["audit"][name] = run["audit"].pop("VZWorkerControl")
+    for pair in run["warmups"] + run["samples"]:
+        if pair["first"] == "VZWorkerControl":
+            pair["first"] = name
+        pair[name] = pair.pop("VZWorkerControl")
+    return run
+
+
+class SingleChange(unittest.TestCase):
+    def test_daemon_control_records_both_binaries_and_nothing_else_moves(self):
+        run = control_fixture("daemon", "VZDaemonControl")
+        out = summarize([run])
+        self.assertEqual(out["comparison"], "daemon")
+        self.assertEqual(out["median_ms"]["spawn"]["paired_vz_minus_baseline"], -4)
+        env = run["environment"]
+        vz, control = env["profiles"].values()
+        for obj, bad in [
+            (control, {"agentbox_binary": PIN}),
+            (control, {"agentbox_binary": "b"}),
+            (control, {"agentbox_binary": None}),
+            (control, {"apple_worker": "d" * 64}),
+            (control, {"agentbox_policy": PIN}),
+            (control, {"apple_boot_seed": False}),
+            (env, {"agentbox_binary": "d" * 64}),
+            (env, {"comparison": "worker"}),
+        ]:
+            with self.subTest(bad=bad), patch.dict(obj, bad), self.assertRaises(ValueError):
+                summarize([run])
+        with patch.dict(control), self.assertRaises(ValueError):
+            repin(control, initrd="d" * 64)
+            summarize([run])
+        del vz["agentbox_binary"], control["agentbox_binary"]
+        with self.assertRaises(ValueError):
+            summarize([run])
+
+    def test_guest_control_fixes_kernel_daemon_and_worker(self):
+        run = control_fixture("guest", "VZGuestControl")
+        self.assertEqual(summarize([run])["comparison"], "guest")
+        control = run["environment"]["profiles"]["VZGuestControl"]
+        with patch.dict(control):
+            repin(control, runtime_layer="d" * 64)
+            self.assertEqual(summarize([run])["comparison"], "guest")
+        for bad in (dict(kernel="d" * 64), dict(initrd=PIN), dict(apple_worker="d" * 64)):
+            with self.subTest(bad=bad), patch.dict(control), self.assertRaises(ValueError):
+                repin(control, **bad)
+                summarize([run])
+
+
+class AppleFramework(unittest.TestCase):
+    def test_same_guest_and_full_configuration_are_told_apart(self):
+        run = control_fixture("containerization", "Containerization")
+        vz, apple = run["environment"]["profiles"].values()
+        apple["apple_worker"] = "b" * 64
+        full = summarize([run])
+        self.assertEqual((full["comparison"], full["same_guest"]), ("containerization", False))
+        # Containerization has no boot seed, so a shared guest needs both off.
+        repin(apple, initrd=PIN)
+        with self.assertRaises(ValueError):
+            summarize([run])
+        vz["apple_boot_seed"] = False
+        self.assertIs(summarize([run])["same_guest"], True)
+        for bad in ({"apple_worker": PIN}, {"apple_boot_seed": True}, {"dev": False}):
+            with self.subTest(bad=bad), patch.dict(apple, bad), self.assertRaises(ValueError):
+                summarize([run])
+
+
+class WorkerControl(unittest.TestCase):
+    def test_report_wins_and_order_for_two_workers(self):
+        out = summarize([worker_fixture()])
+        self.assertEqual(out["comparison"], "worker")
+        self.assertEqual(
+            out["median_ms"]["spawn"],
+            dict(VZ=127.5, VZWorkerControl=131.5, paired_vz_minus_baseline=-4, vz_wins=2),
+        )
+        self.assertEqual(
+            out["paired_spawn_by_first"],
+            {
+                "VZ": dict(pairs=1, median_ms=-4, vz_wins=1),
+                "VZWorkerControl": dict(pairs=1, median_ms=-4, vz_wins=1),
+            },
+        )
+
+    def test_reject_unknown_or_confounded_workers(self):
+        run = worker_fixture()
+        env = run["environment"]
+        vz, control = env["profiles"].values()
+        same = {k: vz[k] for k in ("apple_worker", "agentbox_policy", "worker_build")}
+        image = "sha256:" + sha256(f"{'d' * 64}:{PIN}".encode()).hexdigest()
+        kernel = dict(
+            kernel="d" * 64,
+            guest="sha256:" + sha256(f"apple-squashfs-v1:{image}:{PIN}".encode()).hexdigest(),
+        )
+        record = control["worker_build"]
+        for obj, bad in [
+            (control, same),
+            (control, {"worker_build": vz["worker_build"]}),
+            (control, {"agentbox_policy": PIN}),
+            (control, kernel),
+            (control, {"dev": 1}),
+            (control, {"apple_boot_seed": False}),
+            (control, {"worker_build": None}),
+            (record, {"sources": vz["worker_build"]["sources"]}),
+            (record, {"flags": ["-O"]}),
+            (record, {"entitlements": {**ENTITLEMENTS, "com.apple.security.network.client": True}}),
+            (record, {"compiler": ""}),
+            (env, {"comparison": "kernel"}),
+            (env, {"comparison": "guardedhvf"}),
+            (env, {"comparison": "other"}),
+        ]:
+            with self.subTest(bad=bad), patch.dict(obj, bad), self.assertRaises(ValueError):
+                summarize([run])
+        del env["comparison"]
+        with self.assertRaisesRegex(ValueError, "comparison"):
+            summarize([run])
+
+    def test_reject_bad_samples_and_ledgers(self):
+        run = worker_fixture(True)
+        other = run["audit"]["VZWorkerControl"]
+        stages = run["samples"][0]["VZWorkerControl"]["stages_us"]
+        for obj, bad in [
+            (stages, {"FrameworkSubmit": 90000}),
+            (stages, {"FrameworkDisk": 7000}),
+            (stages, {"FrameworkStart": 108000}),
+            (other, {"destroyed": 2}),
+            (other, {"destroyed": True}),
+            (other, {"resets": 1}),
+            (other, {"final_slots": 1}),
+            (other, {"final_reserved_mib": 768}),
+        ]:
+            with self.subTest(bad=bad), patch.dict(obj, bad), self.assertRaises(ValueError):
+                summarize([run])
+        del other["destroyed"]
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            summarize([run])
+
+    def test_never_pool_hosts_traces_or_repeated_pairs(self):
+        run = worker_fixture()
+        host = copy.deepcopy(run)
+        host["environment"]["host_memory"] = 2
+        host["samples"][0]["VZ"]["spawn_ms"] += 1
+        repeat = copy.deepcopy(run)
+        repeat["samples"][1]["VZ"]["spawn_ms"] += 1
+        for item in (host, repeat, worker_fixture(True)):
+            with self.assertRaises(ValueError):
+                summarize([run, item])
+
+    def test_archived_kernel_and_backend_runs_still_verify(self):
+        study = EVIDENCE / "apple-vz-framework"
+        out = summarize([load(study / f"cold-{k}.json") for k in ("ab", "ba")])
+        self.assertEqual(out["comparison"], "guardedhvf")
+        self.assertEqual(out["median_ms"]["spawn"]["paired_vz_minus_baseline"], 29.0846)
+        self.assertEqual(out["paired_spawn_by_first"]["VZ"]["pairs"], 12)
+        out = summarize([load(study / f"kernel-{k}.json") for k in ("ab", "ba")])
+        self.assertEqual(out["comparison"], "kernel")
+        self.assertEqual(out["median_ms"]["spawn"]["vz_wins"], 7)
 
 
 class ColdEvidence(unittest.TestCase):

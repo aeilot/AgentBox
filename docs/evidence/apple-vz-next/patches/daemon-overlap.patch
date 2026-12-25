@@ -1,0 +1,77 @@
+--- base/src/bin/agentboxd/vm.rs
++++ d2/src/bin/agentboxd/vm.rs
+@@ -373,23 +373,17 @@
+         &self,
+         files: &BootFiles,
+         private: Option<&File>,
++        runtime: Option<RuntimeLayer>,
+     ) -> Result<Option<RuntimeLayer>> {
+         ensure!(
+             private.is_some() == files.boot_seed,
+             "incorrect VZ boot mode"
+         );
+-        let kernel = self.dir.join("kernel");
+         let ramdisk = self.dir.join("initrd.gz");
+-        let mut checks = vec![(kernel.as_path(), &files.kernel)];
++        let mut checks = Vec::new();
+         if private.is_none() {
+             checks.push((ramdisk.as_path(), &files.ramdisk));
+         }
+-        let runtime = self.stage_layer(files)?;
+-        if files.boot_seed
+-            && let Some(layer) = &runtime
+-        {
+-            vz::advise_read(&layer.backing)?;
+-        }
+         if let Some(seal) = &files.layer {
+             checks.push((Path::new(APPLE_LAYER), seal));
+         }
+@@ -404,10 +398,11 @@
+         &self,
+         control: &mut UnixStream,
+         private: Option<&File>,
++        runtime: Option<RuntimeLayer>,
+     ) -> Result<Option<RuntimeLayer>> {
+         use tokio::io::AsyncWriteExt;
+         let files = self.apple_files.as_ref().context("missing boot seals")?;
+-        let runtime = self.verify_guest(files, private)?;
++        let runtime = self.verify_guest(files, private, runtime)?;
+         // Only now may the verified worker configure or start the VM.
+         let opcode = match (files.layer.is_some(), files.boot_seed) {
+             (false, false) => 0,
+@@ -433,6 +428,7 @@
+             .read(true)
+             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+             .open(path)?;
++        vz::advise_read(&backing)?;
+         let mut header = [0; 4];
+         backing.read_exact(&mut header)?;
+         ensure!(&header == b"hsqs", "expected a SquashFS layer");
+@@ -761,13 +757,24 @@
+                 "unsupported Apple VM"
+             );
+             let trace = progress.trace_vm;
+-            let (mut child, guest, mut control, private) = progress
+-                .during(Stage::Launch, async { launch_apple(image, trace) })
++            let ((mut child, guest, mut control, private), staged) = progress
++                .during(Stage::Launch, async {
++                    let files = image.apple_files.as_ref().context("missing boot seals")?;
++                    let kernel = image.dir.join("kernel");
++                    std::thread::scope(|scope| {
++                        let kernel = scope.spawn(|| seal::verify(&[(&kernel, &files.kernel)]));
++                        let layer = scope.spawn(|| image.stage_layer(files));
++                        let worker = launch_apple(image, trace)?;
++                        let layer = layer.join().unwrap()?;
++                        kernel.join().unwrap()?;
++                        Ok((worker, layer))
++                    })
++                })
+                 .await?;
+             let layer = match progress
+                 .during(
+                     Stage::ImageVerify,
+-                    image.admit_apple_guest(&mut control, private.as_ref()),
++                    image.admit_apple_guest(&mut control, private.as_ref(), staged),
+                 )
+                 .await
+             {

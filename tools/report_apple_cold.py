@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pair cold VZ with managed GuardedHVF or a control VZ kernel. Standard library only."""
+"""Pair cold VZ with managed GuardedHVF or one changed VZ part. Standard library only."""
 
 import argparse
 import json
@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from statistics import mean, median
 
+from build_vz_worker import check_record
 from report_apple_bench import (
     COLD_PROOF,
     PAYLOAD_HASH,
@@ -18,6 +19,20 @@ from report_apple_bench import (
 )
 
 NAMES = ("VZ", "GuardedHVF")
+# A control names its baseline and the profile fields that must differ. The
+# second set follows from the first. Every other field has to be identical.
+CONTROLS = {
+    "kernel": ("VZControl", {"kernel"}, {"guest", "agentbox_policy"}),
+    "worker": ("VZWorkerControl", {"apple_worker", "agentbox_policy"}, {"worker_build"}),
+    "daemon": ("VZDaemonControl", {"agentbox_binary", "agentbox_policy"}, set()),
+    "guest": ("VZGuestControl", {"initrd"}, {"runtime_layer", "guest", "agentbox_policy"}),
+    # Not a single change unless both sides boot the same guest. See same_guest.
+    "containerization": (
+        "Containerization",
+        {"apple_worker", "agentbox_policy"},
+        {"kernel", "initrd", "runtime_layer", "guest", "apple_boot_seed"},
+    ),
+}
 RESOURCES = dict(
     reuse="none",
     sharing="exclusive",
@@ -76,19 +91,98 @@ def spawn_parts(name, row):
     return parts
 
 
-def check_control(profiles):
-    if "VZControl" not in profiles:
-        return NAMES
-    require(set(profiles) == {"VZ", "VZControl"}, "unexpected control")
-    a, b = profiles["VZ"], profiles["VZControl"]
+def check_workers(ours, control):
+    """Two recorded builds that differ for exactly one stated reason."""
+    for record in (ours, control):
+        check_record(record)
+    require(ours["sha256"] != control["sha256"], "both sides use the same worker")
+    causes = [
+        name
+        for name, keys in dict(
+            sources=("sources",), flags=("flags",), toolchain=("compiler", "sdk")
+        ).items()
+        if any(ours[k] != control[k] for k in keys)
+    ]
+    require(len(causes) == 1, f"expected one worker change, found {causes}")
+    return causes[0]
+
+
+def check_control(profiles, comparison=None):
+    """Return the kind and both names. Archives without a kind predate workers."""
+    others = set(profiles) - {"VZ"}
+    require(len(profiles) == 2 and len(others) == 1, "expected VZ and one baseline")
+    (other,) = others
+    if comparison is None:
+        comparison = {"GuardedHVF": "guardedhvf", "VZControl": "kernel"}.get(other)
+        require(comparison, "missing comparison kind")
+    if comparison == "guardedhvf":
+        require(other == "GuardedHVF", "comparison names another baseline")
+        return comparison, NAMES
+    require(comparison in CONTROLS, "unknown comparison")
+    name, changed, derived = CONTROLS[comparison]
+    require(other == name, "comparison names another baseline")
+    a, b = profiles["VZ"], profiles[name]
     require(
-        a["kernel"] != b["kernel"]
-        and all(
-            a[k] == b[k] for k in ("apple_worker", "initrd", "runtime_layer", "apple_boot_seed")
-        ),
-        "kernel control must change only the kernel",
+        set(a) == set(b)
+        and all(a.get(k) != b.get(k) for k in changed)
+        and all(type(a[k]) is type(b[k]) and a[k] == b[k] for k in set(a) - changed - derived),
+        f"{comparison} control must change only the {comparison}",
     )
-    return ("VZ", "VZControl")
+    if comparison == "containerization":
+        require(
+            b["apple_boot_seed"] is False
+            and (a["guest"] != b["guest"] or a["apple_boot_seed"] is False),
+            "Containerization has no boot seed",
+        )
+    if comparison == "worker":
+        for p in (a, b):
+            require(
+                (p.get("worker_build") or {}).get("sha256") == p["apple_worker"],
+                "missing worker build record",
+            )
+        check_workers(a["worker_build"], b["worker_build"])
+    if comparison == "daemon":
+        for p in (a, b):
+            check_hashes(p, ("agentbox_binary",))
+    return comparison, ("VZ", name)
+
+
+def check_host(env):
+    require(
+        env["arch"] == "arm64"
+        and env["host"].startswith("macOS-")
+        and env["cpu"]
+        and env["host_memory"] > 0
+        and env["host_cpus"] > 0,
+        "invalid host",
+    )
+    require(re.fullmatch(r"[0-9a-f]{40}", env["agentbox_base_commit"]), "missing source identity")
+    check_hashes(env, ("command", "harness", "measurement_helper", "agentbox_binary"))
+
+
+def check_profile(name, env, mode):
+    p = env["profiles"][name]
+    native = name != "GuardedHVF"
+    require(p["agentbox_accel"] == ("apple" if native else "hvf-guarded"), "wrong backend")
+    require(
+        p["dev"] is native and p["cgroups"] is False and type(p["apple_boot_seed"]) is bool,
+        "wrong deployment policy",
+    )
+    check_hashes(p, ("kernel", "initrd", "runtime_layer", "agentbox_policy"))
+    if native:
+        check_hashes(p, ("apple_worker",))
+    validate_apple(dict(p, schema=2, host_build=env["host_build"]), mode)
+
+
+def check_probe(probe):
+    fields = probe.split()
+    require(
+        len(fields) == 4
+        and re.fullmatch(r"3\.\d+\.\d+", fields[0])
+        and re.fullmatch(r"[0-9a-f]{64}", fields[1])
+        and fields[2:] == ["65534", PAYLOAD_HASH],
+        "invalid probe",
+    )
 
 
 def validate(run):
@@ -98,14 +192,7 @@ def validate(run):
         run.get("schema") == 1 and n in range(2, 13, 2) and len(run["warmups"]) == 1,
         "invalid cold run",
     )
-    require(
-        env["arch"] == "arm64"
-        and env["host"].startswith("macOS-")
-        and env["cpu"]
-        and env["host_memory"] > 0
-        and env["host_cpus"] > 0,
-        "invalid host",
-    )
+    check_host(env)
     require(
         type(env["trace"]) is bool and type(env["baseline_first"]) is bool, "invalid trial flags"
     )
@@ -116,26 +203,15 @@ def validate(run):
         and env["reservation_mib"] == 768,
         "isolation or budget mismatch",
     )
-    require(re.fullmatch(r"[0-9a-f]{40}", env["agentbox_base_commit"]), "missing source identity")
-    check_hashes(env, ("command", "harness", "measurement_helper", "agentbox_binary"))
-    names = check_control(env["profiles"])
+    comparison, names = check_control(env["profiles"], env.get("comparison"))
     require(set(env["profiles"]) == set(run["audit"]) == set(names), "missing backend")
+    if comparison == "daemon":
+        require(
+            env["profiles"]["VZ"]["agentbox_binary"] == env["agentbox_binary"],
+            "daemon identity mismatch",
+        )
     for name in names:
-        p = env["profiles"][name]
-        require(
-            p["agentbox_accel"] == ("apple" if name != "GuardedHVF" else "hvf-guarded"),
-            "wrong backend",
-        )
-        require(
-            p["dev"] is (name != "GuardedHVF")
-            and p["cgroups"] is False
-            and type(p["apple_boot_seed"]) is bool,
-            "wrong deployment policy",
-        )
-        check_hashes(p, ("kernel", "initrd", "runtime_layer", "agentbox_policy"))
-        if name != "GuardedHVF":
-            check_hashes(p, ("apple_worker",))
-        validate_apple(dict(p, schema=2, host_build=env["host_build"]), "none")
+        check_profile(name, env, "none")
         history = run["audit"][name]
         require(
             all(
@@ -162,19 +238,15 @@ def validate(run):
             history["resets"] == history["final_slots"] == history["final_reserved_mib"] == 0,
             "cold inventory",
         )
+        if "comparison" in env:
+            receipts = history.get("destroyed")
+            require(type(receipts) is int and receipts == n + 1, "missing destruction receipt")
         require(
             type(history["cpu_unknown_intervals"]) is int and history["cpu_unknown_intervals"] > 0,
             "missing CPU accounting caveat",
         )
     probe = run["warmups"][0]["VZ"]["probe"]
-    fields = probe.split()
-    require(
-        len(fields) == 4
-        and re.fullmatch(r"3\.\d+\.\d+", fields[0])
-        and re.fullmatch(r"[0-9a-f]{64}", fields[1])
-        and fields[2:] == ["65534", PAYLOAD_HASH],
-        "invalid probe",
-    )
+    check_probe(probe)
     for i, pair in enumerate(run["warmups"] + run["samples"]):
         require(
             set(pair) == {"first", *names}
@@ -206,9 +278,14 @@ def summarize(runs):
     for run in runs[1:]:
         require(validate(run) == reference, "incompatible cold runs")
     pairs = [p for run in runs for p in run["samples"]]
-    names = check_control(reference[0]["profiles"])
+    comparison, names = check_control(reference[0]["profiles"], reference[0].get("comparison"))
+    # Clocks have nanosecond resolution. An identical pair was copied.
+    distinct = {json.dumps([p[k] for k in names], sort_keys=True) for p in pairs}
+    require(len(distinct) == len(pairs), "duplicate cold pair")
     values = {k: [clocks(pair[k]) for pair in pairs] for k in names}
-    result = dict(pairs=len(pairs), traced=reference[0]["trace"], median_ms={})
+    result = dict(
+        comparison=comparison, pairs=len(pairs), traced=reference[0]["trace"], median_ms={}
+    )
     for key in values["VZ"][0]:
         diffs = [a[key] - b[key] for a, b in zip(values["VZ"], values[names[1]], strict=True)]
         result["median_ms"][key] = {
@@ -216,6 +293,22 @@ def summarize(runs):
             "paired_vz_minus_baseline": round(median(diffs), 4),
             "vz_wins": sum(d < 0 for d in diffs),
         }
+    result["paired_spawn_by_first"] = {}
+    for first in names:
+        diffs = [
+            pair["VZ"]["spawn_ms"] - pair[names[1]]["spawn_ms"]
+            for pair in pairs
+            if pair["first"] == first
+        ]
+        result["paired_spawn_by_first"][first] = dict(
+            pairs=len(diffs), median_ms=round(median(diffs), 4), vz_wins=sum(d < 0 for d in diffs)
+        )
+    if comparison == "containerization":
+        guests = {reference[0]["profiles"][k]["guest"] for k in names}
+        result["same_guest"] = len(guests) == 1
+    if comparison == "worker":
+        builds = [reference[0]["profiles"][k]["worker_build"] for k in names]
+        result["worker_change"] = check_workers(*builds)
     if result["traced"]:
         result["mean_spawn_parts_ms"] = {}
         for name in names:
