@@ -1,0 +1,927 @@
+{
+  "schema": 1,
+  "environment": {
+    "host": "macOS-27.2.1-arm64-arm-64bit",
+    "host_build": "26B131",
+    "arch": "arm64",
+    "host_cpus": 10,
+    "cpu": "Apple M4",
+    "host_memory": 25769803776,
+    "measurement_helper": "49f2d1a2a5244931536de9883d39db51fd6e32ad2feda4514937a1166873b361",
+    "harness": "c1723510e4e144ebb7222264a879024b04c7351e39f52c4d944445e6f2a3be1d",
+    "agentbox_base_commit": "0601b9e33fdfc51678c4851b1bdc5016a1a15cc9",
+    "agentbox_binary": "f2e733c8fc35d90f1bdb088e26534a2f6ced4d5797aecd945c20b57f50f201bb",
+    "comparison": "daemon",
+    "profiles": {
+      "VZ": {
+        "guest": "sha256:3e3f2c39e599ab1ed00f97a5bb122c73374260ecc1788c948e11f375680ffa72",
+        "agentbox_accel": "apple",
+        "apple_worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+        "apple_boot_seed": true,
+        "qemu_sha256": null,
+        "hvf_policy_sha256": null,
+        "hvf_managed": false,
+        "dev": true,
+        "cgroups": false,
+        "hvf_backend_sha256": null,
+        "hvf_backend": null,
+        "agentbox_policy": "8978533fa3226ecd74400849b3777de14ceb00bba3a23b5abb82d9b3ba7e0b4d",
+        "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+        "initrd": "59774caf3633d6fc816085ea3b903f7fa5eab25522db74b431dd2021cfbc3bbf",
+        "runtime_layer": "f277b46b17ae96f91d170c546755df59558c72005f43a8c1dd23ddf562ddc566",
+        "agentbox_binary": "f2e733c8fc35d90f1bdb088e26534a2f6ced4d5797aecd945c20b57f50f201bb"
+      },
+      "VZDaemonControl": {
+        "guest": "sha256:3e3f2c39e599ab1ed00f97a5bb122c73374260ecc1788c948e11f375680ffa72",
+        "agentbox_accel": "apple",
+        "apple_worker": "4b95be2f243d3d32e716c506643eb30e655434fd7ae39c394c29ca0edc140944",
+        "apple_boot_seed": true,
+        "qemu_sha256": null,
+        "hvf_policy_sha256": null,
+        "hvf_managed": false,
+        "dev": true,
+        "cgroups": false,
+        "hvf_backend_sha256": null,
+        "hvf_backend": null,
+        "agentbox_policy": "92acc005d0c54ea600933d3318bcf4142d98c6ab558b614eb8c15964353ae79c",
+        "kernel": "d46d5fcdbb2e1c8d1baaf5db3d8069ad910c3145233c93955bfa7925b750d1dd",
+        "initrd": "59774caf3633d6fc816085ea3b903f7fa5eab25522db74b431dd2021cfbc3bbf",
+        "runtime_layer": "f277b46b17ae96f91d170c546755df59558c72005f43a8c1dd23ddf562ddc566",
+        "agentbox_binary": "e025e9fade8567a5f3acf6a49bb4e310f95288cf8f3ac69d1bda15757947442d"
+      }
+    },
+    "policies": {
+      "2": {
+        "VZ": "8978533fa3226ecd74400849b3777de14ceb00bba3a23b5abb82d9b3ba7e0b4d",
+        "VZDaemonControl": "92acc005d0c54ea600933d3318bcf4142d98c6ab558b614eb8c15964353ae79c"
+      },
+      "4": {
+        "VZ": "8978533fa3226ecd74400849b3777de14ceb00bba3a23b5abb82d9b3ba7e0b4d",
+        "VZDaemonControl": "92acc005d0c54ea600933d3318bcf4142d98c6ab558b614eb8c15964353ae79c"
+      },
+      "8": {
+        "VZ": "8978533fa3226ecd74400849b3777de14ceb00bba3a23b5abb82d9b3ba7e0b4d",
+        "VZDaemonControl": "92acc005d0c54ea600933d3318bcf4142d98c6ab558b614eb8c15964353ae79c"
+      }
+    },
+    "strategy": "none",
+    "mode": "none",
+    "command": "8416bb7a90083d129686a17ff29224901175f8253f4b35e160b49a255e1c1340",
+    "resources": {
+      "reuse": "none",
+      "isolation": "microvm",
+      "sharing": "exclusive",
+      "guest_memory": "512MiB",
+      "network": "none",
+      "vcpus": 1
+    },
+    "reservation_mib": 768,
+    "host_slots": 1,
+    "load_before": [
+      5.7802734375,
+      6.13720703125,
+      5.4208984375
+    ],
+    "load_after": [
+      7.1845703125,
+      6.42822265625,
+      5.5322265625
+    ]
+  },
+  "warmups": [
+    {
+      "width": 2,
+      "first": "VZ",
+      "VZ": {
+        "leases": [
+          {
+            "requested": 0.003458,
+            "spawned": 138.554375,
+            "result": 161.175083,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 161.177208,
+            "reclaimed": 166.457125
+          },
+          {
+            "requested": 166.462708,
+            "spawned": 299.547208,
+            "result": 322.496958,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 322.499583,
+            "reclaimed": 326.959542
+          }
+        ],
+        "end_ms": 326.959542,
+        "ledger": {
+          "reserved": 2,
+          "prepared": 2,
+          "bound": 2,
+          "resets": 0,
+          "destroyed": 2,
+          "quarantined": 0,
+          "bound_slots": 2,
+          "generations": [
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      },
+      "VZDaemonControl": {
+        "leases": [
+          {
+            "requested": 0.003875,
+            "spawned": 135.207833,
+            "result": 158.212792,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 158.214458,
+            "reclaimed": 163.732208
+          },
+          {
+            "requested": 163.734667,
+            "spawned": 296.002917,
+            "result": 320.694792,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 320.696417,
+            "reclaimed": 326.107792
+          }
+        ],
+        "end_ms": 326.107792,
+        "ledger": {
+          "reserved": 2,
+          "prepared": 2,
+          "bound": 2,
+          "resets": 0,
+          "destroyed": 2,
+          "quarantined": 0,
+          "bound_slots": 2,
+          "generations": [
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      }
+    }
+  ],
+  "samples": [
+    {
+      "width": 2,
+      "first": "VZ",
+      "VZ": {
+        "leases": [
+          {
+            "requested": 0.003583,
+            "spawned": 132.33075,
+            "result": 155.202375,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 155.204125,
+            "reclaimed": 160.614375
+          },
+          {
+            "requested": 160.618958,
+            "spawned": 291.052542,
+            "result": 313.4715,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 313.47375,
+            "reclaimed": 319.446875
+          }
+        ],
+        "end_ms": 319.446875,
+        "ledger": {
+          "reserved": 2,
+          "prepared": 2,
+          "bound": 2,
+          "resets": 0,
+          "destroyed": 2,
+          "quarantined": 0,
+          "bound_slots": 2,
+          "generations": [
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      },
+      "VZDaemonControl": {
+        "leases": [
+          {
+            "requested": 0.002833,
+            "spawned": 131.155625,
+            "result": 152.972375,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 152.974917,
+            "reclaimed": 158.3485
+          },
+          {
+            "requested": 158.350417,
+            "spawned": 290.662417,
+            "result": 312.215542,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 312.21725,
+            "reclaimed": 316.427625
+          }
+        ],
+        "end_ms": 316.427625,
+        "ledger": {
+          "reserved": 2,
+          "prepared": 2,
+          "bound": 2,
+          "resets": 0,
+          "destroyed": 2,
+          "quarantined": 0,
+          "bound_slots": 2,
+          "generations": [
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      }
+    },
+    {
+      "width": 2,
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "leases": [
+          {
+            "requested": 0.004083,
+            "spawned": 132.17825,
+            "result": 154.020666,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 154.0225,
+            "reclaimed": 158.242208
+          },
+          {
+            "requested": 158.244583,
+            "spawned": 290.503708,
+            "result": 313.147833,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 313.149541,
+            "reclaimed": 318.642166
+          }
+        ],
+        "end_ms": 318.642166,
+        "ledger": {
+          "reserved": 2,
+          "prepared": 2,
+          "bound": 2,
+          "resets": 0,
+          "destroyed": 2,
+          "quarantined": 0,
+          "bound_slots": 2,
+          "generations": [
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      },
+      "VZ": {
+        "leases": [
+          {
+            "requested": 0.003417,
+            "spawned": 129.924709,
+            "result": 152.780084,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 152.781917,
+            "reclaimed": 158.316792
+          },
+          {
+            "requested": 158.320834,
+            "spawned": 290.272834,
+            "result": 312.180084,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 312.18225,
+            "reclaimed": 317.420667
+          }
+        ],
+        "end_ms": 317.420667,
+        "ledger": {
+          "reserved": 2,
+          "prepared": 2,
+          "bound": 2,
+          "resets": 0,
+          "destroyed": 2,
+          "quarantined": 0,
+          "bound_slots": 2,
+          "generations": [
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      }
+    },
+    {
+      "width": 4,
+      "first": "VZ",
+      "VZ": {
+        "leases": [
+          {
+            "requested": 0.003167,
+            "spawned": 132.106958,
+            "result": 154.474125,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 154.476917,
+            "reclaimed": 159.809958
+          },
+          {
+            "requested": 159.815083,
+            "spawned": 290.712083,
+            "result": 312.461042,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 312.462917,
+            "reclaimed": 317.683417
+          },
+          {
+            "requested": 317.685417,
+            "spawned": 449.415625,
+            "result": 471.690583,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 471.693125,
+            "reclaimed": 476.883542
+          },
+          {
+            "requested": 476.8855,
+            "spawned": 609.9735,
+            "result": 631.564875,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 631.566958,
+            "reclaimed": 636.824875
+          }
+        ],
+        "end_ms": 636.824875,
+        "ledger": {
+          "reserved": 4,
+          "prepared": 4,
+          "bound": 4,
+          "resets": 0,
+          "destroyed": 4,
+          "quarantined": 0,
+          "bound_slots": 4,
+          "generations": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      },
+      "VZDaemonControl": {
+        "leases": [
+          {
+            "requested": 0.003625,
+            "spawned": 131.503583,
+            "result": 152.2445,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 152.24625,
+            "reclaimed": 157.348375
+          },
+          {
+            "requested": 157.350542,
+            "spawned": 288.849292,
+            "result": 310.272417,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 310.27425,
+            "reclaimed": 315.617042
+          },
+          {
+            "requested": 315.61925,
+            "spawned": 446.834125,
+            "result": 469.891083,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 469.893333,
+            "reclaimed": 475.194
+          },
+          {
+            "requested": 475.19625,
+            "spawned": 606.659125,
+            "result": 628.380208,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 628.382167,
+            "reclaimed": 633.7025
+          }
+        ],
+        "end_ms": 633.7025,
+        "ledger": {
+          "reserved": 4,
+          "prepared": 4,
+          "bound": 4,
+          "resets": 0,
+          "destroyed": 4,
+          "quarantined": 0,
+          "bound_slots": 4,
+          "generations": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      }
+    },
+    {
+      "width": 4,
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "leases": [
+          {
+            "requested": 0.004333,
+            "spawned": 133.213708,
+            "result": 154.77075,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 154.773125,
+            "reclaimed": 160.093333
+          },
+          {
+            "requested": 160.095833,
+            "spawned": 291.077166,
+            "result": 312.389583,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 312.391666,
+            "reclaimed": 317.812666
+          },
+          {
+            "requested": 317.815,
+            "spawned": 448.047375,
+            "result": 470.693916,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 470.696333,
+            "reclaimed": 474.971125
+          },
+          {
+            "requested": 474.97325,
+            "spawned": 606.269875,
+            "result": 629.868833,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 629.870541,
+            "reclaimed": 635.168125
+          }
+        ],
+        "end_ms": 635.168125,
+        "ledger": {
+          "reserved": 4,
+          "prepared": 4,
+          "bound": 4,
+          "resets": 0,
+          "destroyed": 4,
+          "quarantined": 0,
+          "bound_slots": 4,
+          "generations": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      },
+      "VZ": {
+        "leases": [
+          {
+            "requested": 0.003542,
+            "spawned": 133.099333,
+            "result": 160.384417,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 160.386792,
+            "reclaimed": 166.047625
+          },
+          {
+            "requested": 166.052083,
+            "spawned": 299.153708,
+            "result": 321.237167,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 321.23975,
+            "reclaimed": 326.641458
+          },
+          {
+            "requested": 326.64325,
+            "spawned": 460.012042,
+            "result": 481.503292,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 481.5055,
+            "reclaimed": 486.946625
+          },
+          {
+            "requested": 486.949667,
+            "spawned": 621.675583,
+            "result": 643.710042,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 643.712167,
+            "reclaimed": 649.124583
+          }
+        ],
+        "end_ms": 649.124583,
+        "ledger": {
+          "reserved": 4,
+          "prepared": 4,
+          "bound": 4,
+          "resets": 0,
+          "destroyed": 4,
+          "quarantined": 0,
+          "bound_slots": 4,
+          "generations": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      }
+    },
+    {
+      "width": 8,
+      "first": "VZ",
+      "VZ": {
+        "leases": [
+          {
+            "requested": 0.00425,
+            "spawned": 134.045333,
+            "result": 155.510333,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 155.513041,
+            "reclaimed": 161.119791
+          },
+          {
+            "requested": 161.123583,
+            "spawned": 300.407708,
+            "result": 322.12075,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 322.12275,
+            "reclaimed": 327.366583
+          },
+          {
+            "requested": 327.368666,
+            "spawned": 460.312166,
+            "result": 481.4345,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 481.436291,
+            "reclaimed": 486.6965
+          },
+          {
+            "requested": 486.698916,
+            "spawned": 620.34825,
+            "result": 645.85975,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 645.86175,
+            "reclaimed": 650.93725
+          },
+          {
+            "requested": 650.939458,
+            "spawned": 781.680791,
+            "result": 803.687583,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 803.68975,
+            "reclaimed": 808.983083
+          },
+          {
+            "requested": 808.985375,
+            "spawned": 945.014875,
+            "result": 968.802,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 968.804458,
+            "reclaimed": 973.983541
+          },
+          {
+            "requested": 973.98575,
+            "spawned": 1113.082833,
+            "result": 1134.572083,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 1134.574583,
+            "reclaimed": 1139.859
+          },
+          {
+            "requested": 1139.861333,
+            "spawned": 1274.867833,
+            "result": 1297.00375,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 1297.005708,
+            "reclaimed": 1302.201875
+          }
+        ],
+        "end_ms": 1302.201875,
+        "ledger": {
+          "reserved": 8,
+          "prepared": 8,
+          "bound": 8,
+          "resets": 0,
+          "destroyed": 8,
+          "quarantined": 0,
+          "bound_slots": 8,
+          "generations": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      },
+      "VZDaemonControl": {
+        "leases": [
+          {
+            "requested": 0.0045,
+            "spawned": 137.532792,
+            "result": 158.957834,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 158.959792,
+            "reclaimed": 165.003042
+          },
+          {
+            "requested": 165.005625,
+            "spawned": 297.03825,
+            "result": 318.541125,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 318.543042,
+            "reclaimed": 323.663125
+          },
+          {
+            "requested": 323.665459,
+            "spawned": 458.454875,
+            "result": 480.372167,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 480.374167,
+            "reclaimed": 485.812375
+          },
+          {
+            "requested": 485.814209,
+            "spawned": 617.14325,
+            "result": 640.052459,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 640.054459,
+            "reclaimed": 645.417167
+          },
+          {
+            "requested": 645.419167,
+            "spawned": 778.871167,
+            "result": 800.424292,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 800.426292,
+            "reclaimed": 805.797
+          },
+          {
+            "requested": 805.799667,
+            "spawned": 939.277709,
+            "result": 960.398084,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 960.399709,
+            "reclaimed": 965.912375
+          },
+          {
+            "requested": 965.914667,
+            "spawned": 1098.393459,
+            "result": 1120.307875,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 1120.309834,
+            "reclaimed": 1125.422959
+          },
+          {
+            "requested": 1125.4255,
+            "spawned": 1258.685292,
+            "result": 1281.611625,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 1281.613917,
+            "reclaimed": 1286.830542
+          }
+        ],
+        "end_ms": 1286.830542,
+        "ledger": {
+          "reserved": 8,
+          "prepared": 8,
+          "bound": 8,
+          "resets": 0,
+          "destroyed": 8,
+          "quarantined": 0,
+          "bound_slots": 8,
+          "generations": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      }
+    },
+    {
+      "width": 8,
+      "first": "VZDaemonControl",
+      "VZDaemonControl": {
+        "leases": [
+          {
+            "requested": 0.003583,
+            "spawned": 132.426916,
+            "result": 155.720375,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 155.722166,
+            "reclaimed": 160.985041
+          },
+          {
+            "requested": 160.986958,
+            "spawned": 291.753166,
+            "result": 312.971041,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 312.973291,
+            "reclaimed": 318.378708
+          },
+          {
+            "requested": 318.380875,
+            "spawned": 450.52025,
+            "result": 473.8875,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 473.889166,
+            "reclaimed": 479.062916
+          },
+          {
+            "requested": 479.065083,
+            "spawned": 611.4595,
+            "result": 633.557625,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 633.559541,
+            "reclaimed": 637.474166
+          },
+          {
+            "requested": 637.476291,
+            "spawned": 768.194833,
+            "result": 790.333291,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 790.335458,
+            "reclaimed": 795.624625
+          },
+          {
+            "requested": 795.626791,
+            "spawned": 927.129375,
+            "result": 948.470958,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 948.47325,
+            "reclaimed": 952.48
+          },
+          {
+            "requested": 952.482333,
+            "spawned": 1083.409666,
+            "result": 1104.958708,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 1104.961083,
+            "reclaimed": 1110.124416
+          },
+          {
+            "requested": 1110.126583,
+            "spawned": 1238.782083,
+            "result": 1262.308041,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 1262.310125,
+            "reclaimed": 1267.507333
+          }
+        ],
+        "end_ms": 1267.507333,
+        "ledger": {
+          "reserved": 8,
+          "prepared": 8,
+          "bound": 8,
+          "resets": 0,
+          "destroyed": 8,
+          "quarantined": 0,
+          "bound_slots": 8,
+          "generations": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      },
+      "VZ": {
+        "leases": [
+          {
+            "requested": 0.003083,
+            "spawned": 131.501166,
+            "result": 154.376916,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 154.378916,
+            "reclaimed": 159.488708
+          },
+          {
+            "requested": 159.492416,
+            "spawned": 290.459875,
+            "result": 311.227166,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 311.228958,
+            "reclaimed": 316.385625
+          },
+          {
+            "requested": 316.388,
+            "spawned": 448.257958,
+            "result": 470.682125,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 470.684375,
+            "reclaimed": 475.779916
+          },
+          {
+            "requested": 475.78225,
+            "spawned": 606.074875,
+            "result": 627.777333,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 627.779541,
+            "reclaimed": 632.166416
+          },
+          {
+            "requested": 632.168791,
+            "spawned": 763.452875,
+            "result": 784.793333,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 784.794916,
+            "reclaimed": 790.049125
+          },
+          {
+            "requested": 790.051916,
+            "spawned": 922.260125,
+            "result": 944.068708,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 944.070625,
+            "reclaimed": 948.076958
+          },
+          {
+            "requested": 948.079208,
+            "spawned": 1080.184416,
+            "result": 1102.360541,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 1102.362958,
+            "reclaimed": 1107.676083
+          },
+          {
+            "requested": 1107.678458,
+            "spawned": 1238.219625,
+            "result": 1259.947666,
+            "probe": "3.12.16 ee803a1f6580c9e0781433fad17d82c7af36d4bfdd01db8e07a7dca025fae914 65534 59f410ae5e17962412e2aed4f815918f634932f2abf084f00bb638c4db017850",
+            "stop": 1259.950166,
+            "reclaimed": 1264.206041
+          }
+        ],
+        "end_ms": 1264.206041,
+        "ledger": {
+          "reserved": 8,
+          "prepared": 8,
+          "bound": 8,
+          "resets": 0,
+          "destroyed": 8,
+          "quarantined": 0,
+          "bound_slots": 8,
+          "generations": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "groups": 2
+        },
+        "ready_ms": null
+      }
+    }
+  ],
+  "final": {
+    "VZ": {
+      "slots": 0,
+      "reserved_mib": 0,
+      "unknown_intervals": 90
+    },
+    "VZDaemonControl": {
+      "slots": 0,
+      "reserved_mib": 0,
+      "unknown_intervals": 90
+    }
+  }
+}

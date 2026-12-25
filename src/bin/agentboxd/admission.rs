@@ -609,6 +609,9 @@ impl Runtime {
                     self.changed.notify_waiters();
                     let result = timeout_at(deadline, self.commit_batch(b, &bindings)).await;
                     if let Ok(Ok(response)) = result {
+                        if b.pooled && self.cfg.pool.refills_on_claim() {
+                            self.wake_supervisor();
+                        }
                         return Ok(response);
                     }
                     self.db.write(|db| {

@@ -35,6 +35,7 @@ def main():
         "interruptions",
         "policies",
         "contention",
+        "refill",
         "recovery",
     ):
         print(f"Running {name}", flush=True)

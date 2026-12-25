@@ -19,7 +19,7 @@ pub struct Runtime {
     pub cfg: Config,
     pub db: Store,
     pub changed: Notify,
-    retirement: Notify,
+    supervisor: Notify,
     pub imports: tokio::sync::Semaphore,
     pub queue: super::admission::Queue,
     pub backoff: std::sync::Mutex<super::admission::Backoff>,
@@ -108,7 +108,7 @@ impl Runtime {
             cfg,
             db,
             changed: Notify::new(),
-            retirement: Notify::new(),
+            supervisor: Notify::new(),
             imports: tokio::sync::Semaphore::new(2),
             queue: Default::default(),
             backoff: Default::default(),
@@ -203,6 +203,12 @@ impl Runtime {
         });
     }
 
+    /// Run the next pass now. The supervisor stays the only reaper and the only
+    /// source of automatic refills, with every admission check in that pass.
+    pub(super) fn wake_supervisor(&self) {
+        self.supervisor.notify_one();
+    }
+
     pub fn release(self: &Arc<Self>, slot: Slot) {
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
@@ -253,7 +259,7 @@ impl Runtime {
         if !reset {
             // Wake the sole reaper after the ledger commit. Notify retains a
             // permit if a reconciliation pass is already in progress.
-            self.retirement.notify_one();
+            self.wake_supervisor();
             return Ok(());
         }
         let result = async {
@@ -394,7 +400,7 @@ impl Runtime {
                 eprintln!("replenishment: {e:#}");
             }
             tokio::select! {
-                _ = self.retirement.notified() => (),
+                _ = self.supervisor.notified() => (),
                 _ = sleep(Duration::from_millis(250)) => (),
             }
         }

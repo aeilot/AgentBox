@@ -684,6 +684,16 @@ fn reset_fault_survives_a_restart_until_confirmed_empty_and_resumed() -> Result<
 }
 
 #[test]
+fn only_single_use_pools_refill_when_a_lease_starts() {
+    let refills = |target, max_resets| config::Pool { target, max_resets }.refills_on_claim();
+    assert!(refills(1, 0));
+    // A snapshot VM normally returns. Another one would exceed the target.
+    assert!(!refills(1, 1000));
+    assert!(!refills(0, 1000));
+    assert!(!refills(0, 0));
+}
+
+#[test]
 fn changing_host_strategy_does_not_upgrade_existing_grants() -> Result<()> {
     let mut identity: config::Identity =
         serde_json::from_str(r#"{"principal":"team","global":true}"#)?;

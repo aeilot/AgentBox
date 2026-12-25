@@ -240,6 +240,11 @@ impl Pool {
             "off"
         }
     }
+    /// A single-use VM never returns to the inventory, so its replacement can
+    /// start with the lease. A snapshot VM is expected back after its reset.
+    pub fn refills_on_claim(self) -> bool {
+        self.target > 0 && self.max_resets == 0
+    }
 }
 
 impl Config {

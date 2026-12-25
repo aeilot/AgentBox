@@ -94,7 +94,7 @@ This example uses the same-trust snapshot path. Every cell measures reserved **v
 
 The Group pays from binding through confirmed revocation. The host accounts for preparation and reset. Revocation returns the charge to the host before another Group is eligible. A reset must restore the sealed pre-tenant baseline, rotate the generation and confirm readiness. Uncertain reset triggers quarantine and a global drain. If revocation is unconfirmed, the old charge remains. Counters that cannot be reconciled leave an explicit unknown CPU interval.
 
-With single-use prewarming, the host destroys the previous VM, releases its capacity and acquires a new reservation to restore inventory. A warm claim can be fast while replenishment takes longer. See [measurements](latency.md) for separate timings.
+With single-use prewarming, the host prepares a replacement under a new reservation as soon as a VM is leased, if it has spare capacity. A full host first destroys the previous VM and releases its capacity. Either way the used VM is destroyed. A warm claim can be fast while replenishment takes longer. See [measurements](latency.md) for separate timings.
 
 ## Data and recovery
 
